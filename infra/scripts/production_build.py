@@ -16,7 +16,7 @@ from mail_settings import validate_smtp_password
 from migration_binding import copy_engine, migration_sources, write_bundle
 from migration_runner import docker_environment, inspect_image, run
 from pooler import validate_pooler
-from production_authority import DIGEST, PRIVATE, VERSION, azure, digest, require
+from production_authority import DIGEST, PRIVATE, VERSION, azure, digest, first_copy, require
 from production_candidate import API, KINDS, QA_REGISTRY, source_manifest
 from scan_browser_assets import scan
 from secure_transport import Vault
@@ -121,7 +121,7 @@ def build(owner, seal, source, kind):
     if kind == 'api':
         return promote_api(owner, seal)
     env = docker_environment()
-    public = browser(owner) if kind == 'web' else {}
+    public = browser(owner, email_enabled=not first_copy(owner.review, sha))
     repo = seal['registry'] + '/tonyai/' + kind
     owner.confirm('authenticate Docker to production ACR and log out on exit', seal['registry'])
     subprocess.run(

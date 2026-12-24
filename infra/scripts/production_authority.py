@@ -427,15 +427,33 @@ def absent_pim(read, reason, reply, review, failure):
 
 
 FIRST_COPY = 'D-20261223-02'
-FIRST_SHA = '55059c184abbe7f9e42d2852f856a028837bb9b9'
-FIRST_LEDGER = '48f2126100c0fd5ad82a694d35b5e43440c203177afea59faab25accd180088f'
+FIRST_SHA = 'd1795c362d483ae1d4979eb9e57ac6bf27dce10d'
+FIRST_LEDGER = 'bf8f726539b76715420624b08b2e7cabe7a740cde519dec905b8b6e6957b9606'
+
+
+def first_release(sha):
+    # QA deploys the main merge, whose commit time is not known at review.
+    # Require exactly the reviewed parents and complete Git tree. The separate
+    # owner acceptance, live QA pair and successful main CI pin the actual SHA.
+    if sha == FIRST_SHA:
+        return True
+    from migration_binding import git
+    from pooler import ROOT
+
+    if not isinstance(sha, str) or not re.fullmatch(SHA, sha):
+        return False
+    observed = git(ROOT, '--no-replace-objects', 'show', '-s', '--format=%P %T', sha).decode().split()
+    return observed == [
+        '48463c645a68fe7abf03e27d699a494160063cc9', FIRST_SHA,
+        '9d4b9018f5ede698b58bbbeb175dce7686cf0bd3',
+    ]
 
 
 def first_copy(review, sha):
     if 'first_copy' not in review:
         return False
     require(
-        review['first_copy'] == FIRST_COPY and sha == FIRST_SHA
+        review['first_copy'] == FIRST_COPY and first_release(sha)
         and review.get('access_closed') is True
         and not set(review).intersection({
             'api_recovery', 'previous_operator_cidr', 'additional_operator_cidr',
@@ -491,7 +509,7 @@ class Owner:
             acceptance = load_private(PRIVATE / 'acceptance.json')
             first_copy(review, acceptance['source_sha'])
             require(
-                first_copy_source == FIRST_SHA
+                first_copy_source == acceptance['source_sha']
                 and digest(acceptance) == review['acceptance_sha256']
                 and acceptance['accepted_by'] == policy['owner_object_id']
                 and acceptance['qa_project_ref'] == policy['qa_project_ref'] != self.ref,

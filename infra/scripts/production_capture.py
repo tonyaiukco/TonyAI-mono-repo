@@ -12,6 +12,7 @@ import production_relational as relational
 from cloud_ops import BUCKETS
 from production_authority import FIRST_LEDGER, HASH, SHA, canonical, digest, first_copy, require, timestamp
 from production_storage import read_index
+from production_batch import storage_phase
 
 
 class Archive:
@@ -106,6 +107,10 @@ def preflight(binding, gates):
     from production_evidence import TRANSFER
 
     reduced = first_copy(gates, binding['source_sha'])
+    if 'storage_batch_sha256' in binding or 'storage_batch_sha256' in gates:
+        pin = gates.get('storage_batch_sha256')
+        require(reduced and isinstance(pin, str) and re.fullmatch(HASH, pin)
+                and binding.get('storage_batch_sha256') == pin, 'Storage inventory pin changed.')
     require(
         binding.get('first_copy') == gates.get('first_copy')
         and ('first_copy' in binding) == reduced
@@ -159,9 +164,10 @@ def capture(binding, gates, qa, target, archive, observe):
     )
     relational.validate_target(source, read_snapshot(target.query, binding))
     require(not read_index(target.query, target.objects), 'Target object inventory is not empty.')
-    index = read_index(qa.query, qa.objects, archive.frame)
-    relational.validate_storage(source, index)
-    again = read_index(qa.query, qa.objects)
+    with storage_phase(binding, qa):
+        index = read_index(qa.query, qa.objects, archive.frame)
+        relational.validate_storage(source, index)
+        again = read_index(qa.query, qa.objects)
     check = read_snapshot(qa.query, binding)
     observe()
     require(

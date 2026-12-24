@@ -3,12 +3,16 @@
 ## First-copy exceptions
 
 The [approved first copy](14-production-release.md#first-copy-of-the-accepted-qa-release)
-uses the exact 114-migration ledger. Compare all catalog fields. The only
+uses the exact 115-migration ledger. Compare all catalog fields. The only
 permitted version difference is PostgreSQL 17.11 on QA and 17.12 on production.
 Both auxiliary Storage lifecycle tables must be empty. Keep the eight
 profile-only masterkey memberships as recorded, without creating logins.
 All existing Auth identities and password verifiers must still match.
-The waived demo check records a null result.
+The waived demo check records a null result. The first copy preserves
+activities belonging to matching sent bulk uploads through the owner
+installer and retains eligible schema-2 finals issued before 9 November
+2026 UTC. No activity is recreated through an application batch step and
+no report is reissued.
 
 Preserve delivered application invitations as issued, including open ones.
 Keep each verifier digest and expiry unchanged. No email or new invitation
@@ -183,7 +187,7 @@ admission and readback proof. Never independently load or reseal the library.
   Insert each closure with its exclusions before restoring any reopening,
   then reconcile revisions. Preserve assigned grants, removals, disabled
   profiles, locked records and audit associations. Reject a grant the current
-  role cannot hold, a fuel batch step, a change of reporting entity or party,
+  role cannot hold, a batch outside the first-copy exception, a change of reporting entity or party,
   or slot and period conflicts. Abort on any extra audit or other side effect.
 
 ### Mixed history on an empty destination

@@ -4,7 +4,9 @@
 
 For [D-20261223-02](../../docs/decisions/log/2026-12.md#d-20261223-02)
 follow this sequence. It supersedes the general stage order and evidence
-lists below only for the first copy of `55059c18`. Work in a fresh clean
+lists below only for the first copy of the reviewed history extension. Accept the exact
+green main merge of `d1795c36` into `48463c64` after QA serves both images.
+The helper checks both parents and the complete reviewed tree. Work in a fresh clean
 helper checkout with the existing private production backend, project
 journal and target policy. Preserve the earlier checkout and all receipts.
 Use a private owner terminal and the [operator commands](#operator-command-and-receipts).
@@ -18,28 +20,22 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    Do not create proof of waived access reviews, legal checks, rehearsals,
    restore drills, synthetic probes, no-demo checks or monitoring.
 2. Read both restricted apps. Save the observed `source_sha` (full
-   `a0b4a9e2` revision), common `release_id`, `supabase_project_ref`,
+   `55059c18` revision), common `release_id`, `supabase_project_ref`,
    `api_digest` and `web_digest` as `restricted-baseline.json`. Pin its
    `restricted_baseline_sha256` and the actual `restricted_ips` in the
    review. Use canonical digests throughout. Run `seal`, `build-api`,
-   `build-web` and `bind-images` while the web build can still check the
-   original email provider setting. Pin the candidate. Never reuse old images.
-   For the already bound first copy from `4b3bb1e3`, preserve the original
-   seal, both builds and candidate unchanged. Pin that full helper SHA in
-   `control_seal_helper_sha`. To resume after the rejected TLS plan on
-   `2ecc59a3`, keep the private review and receipts in a clean checkout
-   of the reviewed Azure refresh fix. Update only `helper_sha` in the review.
-   The runner checks its exact changed paths from `2ecc59a3` and the
-   original candidate. Verify all four database receipts and resume at
-   step 4. Do not repeat the build, Auth change or migration.
+   `build-web` and `bind-images`. Keep email login disabled throughout.
+   Pin the fresh candidate. Do not reuse earlier receipts, images or the
+   old `control_seal_helper_sha` override.
 3. Verify both TLS bindings, then follow the [Auth transition](16-production-qualification.md#live-reads-and-owner-evidence)
    with `approved_operation=restrict-auth`. Pin `restricted_origins_sha256`
    from the closed `restricted-origins.json`. Keep email login off until
    opening. Run the database connectivity `probe`, then `migrate` with
    `approved_operation=migrate` and the accepted `migration_approved_sha`.
-   Only the empty, idle target with the exact first 113 migrations and no
+   Only the empty, idle target with the exact first 114 migrations, existing
+   owner installer and no
    initialization receipt qualifies. Check the single applied migration and
-   all 114 checksums. Run `owner-check` and `runtime-check`. No reset or seed.
+   all 115 checksums. Run `owner-check` and `runtime-check`. No reset or seed.
 4. With `approved_operation=tls`, use the bound DNS readback as
    `dns-tls.json` and pin it and `smtp.json`. Use the same restricted /32
    addresses in order (operator then any additional addresses in
@@ -705,10 +701,31 @@ authenticate its author or replace independent inspection of provider records.
   qualification fields `dns`, `monitoring`, `recovery`, `mail`, `origins`,
   `probe` and `after_load`. Retain the observed chain, alert receipt, RPO
   and RTO measurements and delivery evidence. Never include tokens.
-- Keep per-object approvals. A possible later batch would bind exact source
-  and target, operation, manifest digest, ordered paths and hashes, total
-  bytes, maximum cost and expiry. Refuse changes and retries. The owner must
-  first review approved object counts and decide whether to permit batching.
+
+### Storage approval for the first copy
+
+For this owner-approved copy of 317 files (111,229,583 bytes), review the
+private QA inventory before capture. Pin the canonical SHA-256 digest of the
+sorted list of `[bucket, path, row]` entries returned by
+`production_batch.inventory_digest` as `storage_batch_sha256` in the private
+review and transfer binding. Include every version and all metadata. Keep the same pin through
+verification and opening. Never print paths or include them in release evidence.
+
+Each invocation prompts separately for cost and operation. Check the phase,
+plan digest, payload budget, request count and expiry against the accepted
+source and target. The fixed request and byte budgets bound consumption.
+Check provider charges before approving. Capture authorizes two ordered
+reads of the pinned versions (634 requests). SHA-256 is computed from the
+actual bytes on both passes. Import binds the sealed manifest and its file
+hashes, non-overwriting uploads, byte checks, final readback and the leased
+journal writes and reads for each unit (2,219 requests). Verification and
+each opening check authorize 317 downloads against the same manifest.
+Database writes, lease operations, final proof and access changes stay separate.
+
+The batch expires within one hour, earlier at the disposal deadline or the
+end of the QA quiet window for capture. Stop on mismatch or interruption.
+A new attempt needs fresh approval. Keep the binding intact for a separately reviewed
+resume, which always uses per-object approvals. Never batch a resume or reinitialize.
 
 ## Destination writer exclusion
 

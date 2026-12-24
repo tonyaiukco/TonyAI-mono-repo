@@ -2,11 +2,11 @@
 
 from ipaddress import IPv4Network
 
-from production_authority import FIRST_LEDGER, FIRST_SHA, digest, require
+from production_authority import FIRST_LEDGER, first_release, digest, require
 from production_qualification import HOSTS, require_dns, require_origins
 from production_relational import COLUMNS, CREDENTIALS, UNSUPPORTED
 
-RESTRICTED_SHA = 'a0b4a9e2ae52902a7feba30f3e444242bb8f0b41'
+RESTRICTED_SHA = '55059c184abbe7f9e42d2852f856a028837bb9b9'
 
 
 def check_pair(ingress, kind, addresses):
@@ -40,7 +40,7 @@ def check_environment(template, kind, project, hold):
 def check_empty(db, source, *, migrated):
     ledger = [[m['name'], m['sha256']] for m in source['migrations']]
     require(
-        source['source_sha'] == FIRST_SHA and len(ledger) == 114 and digest(ledger) == FIRST_LEDGER,
+        first_release(source['source_sha']) and len(ledger) == 115 and digest(ledger) == FIRST_LEDGER,
         'Unexpected migration bundle.',
     )
     # Only aggregate results leave the database. All relation names are committed constants.
@@ -56,7 +56,7 @@ SELECT jsonb_build_object(
               FROM public._prisma_migrations WHERE rolled_back_at IS NULL));
 COMMIT;""")
     require(
-        observed == dict(empty=True, quiet=True, installer=migrated, finished=True,
+        observed == dict(empty=True, quiet=True, installer=True, finished=True,
                          ledger=ledger if migrated else ledger[:-1]),
         'Expected an empty restricted target with the exact migration ledger and no runtime sessions.',
     )
@@ -75,7 +75,8 @@ def check_open_inputs(restricted, opening):
 def check_open_evidence(owner, candidate, evidence, origins):
     target = evidence['target']
     require(
-        target['source_sha'] == candidate['source']['source_sha'] == FIRST_SHA
+        target['source_sha'] == candidate['source']['source_sha']
+        and first_release(target['source_sha'])
         and target['project_ref'] == owner.ref
         and target['manifest_sha256'] == owner.review['manifest_sha256']
         and evidence['origins'] == origins and digest(origins) == owner.review['restricted_origins_sha256'],

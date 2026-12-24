@@ -91,6 +91,8 @@ def verify_container_roles(owner):
 class Receipt:
     """A fixed slot per production project. Never key the slot by run or manifest."""
 
+    batch = None
+
     def __init__(self, owner):
         require(
             owner.verified and owner.review['control_container_private'] is True,
@@ -130,7 +132,13 @@ class Receipt:
             and body is None
             and headers == {'x-ms-lease-action': 'release'}
         )
-        if not cleanup:
+        if self.batch is not None:
+            require(self.lease and not lease and not missing and (
+                (method == 'GET' and headers is None and body is None)
+                or (method == 'PUT' and headers == {'x-ms-blob-type': 'BlockBlob', 'If-Match': '*'})
+            ), 'Only leased unit checkpoints may be batched.')
+            self.batch.consume(self.url, self.lease, method, body)
+        elif not cleanup:
             self.owner.confirm(label, [self.url, method, headers, digest(body) if body else None], paid=True)
         head = {
             'Authorization': 'Bearer ' + self.token,

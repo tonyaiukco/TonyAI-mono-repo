@@ -321,6 +321,7 @@ def original_runtime_candidate(owner, source, acceptance):
 def binding_for(owner, candidate):
     review = owner.review
     return dict(
+        **({'storage_batch_sha256': review['storage_batch_sha256']} if 'storage_batch_sha256' in review else {}),
         **({'first_copy': review['first_copy']} if first_copy(review, candidate['source']['source_sha']) else {}),
         format=FORMAT,
         source=owner.policy['qa_project_ref'],

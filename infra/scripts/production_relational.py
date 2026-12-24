@@ -886,7 +886,22 @@ def _activity_conflicts(records):
     return conflicts
 
 
-def _supported_final(dataset):
+def _bulk_record(row, batches, uploads, companies):
+    batch = batches.get(row['fuel_batch_id'])
+    if not batch or not batch['import_batch_id'] or batch['source'] != 'bulk':
+        return False
+    company = companies.get(row['subsidiary_id'])
+    upload = uploads.get(batch['import_batch_id'])
+    return bool(
+        company and upload and upload['source'] == 'bulk' and upload['state'] == 'sent'
+        and upload['organisation_id'] == batch['organisation_id'] == company['organisation_id']
+        and row['import_batch_id'] is None and row['activity_type']
+        and upload['category'] == batch['category'] == row['category']
+        and all(batch[k] == row[k] for k in ('subsidiary_id', 'location_id', 'reported_by_subsidiary_id'))
+    )
+
+
+def _supported_final(dataset, legacy=None):
     doc = json.loads(dataset['content'])
     coverage = doc.get('coverage', {})
     obligations = coverage.get('obligations')
@@ -894,6 +909,11 @@ def _supported_final(dataset):
         dataset['selection'] == 'inventory' and doc['boundary']['decision'] == 'confirmed'
         and coverage.get('gaps') == []
         and ((isinstance(obligations, list) and bool(obligations)) or (
+            legacy is not None and dataset['schema_version'] == '2' and doc.get('schemaVersion') == 2
+            and obligations == [] and json.loads(legacy['gaps']) == []
+            and _instant(dataset['captured_at']) <= _instant(legacy['issued_at'])
+            < _instant('2026-11-09 00:00:00+00')
+        ) or (
             type(doc.get('schemaVersion')) is int and doc['schemaVersion'] >= 5 and any(
                 str(scope.get('scope')) in ('1', '2') and isinstance(scope.get('countedRecordIds'), list)
                 and scope['countedRecordIds'] for scope in doc.get('scopes', [])
@@ -994,6 +1014,9 @@ def validate_target(source, target):
             and int(v['version']) > int(b['version']) for v in boundaries.values() if v is not b
         )
     }
+    first_copy = source['demo_clear'] is None
+    batches = {r['id']: r for r in tables['public.fuel_batches']}
+    uploads = {r['id']: r for r in tables['public.import_batches']}
     conflicts = _activity_conflicts(records)
     invalid_sites = {
         site['id'] for site in tables['public.locations'] if site['retired_at'] and not site['retired_by']
@@ -1047,7 +1070,10 @@ def validate_target(source, target):
             (r['organisation_id'] is None or r['organisation_id'] not in organisations) and _review_event(r)
             for r in tables['public.audit_log']
         ),
-        'activity_records_fuel_batch_step': any(r['fuel_batch_id'] is not None for r in records),
+        'activity_records_fuel_batch_step': any(
+            r['fuel_batch_id'] is not None and not (first_copy and _bulk_record(r, batches, uploads, companies))
+            for r in records
+        ),
         'activity_records_reporting_entity': _reporting_drift(records, grants),
         'user_subsidiary_access_assignable': any(r['subsidiary_id'] in unreportable for r in grants),
         'user_subsidiary_access_role_holder': any(
@@ -1081,7 +1107,7 @@ def validate_target(source, target):
             not r['issued_by'] or not r['reporting_year'] or not (d := datasets.get(r['dataset_id']))
             or (r['organisation_id'], r['reporting_year'], r['dataset_fingerprint_hex'])
             != (d['organisation_id'], d['reporting_year'], d['fingerprint_hex'])
-            or (r['status'] == 'final' and not _supported_final(d))
+            or (r['status'] == 'final' and not _supported_final(d, r if first_copy else None))
             for r in tables['public.report_issuances']
         ),
         'inventory_boundaries_frozen': any(
