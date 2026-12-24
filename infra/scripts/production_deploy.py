@@ -75,7 +75,7 @@ def release_id(env=os.environ):
 # ---------------------------------------------------------------- which release
 
 def runs_of(workflow, read, events=('workflow_dispatch',)):
-    """This repository's own runs from main, newest first. GitHub's `branch` filter compares only
+    """This repository's own runs from main, last started first. GitHub's `branch` filter compares only
     the head branch's name, so it also returns a fork's pull request from the fork's `main`."""
     found = []
     for event in events:
@@ -86,7 +86,8 @@ def runs_of(workflow, read, events=('workflow_dispatch',)):
         found += [run for run in rows if run.get('event') == event and run.get('head_branch') == 'main'
                   and (run.get('head_repository') or {}).get('full_name') == qa.REPOSITORY
                   and str(run.get('path', '')).split('@')[0] == '.github/workflows/' + workflow]
-    return sorted(found, key=lambda run: run['run_number'], reverse=True)
+    # By the start of the latest attempt: a re-run keeps its old number but acts last.
+    return sorted(found, key=lambda run: (run['run_started_at'], run['run_number']), reverse=True)
 
 
 def latest_qa_run(read=qa.gh_api):
@@ -95,7 +96,7 @@ def latest_qa_run(read=qa.gh_api):
     rollbacks = runs_of('rollback-qa.yml', read)
     for run in runs_of('deploy-qa.yml', read, ('push', 'workflow_dispatch')):
         if run.get('status') != 'completed' or run.get('conclusion') != 'success':
-            raise SafeFailure('The newest QA deploy (#' + str(run['run_number']) + ') is running or did not succeed.' + ask)
+            raise SafeFailure('The last QA deploy (#' + str(run['run_number']) + ') is running or did not succeed.' + ask)
         prefix = 'qa-candidate-' + str(run['run_number']) + '-'
         page = read('repos/' + qa.REPOSITORY + '/actions/runs/' + str(run['id']) + '/artifacts?per_page=100')
         published = [row['name'] for row in page.get('artifacts') or [] if row['name'].startswith(prefix) and row.get('expired') is False]
@@ -103,8 +104,8 @@ def latest_qa_run(read=qa.gh_api):
         if published:
             # A repeated run keeps the release of its earlier attempt but no longer vouches for it.
             if prefix + str(run['run_attempt']) not in published:
-                raise SafeFailure('The last QA deploy (#' + str(run['run_number']) + ') was repeated without deploying. '
-                                  'Start QA deploy by hand, test it, then start again.')
+                raise SafeFailure('QA deploy #' + str(run['run_number']) + ' was repeated without deploying, so the release '
+                                  'QA serves is not certain. Start QA deploy by hand, test it, then start again.')
             if any(row.get('conclusion') != 'skipped' and row['run_started_at'] > run['run_started_at'] for row in rollbacks):
                 raise SafeFailure('QA was rolled back after its last deploy.' + ask)
             return str(run['id'])
@@ -147,6 +148,12 @@ def check_candidate(candidate, run_git=qa.git, read_git=qa.git_bytes):
     return sha
 
 
+def pending_migrations(candidate, live, read_git=qa.git_bytes):
+    """What the summary lists, and all that `migrate` may apply: the release's migrations that `live` lacks."""
+    before = {row['name'] for row in qa.fingerprint_at(live, read_git)['migrations']}
+    return [row['name'] for row in candidate['migrations'] if row['name'] not in before]
+
+
 def titles(log):
     """One line per change: a merged pull request by its number and title, else the commit subject."""
     for entry in log.split('\0')[1:]:
@@ -180,8 +187,7 @@ def describe(candidate, run_id, live, exact=True, run_git=qa.git, read_git=qa.gi
     code_files, files = run_git('diff', '--name-only', '--no-renames', live, sha)
     if code or code_files:
         raise SafeFailure('Cannot compare this release with production.')
-    before = {row['name'] for row in qa.fingerprint_at(live, read_git)['migrations']}
-    pending = [row['name'] for row in candidate['migrations'] if row['name'] not in before]
+    pending = pending_migrations(candidate, live, read_git)
     forward = qa.forward_only_added(candidate, live, read_git)
     lines += ['**Changes**', '', '```text', *titles(log), '```', '']
     if pending:
@@ -294,8 +300,11 @@ def check_live(foundation, candidate, project, direct_version, rid, read, descri
         raise SafeFailure('An exact owner database secret version is required, never the runtime one.')
     if any(app['properties']['configuration'].get('ingress', {}).get('ipSecurityRestrictions') for app in apps.values()):
         raise SafeFailure('Production access is restricted by address. Lift the restriction first.')
-    if run_git('merge-base', '--is-ancestor', live, candidate['source_sha'])[0] != 0:
-        raise SafeFailure('This QA release is not newer than production (' + live[:8] + '). Production only moves forward.')
+    # Both apps: after an unrestored deploy one of them is already newer than `live`.
+    for app in apps.values():
+        source = app['tags']['source']
+        if run_git('merge-base', '--is-ancestor', source, candidate['source_sha'])[0] != 0:
+            raise SafeFailure('This QA release is not newer than production (' + source[:8] + '). Production only moves forward.')
     if not re.fullmatch(r'[a-f0-9]{40}', described) or run_git('merge-base', '--is-ancestor', described, live)[0] != 0:
         raise SafeFailure('Production serves ' + live[:8] + ', older than the release the approval summary started from, so '
                           'the summary left changes out. Nothing was changed (runbook 17).')
@@ -424,7 +433,9 @@ def main(argv=None, env=os.environ):
     bind(foundation, inputs['release'], candidate)
     if args.operation == 'migrate':
         with tempfile.TemporaryDirectory(prefix='tonyai-production-migration-') as work:
-            applied, checked = qa.migrate(inputs, candidate, direct, work, bundle_source=migration_bundle)
+            # The database itself decides what is pending; it may be behind the live apps.
+            applied, checked = qa.migrate(inputs, candidate, direct, work, bundle_source=migration_bundle,
+                                          approved=pending_migrations(candidate, env.get('DESCRIBED_SOURCE', '')))
         print('PASS: ' + applied['status'] + ', applied ' + str(applied['applied_count']) + ' migration(s).')
         print('PASS: owner privilege check; platform-default findings for owner review: '
               + str(checked['platform_default_findings']) + '.')

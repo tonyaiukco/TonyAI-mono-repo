@@ -189,6 +189,32 @@ class RunnerTests(unittest.TestCase):
                 runner.run('image', '/bundle', '/engine', 'SECRET', 'owner-check', env={'PATH': '/bin'})
         self.assertIn('Migration operation stopped (P2028)', str(error.exception))
 
+    def test_the_approved_list_reaches_the_engine_and_a_stop_names_what_it_lacked(self):
+        def attempt(report, returncode=1, **options):
+            child = Mock(pid=4242, returncode=returncode)
+            child.poll.return_value = None
+            child.communicate.side_effect = [(json.dumps(report), ''), ('', '')]
+            with patch.object(runner.subprocess, 'Popen', return_value=child), \
+                    patch.object(runner.subprocess, 'run', return_value=Mock(returncode=0)), patch.object(runner.os, 'killpg'):
+                try:
+                    runner.run('image', '/bundle', '/engine', 'SECRET', 'migrate', env={'PATH': '/bin'}, **options)
+                    message = None
+                except SafeFailure as error:
+                    message = str(error)
+            return message, json.loads(child.communicate.call_args_list[0].args[0])
+        stopped = {'status': 'STOPPED', 'prisma_code': None, 'unapproved': ['20260102000000_b']}
+        message, sent = attempt(stopped, approved=[])
+        self.assertEqual(sent, {'url': 'SECRET', 'operation': 'migrate', 'approved': []})
+        self.assertIn('20260102000000_b. Nothing was applied', message)
+        for names in (['postgresql://SECRET'], [1], 'SECRET'):
+            with self.subTest(names):
+                message, _ = attempt({**stopped, 'unapproved': names}, approved=[])
+                self.assertNotIn('SECRET', message)
+        # QA's deploy and the owner's tool send no list and keep their behaviour.
+        message, sent = attempt({'status': 'MIGRATIONS_CURRENT', 'applied_count': 1}, 0)
+        self.assertIsNone(message)
+        self.assertEqual(sent, {'url': 'SECRET', 'operation': 'migrate'})
+
     def test_secret_only_enters_stdin_and_errors_are_not_reflected(self):
         child = Mock(pid=4242, returncode=1)
         child.poll.return_value = None

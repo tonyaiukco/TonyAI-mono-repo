@@ -146,10 +146,20 @@ class ReleaseChoiceTests(unittest.TestCase):
                 'failed': GitHub([run(12, 'failure'), run(10)], artifacts=self.published),
                 'running': GitHub([run(12, None, 'in_progress'), run(10)], artifacts=self.published),
                 'expired': GitHub([run(10)], artifacts=[('1010', 'qa-candidate-10-1', True)]),
+                # Run 10 deployed the same commit again after run 12: a new image under the old number.
+                'older one running again': GitHub([run(12), run(10, None, 'in_progress', '2026-12-13T00:00:00Z', run_attempt=2)],
+                                                  artifacts=[*self.published, ('1012', 'qa-candidate-12-1', False)]),
                 'repeated': GitHub([run(12, run_attempt=2), run(10)], artifacts=[*self.published, ('1012', 'qa-candidate-12-1', False)]),
                 'rolled back': GitHub([run(12), run(10)], [run(3, started='2026-12-11T00:00:00Z')], artifacts=self.published)}.items():
             with self.subTest(name), self.assertRaisesRegex(SafeFailure, 'by hand' if name == 'repeated' else 'run ID'):
                 prod.latest_qa_run(github)
+        again = GitHub([run(12), run(10, started='2026-12-13T00:00:00Z', run_attempt=2)],
+                       artifacts=[*self.published, ('1012', 'qa-candidate-12-1', False), ('1010', 'qa-candidate-10-2', False)])
+        self.assertEqual(prod.latest_qa_run(again), '1010')
+        skipped = GitHub([run(12), run(10, started='2026-12-13T00:00:00Z', run_attempt=2)],
+                         artifacts=[*self.published, ('1012', 'qa-candidate-12-1', False)])
+        with self.assertRaisesRegex(SafeFailure, 'not certain'):
+            prod.latest_qa_run(skipped)
         # A rollback before that deploy no longer describes QA.
         older = GitHub([run(10)], [run(3)], artifacts=self.published)
         self.assertEqual(prod.latest_qa_run(older), '1010')
@@ -330,6 +340,15 @@ class LiveTests(unittest.TestCase):
                 mixed.apps[newer]['tags']['source'] = SHA
                 self.assertEqual(self.check(mixed), LIVE)
 
+    def test_a_half_moved_production_never_steps_back(self):
+        # One app already serves a release newer than the candidate, the other an older one.
+        ahead = ((LIVE, SHA), (LIVE, 'd' * 40), (SHA, 'd' * 40), (LIVE, LIVE))
+        for newer in ('api', 'web'):
+            with self.subTest(newer), self.assertRaisesRegex(SafeFailure, 'not newer than production .dddddddd'):
+                mixed = FakeAzure()
+                mixed.apps[newer]['tags']['source'] = 'd' * 40
+                self.check(mixed, run_git=lambda *args: git(*args, ancestors=ahead))
+
     def test_refuses_restricted_access_and_unrelated_apps(self):
         restricted = FakeAzure()
         restricted.apps['web']['properties']['configuration']['ingress']['ipSecurityRestrictions'] = [{'action': 'Allow'}]
@@ -439,14 +458,15 @@ class BindingTests(unittest.TestCase):
         operations, seen = [], {}
         url = ('postgresql://postgres.' + PROJECT + ':pw@aws-0-eu-north-1.pooler.supabase.com:5432/postgres'
                '?sslmode=require&sslaccept=strict&sslcert=/app/infra/certs/prod-ca-2021.crt')
-        def runner(image, bundle, engine, adjusted, operation, env=None):
+        def runner(image, bundle, engine, adjusted, operation, env=None, **limit):
             operations.append((image, operation))
+            self.assertEqual(limit, {'approved': ['20260102000000_b']} if operation == 'migrate' else {})
             return {'status': 'MIGRATIONS_CURRENT', 'applied_count': 1, 'platform_default_findings': 0}
         inputs = {'foundation': FOUNDATION, 'release': self.release()}
         with tempfile.TemporaryDirectory() as work, patch.object(qa, 'copy_engine'), \
                 patch.object(prod, 'bind') as bound, patch.object(prod, 'migration_sources', return_value=([], b'')), \
                 patch.object(prod, 'write_bundle'):
-            qa.migrate(inputs, record(), 'e' * 32, work, bundle_source=prod.migration_bundle, runner=runner,
+            qa.migrate(inputs, record(), 'e' * 32, work, bundle_source=prod.migration_bundle, runner=runner, approved=['20260102000000_b'],
                        read_secret=lambda *args: seen.update(secret=args) or url, inspect=lambda image: {},
                        pull=lambda ref: None, engine_source=lambda path: path)
         bound.assert_called_once()
@@ -542,7 +562,9 @@ class CommandTests(unittest.TestCase):
 
     def test_auth_policy_check_and_migrate_do_their_work(self):
         env = {'SUPABASE_PROJECT_REF': PROJECT, 'DIRECT_URL_SECRET_VERSION': 'e' * 32, 'PRODUCTION_AUTH_POLICY_DIGEST': 'old'}
+        pending = prod.pending_migrations
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), \
+                patch.object(prod, 'pending_migrations', lambda c, live: pending(c, live, read_git)), \
                 patch.object(prod, 'auth_policy_at', lambda sha: 'new'), patch.object(prod, 'bind') as bound, \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), \
                 patch.object(prod, 'check_live', return_value=LIVE) as live, \
@@ -553,11 +575,14 @@ class CommandTests(unittest.TestCase):
             self.main(['auth-policy', *files], {**env, 'PRODUCTION_AUTH_POLICY_DIGEST': 'new'})
             self.main(['check', *files], env)
             self.main(['migrate', *files], env)
+            bound.assert_called_once()
+            # Only what the summary listed: nothing when it said production already runs this commit.
+            self.assertEqual(migrate.call_args.kwargs.get('approved'), ['20260102000000_b'])
+            self.main(['migrate', *files], {**env, 'DESCRIBED_SOURCE': SHA})
+            self.assertEqual(migrate.call_args.kwargs.get('approved'), [])
         live.assert_called_once()
         self.assertEqual(live.call_args.args[:5], (FOUNDATION, tested(), PROJECT, 'e' * 32, 'p7-1'))
         self.assertEqual(live.call_args.args[6], LIVE)
-        bound.assert_called_once()
-        migrate.assert_called_once()
         self.assertEqual(migrate.call_args.args[1:3], (record(), 'e' * 32))
         self.assertIs(migrate.call_args.kwargs['bundle_source'], prod.migration_bundle)
 

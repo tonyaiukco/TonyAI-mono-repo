@@ -691,11 +691,11 @@ def fetch_engine(destination, opener=urlopen):
 
 
 def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=run,
-            inspect=inspect_image, pull=None, engine_source=fetch_engine, bundle_source=None):
+            inspect=inspect_image, pull=None, engine_source=fetch_engine, bundle_source=None, approved=None):
     """hosted_migrate.py's transport without the owner's local journal (the deploy's CI identity).
 
     `bundle_source` writes the migration bundle and names the image; production_deploy.py
-    passes its own, bound to the production candidate.
+    passes its own, bound to the production candidate. `approved` limits what may be applied.
 
     After `migrate`, the same owner URL runs runbook 03's read-only `owner-check`:
     any privilege problem, PUBLIC exposure or factor-library notice stops the deploy
@@ -723,7 +723,8 @@ def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=
     query['sslcert'] = ['/migration/ca.crt']
     adjusted = parsed._replace(query=urlencode(query, doseq=True)).geturl()
     runner(image, bundle, engine, adjusted, 'bucket-preflight', env=docker_env)
-    applied = runner(image, bundle, engine, adjusted, 'migrate', env=docker_env)
+    limit = {} if approved is None else {'approved': approved}
+    applied = runner(image, bundle, engine, adjusted, 'migrate', env=docker_env, **limit)
     checked = runner(image, bundle, engine, adjusted, 'owner-check', env=docker_env)
     return applied, checked
 

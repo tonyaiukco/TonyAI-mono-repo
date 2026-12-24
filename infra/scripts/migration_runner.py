@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import subprocess
@@ -53,7 +54,9 @@ def arguments(name, image, bundle, engine, network='bridge'):
             '--workdir=/migration', '--entrypoint=node', image, '/runner.mjs']
 
 
-def run(image, bundle, engine, url, operation, network='bridge', env=None):
+def run(image, bundle, engine, url, operation, network='bridge', env=None, approved=None):
+    """`approved` (migrate only): the migrations that may be applied. Any other pending one stops the
+    engine before it applies anything."""
     name = 'tonyai-migration-' + uuid4().hex
     env = env or docker_environment()
     child = None
@@ -61,7 +64,8 @@ def run(image, bundle, engine, url, operation, network='bridge', env=None):
         child = subprocess.Popen(arguments(name, image, bundle, engine, network), env=env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, start_new_session=True)
-        out, _ = child.communicate(json.dumps({'url': url, 'operation': operation}),
+        out, _ = child.communicate(json.dumps({'url': url, 'operation': operation,
+                                               **({} if approved is None else {'approved': approved})}),
                                    timeout=90 if operation in ('probe', 'bucket-preflight') else 1000)
         try:
             report = json.loads(out)
@@ -71,8 +75,12 @@ def run(image, bundle, engine, url, operation, network='bridge', env=None):
                 return report
             expected = 'PRIVILEGES_CHECKED' if operation.endswith('-check') else 'READ_ONLY_QUERY_SUCCEEDED' if operation == 'probe' else 'MIGRATIONS_CURRENT'
             if child.returncode or report.get('status') != expected:
+                extra = report.get('unapproved')
+                if (approved is not None and isinstance(extra, list) and extra
+                        and all(isinstance(n, str) and re.fullmatch(r'[a-z0-9_]{1,200}', n) for n in extra)):
+                    raise SafeFailure('The database lacks ' + str(len(extra)) + ' migration(s) that the approval did not list: '
+                                      + ', '.join(extra[:20]) + '. Nothing was applied.')
                 code = report.get('prisma_code')
-                import re
                 suffix = ' (' + code + ')' if isinstance(code, str) and re.fullmatch(r'P[1-3][0-9]{3}', code) else ''
                 raise SafeFailure('Migration operation stopped' + suffix + '; no retry; inspect through the approved owner procedure.')
             if operation.endswith('-check'):

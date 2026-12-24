@@ -41,11 +41,11 @@ step refuses a release other than the one described.
 
 | Step | Stops when |
 | --- | --- |
-| prepare (no cloud access) | `production` has no reviewer or admits another branch; the QA deploy did not succeed on `main`; its release differs from its commit; it is older than production; or, with the field empty, QA is mid-deploy or was rolled back |
+| prepare (no cloud access) | `production` has no reviewer or admits another branch; the QA deploy did not succeed on `main`; its release differs from its commit; it is older than production; or, with the field empty, the last QA deploy is still running, failed, was repeated without deploying or was followed by a rollback |
 | Auth policy (before the Azure login) | the policy recorded in `PRODUCTION_AUTH_POLICY_DIGEST` is not this release's |
-| Compare with live production | the live apps serve unrelated commits, use another Supabase project or are restricted by address; the release is not newer than (or equal to) the live one; or the summary started from a release newer than the live one, so changes were left out |
+| Compare with live production | the live apps serve unrelated commits, use another Supabase project or are restricted by address; the release is older than what either live app serves; or the summary started from a release newer than the live one, so changes were left out |
 | Images | the imported API digest is not the one QA served; the browser key is wrong; the web bundle contains QA's settings |
-| Migrations | a bucket differs from its contract; the ledger is not a prefix of the release's; the owner privilege check fails |
+| Migrations | a bucket differs from its contract; the ledger is not a prefix of the release's; the database lacks a migration the approval summary did not list (nothing is applied); the owner privilege check fails |
 | Rollout | the public smoke fails: `/api/v1/health`, `/api/v1/health/ready`, the closed synthetic route and `/login` |
 
 The revision suffix is `p<run number>-<attempt>`. Each successful run publishes its
@@ -64,6 +64,10 @@ record as the artifact `production-release-<number>-<attempt>` (90 days).
   `-- tonyai:forward-only`: production is down until a fixed
   release is deployed. The approval summary marks such a migration. The next run accepts
   the half-updated pair and repairs it forward.
+- **The database lacks a migration the approval did not list:** nothing was applied and
+  the apps are unchanged. The database is behind the release the apps already serve, for
+  example after a restore from a backup. Do not run again, the answer stays the same;
+  find out how the database fell behind and settle its state first.
 - **The summary left changes out:** production was changed outside this workflow and is
   older than the last recorded release. Find out why before anything else; a new run
   gives the same answer until production and the record agree.
