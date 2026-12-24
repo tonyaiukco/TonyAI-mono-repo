@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 from foundation_contract import _validate_config
@@ -329,6 +330,65 @@ def _allowed_output_drift(item, stage, policy):
     return clean[0] == clean[1] and values[0] != values[1]
 
 
+def _paired_app_refresh(plan, stage, policy):
+    """Match the two ACA refreshes against the exact starting point of each update."""
+    from production_recovery import known
+
+    drift = plan['resource_drift']
+    updates = plan['resource_changes']
+    if stage not in ('tls', 'open') or plan.get('action_invocations') or plan.get('output_changes'):
+        return False
+    for rows in (drift, updates):
+        if len(rows) != 2 or {row.get('index') for row in rows} != set(HOSTS):
+            return False
+        for row in rows:
+            kind = row['index']
+            change = row['change']
+            target = _resource_id(policy, 'app', kind).lower()
+            if not (
+                row.get('address') == f'azapi_resource.app["{kind}"]'
+                and row.get('name') == 'app' and row.get('type') == 'azapi_resource'
+                and row.get('mode') == 'managed'
+                and row.get('provider_name') == 'registry.terraform.io/azure/azapi'
+                and not any(k in row for k in ('previous_address', 'module_address', 'deposed', 'action_reason'))
+                and change.get('actions') == ['update'] and 'importing' not in change
+                and all(str((change.get(side) or {}).get('id')).lower() == target for side in ('before', 'after'))
+            ):
+                return False
+    for item in drift:
+        change = item['change']
+        planned = next(row['change'] for row in updates if row['index'] == item['index'])
+        if not (
+            known(change.get('after_unknown', {}))
+            and known({k: v for k, v in planned.get('after_unknown', {}).items() if k != 'output'})
+            and canonical(change['after']) == canonical(planned['before'])
+        ):
+            return False
+        expected = deepcopy(change['before'])
+        props = expected['body']['properties']
+        desired = planned['after']['body']['properties']
+        ingress = props['configuration']['ingress']
+        containers = props['template']['containers']
+        planned_containers = desired['template']['containers']
+        if len(containers) != 1 or len(planned_containers) != 1:
+            return False
+        probes = containers[0]['probes']
+        if not (
+            ingress['transport'] == desired['configuration']['ingress']['transport'] == 'auto'
+            and [probe['type'] for probe in probes] == ['Startup', 'Liveness', 'Readiness']
+            and canonical(probes) == canonical(planned_containers[0]['probes'])
+        ):
+            return False
+        # Move the complete probe. Nested settings and all other inputs must match byte for byte.
+        ingress['transport'] = 'Auto'
+        probes.append(probes.pop(0))
+        if canonical(expected) != canonical(change['after']):
+            normalized = dict(item, change=dict(change, before=expected))
+            if not _allowed_output_drift(normalized, stage, policy):
+                return False
+    return True
+
+
 def _diagnostics_location_backfill(item, policy):
     """Azure now reports the region of the existing production log setting."""
     parent = (
@@ -379,6 +439,7 @@ def inspect_plan(plan, stage, policy, *, recovered_bind=None, monitoring_repair=
             recovered_bind is not None or not drift
             or (stage == 'runtime' and len(drift) == 1 and _diagnostics_location_backfill(drift[0], policy))
             or (stage != 'runtime' and all(_allowed_output_drift(item, stage, policy) for item in drift))
+            or _paired_app_refresh(plan, stage, policy)
         ),
         'Incomplete Terraform plan or provider drift. Reconcile first.',
     )

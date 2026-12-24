@@ -26,9 +26,12 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    original email provider setting. Pin the candidate. Never reuse old images.
    For the already bound first copy from `4b3bb1e3`, preserve the original
    seal, both builds and candidate unchanged. Pin that full helper SHA in
-   `control_seal_helper_sha` and the reviewed control fix in `helper_sha`.
-   This path accepts only the original candidate and the control fix diff.
-   Do not seal, build or bind again.
+   `control_seal_helper_sha`. To resume after the rejected TLS plan on
+   `2ecc59a3`, keep the private review and receipts in a clean checkout
+   of the reviewed Azure refresh fix. Update only `helper_sha` in the review.
+   The runner checks its exact changed paths from `2ecc59a3` and the
+   original candidate. Verify all four database receipts and resume at
+   step 4. Do not repeat the build, Auth change or migration.
 3. Verify both TLS bindings, then follow the [Auth transition](16-production-qualification.md#live-reads-and-owner-evidence)
    with `approved_operation=restrict-auth`. Pin `restricted_origins_sha256`
    from the closed `restricted-origins.json`. Keep email login off until
@@ -535,11 +538,19 @@ ID for a changed Container Apps template. At `runtime` only, the existing
 production environment's `container-logs` diagnostic setting may report
 `location` changing from explicit null to `swedencentral` as the sole drift.
 Verify the workspace and log categories. Any planned write to this setting
-still blocks the release. Outside the explicit operator IPv4 recovery
-exception above, other stages permit provider drift only in
+still blocks the release. Outside the explicit recovery exceptions above
+and the paired refresh below, other stages permit provider drift only in
 the production app's `output.properties.latestReadyRevisionName` or
 the managed certificate's `output.properties.validationToken`. Stop on
 changes to the resource ID, body, tags or any other output.
+
+For `tls` and `open`, Azure may return ingress transport `auto` as
+`Auto` and move the entire Startup probe behind Liveness and Readiness.
+Both production apps must show exactly this refresh, with only the computed
+ready revision also allowed to change. Each refreshed resource must equal
+the starting value of its corresponding in-place update. Check that the
+plan restores the configured casing and order with every probe setting
+unchanged. Stop on partial normalization or any additional drift.
 
 Follow [runbook 16](16-production-qualification.md) alongside those stages.
 Bind `dns-STAGE.json` using `dns_sha256` and the independent `verification_id`

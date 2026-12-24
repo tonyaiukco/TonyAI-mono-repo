@@ -120,6 +120,7 @@ def candidate_for(owner, seal):
 
 # The first copy was already built before the receipt access fix.
 CONTROL_BASE = '4b3bb1e31f56b6469e7e1372afa1fa3ef28c2248'
+CONTROL_RUNNER = '2ecc59a339b8947acf1962368045a70772cd73d4'
 CONTROL_CANDIDATE = '04322a5bab15a26880d17998b603f7489b83c6de52e871d237a56e4a2fcba440'
 
 
@@ -133,17 +134,18 @@ def check_control_runner(owner, op, reduced):
     )
     clean_infra(owner)
     runner = review['helper_sha']
-    git(ROOT, 'merge-base', '--is-ancestor', CONTROL_BASE, runner)
+    # The reviewed control runner already verified the original seal and migrated the target.
+    git(ROOT, 'merge-base', '--is-ancestor', CONTROL_RUNNER, runner)
     paths = git(
         ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
-        '--name-only', '-r', '-z', CONTROL_BASE, runner,
+        '--name-only', '-r', '-z', CONTROL_RUNNER, runner,
     ).split(b'\0')
     require(
         set(filter(None, paths)) == {
-            b'infra/scripts/production_receipt.py',
             b'infra/scripts/production_release.py',
-            b'infra/tests/test_production_failures.py',
+            b'infra/scripts/production_terraform.py',
             b'infra/tests/test_production_first_copy.py',
+            b'infra/tests/test_production_terraform.py',
             b'infra/runbooks/14-production-release.md',
         },
         'Unexpected changes in first-copy control runner.',
