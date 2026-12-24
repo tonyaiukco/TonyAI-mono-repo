@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Hosted QA serves `main` at #477 as `ci210-1` (owner-accepted; routing switch on). Production: not opened; restricted release state unrecorded.
+- Production is open on `app.tonyai.io` (`r006`, #483). Hosted QA serves the same source as `ci216-1` (routing switch on).
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until returned and saved again by the author.
 
@@ -18,7 +18,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Phase 3 Round 6: #428–#434, #437 live; D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
 - Phase 3 Round 7 (items 42–45): #438, #440, #442–#445, #447, #448 live; D-20261210-01, -02, -04; follow-ups: [PR 1](../plan/open-questions/2026-12-10-phase3-round7-pr1.md), [PR 3](../plan/open-questions/2026-12-10-phase3-round7-pr3.md).
 - O7, dashboard completeness and location closure (brief sections 1–2): #450–#452 live; [D-20261215-01](../decisions/log/2026-12.md#d-20261215-01); [follow-ups](../plan/open-questions/2026-12-15-o7-dashboard-completeness.md). Section 3 (the assistant) waits for the provider and KVKK ruling.
-- LP2-04 (D-20261216-01, [D-20261223-01](../decisions/log/2026-12.md#d-20261223-01)): tooling #454–#477 merged; transfer and opening not run ([follow-ups](../plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
+- LP2-04: production opened; Deploy Production workflow built, first run owed ([D-20261225-01](../decisions/log/2026-12.md#d-20261225-01); [follow-ups](../plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
 - Cards in progress: LP4-09, LP4-08 (QA open), LP2-04, LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 
 ## Owed
@@ -32,7 +32,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** phase3 follow-up 27 (a disabled central reporter's records), after talking with the team: who receives a draft, which records move, whether a grant withdrawal counts ([open question](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
-- **Owner:** LP2-04 ([D-20261223-02](../decisions/log/2026-12.md#d-20261223-02)): only the QA-to-`app` copy and opening remain.
+- **Owner:** Deploy Production's one-time setup and first run ([runbook 17](../../infra/runbooks/17-production-deploy.md)).
 - **Owner:** a trial database-plus-Storage restore in an isolated Supabase project (LP5-03).
 - **Owner:** LP0-02's D20, D21 and D23 are provisional on legal review; D24 (the lawyer) and D08 (certificates) are open.
 - **Counsel:** item 18's approved TR/EN notice text and the ruling on a separate explicit consent; the notice gate stays closed until then.
