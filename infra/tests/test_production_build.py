@@ -92,6 +92,20 @@ class Build(unittest.TestCase):
             journal={'versions': {'direct_url_version': 'a' * 32}},
         )
 
+    def test_restricted_web_build_requires_closed_auth(self):
+        from production_authority import FIRST_COPY, FIRST_SHA
+        source = dict(source_sha=FIRST_SHA)
+        seal = dict(source=source, registry='tonyaiprodacr.azurecr.io', project_ref=self.owner.ref)
+        self.owner.review.update(first_copy=FIRST_COPY, access_closed=True)
+        with (
+            patch.object(b, 'source_manifest', return_value=source),
+            patch.object(b, 'docker_environment', return_value={}),
+            patch.object(b, 'browser', side_effect=RuntimeError('stop before registry')) as browser,
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'before registry'):
+                b.build(self.owner, seal, Path.cwd(), 'web')
+            browser.assert_called_once_with(self.owner, email_enabled=False)
+
     def test_api_skips_login(self):
         seal = dict(source=dict(source_sha='a' * 40), registry='tonyaiprodacr.azurecr.io', project_ref=self.owner.ref)
         with (

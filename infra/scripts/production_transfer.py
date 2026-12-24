@@ -13,6 +13,7 @@ from production_authority import digest, require, timestamp
 from production_capture import load_capture, measurements, read_snapshot
 from production_receipt import complete
 from production_storage import Objects, read_index
+from production_batch import storage_phase
 
 
 _REFUSAL = 'Only a guarded destination transaction is allowed.'
@@ -245,7 +246,8 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
         complete(state, identity)
         require(state.get('original_bans') == bans, 'Original account restrictions differ.')
         require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')
-        final = read_index(target.query, target.objects)
+        with storage_phase(binding, target, expected=expected, manifest=manifest):
+            final = read_index(target.query, target.objects)
         actual = read_snapshot(target.query, binding)
         if probe is not None:
             actual = _before_probe(source, actual, probe)
@@ -304,16 +306,17 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             relational.reconcile(source, read_snapshot(target.query, binding))
         if units['relational'] != 'verified':
             mark('relational', 'verified')
-        for key, attrs in expected.items():
-            name = names[key]
-            if key not in index:
-                if name not in units:
-                    mark(name, 'pending')
-                target.objects.transfer(key, attrs, archive.frame(key))
-            if units[name] != 'verified':
-                require(target.objects.transfer(key, attrs) == archive.frame(key), 'Object bytes changed.')
-                mark(name, 'verified')
-        final = read_index(target.query, target.objects)
+        with storage_phase(binding, target, expected=expected, receipt=receipt, state=state, manifest=manifest):
+            for key, attrs in sorted(expected.items()):
+                name = names[key]
+                if key not in index:
+                    if name not in units:
+                        mark(name, 'pending')
+                    target.objects.transfer(key, attrs, archive.frame(key))
+                if units[name] != 'verified':
+                    require(target.objects.transfer(key, attrs) == archive.frame(key), 'Object bytes changed.')
+                    mark(name, 'verified')
+            final = read_index(target.query, target.objects)
         proof = verify_copy(source, expected, read_snapshot(target.query, binding), final)
         state.update(status='complete', proof=proof)
         receipt.record(state)

@@ -91,6 +91,8 @@ def attributes(row):
 
 
 class Objects:
+    batch = None
+
     def __init__(self, owner, project, key, destination):
         expected = owner.ref if destination else owner.policy['qa_project_ref']
         require(project == expected and owner.verified and key, 'Wrong Storage project.')
@@ -118,11 +120,14 @@ class Objects:
             if attrs['metadata']:
                 headers['x-metadata'] = base64.b64encode(canonical(attrs['metadata'])).decode()
         scope = 'production' if self.destination else 'QA'
-        self.owner.confirm(
-            ('create private object in ' if put else 'download private object from ') + scope,
-            [bucket, path, attrs],
-            paid=True,
-        )
+        if self.batch is None:
+            self.owner.confirm(
+                ('create private object in ' if put else 'download private object from ') + scope,
+                [bucket, path, attrs],
+                paid=True,
+            )
+        else:
+            self.batch.consume(self.base, 'POST' if put else 'GET', key, attrs)
         req = Request(
             self.base + bucket + '/' + quote(path, safe='/'),
             data=data,
@@ -139,8 +144,12 @@ class Objects:
 
 def read_index(query, objects, write=None):
     first = inventory(query)
+    batch = getattr(objects, 'batch', None)
+    if batch is not None and batch.source_pin:
+        from production_batch import inventory_digest
+        require(inventory_digest(first) == batch.source_pin, 'Source inventory drift.')
     index = {}
-    for key, row in first.items():
+    for key, row in sorted(first.items()):
         attrs = attributes(row)
         value = objects.transfer(key, attrs)
         index[key] = dict(**attrs, sha256=hashlib.sha256(value).hexdigest())

@@ -381,7 +381,7 @@ for label, filename, original, mutant, suite in [
     ('QA registry promotion', 'production_build.py', 'origin == QA_REGISTRY', 'True', 'test_production_build.py'),
     ('F94', 'production_build.py', "    require(isinstance(repos, list) and all(isinstance(r, str) for r in repos), 'Invalid ACR inventory.')", '    pass', 'test_production_build.py'),
     ('F110', 'production_capture.py', "        <= timestamp(check['snapshot_at'])\n", '', 'test_production_transport.py'),
-    ('F111', 'production_capture.py', '    relational.validate_storage(source, index)\n    again', '    again', 'test_production_transport.py'),
+    ('F111', 'production_capture.py', '        relational.validate_storage(source, index)\n        again', '        again', 'test_production_transport.py'),
     ('F112', 'production_capture.py', "        and measurements(source['tables'], index) == manifest['scope'],", ',', 'test_production_transport.py'),
     ('F113', 'production_capture.py', "        and manifest['binding'] == binding,", ',', 'test_production_transport.py'),
     ('F115', 'production_transfer.py', '_guard_transaction(sql)\n        self.owner', '_guard_transaction(sql.replace("SELECT set_config(\'session_\'||\'replication_role\',\'replica\',true);\\n", \'\'))\n        self.owner', 'test_production_failures.py'),

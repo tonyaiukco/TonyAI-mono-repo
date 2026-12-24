@@ -5,7 +5,7 @@ import sys
 import warnings
 
 from auth_settings import validate_managed_auth_settings
-from production_authority import FIRST_SHA, PRIVATE, Owner, digest, load_private
+from production_authority import first_release, PRIVATE, Owner, digest, load_private
 from production_evidence import auth_config_digest, verify_auth
 from production_qualification import HOSTS, auth_after_binding, check, require_cutover
 from public_hosts import generated_origins
@@ -47,7 +47,8 @@ def reconcile(owner, records, token, candidate, origins):
 def check_first_candidate(owner, candidate, acceptance):
     check(
         candidate['project_ref'] == owner.ref
-        and candidate['source']['source_sha'] == acceptance['source_sha'] == FIRST_SHA
+        and candidate['source']['source_sha'] == acceptance['source_sha']
+        and first_release(acceptance['source_sha'])
         and candidate['acceptance_sha256'] == digest(acceptance) == owner.review['acceptance_sha256']
         and digest(candidate['source']) == acceptance['source_manifest_sha256']
         and digest(candidate) == owner.review['candidate_sha256'],

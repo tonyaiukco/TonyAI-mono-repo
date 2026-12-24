@@ -517,6 +517,28 @@ class LocalRelationalRehearsal(unittest.TestCase):
             load(invalid)
         rel.reconcile(target, self.snapshot('dest'))
 
+        # Materialize the retained shapes on a separate synthetic source. Run
+        # the real guarded writer against a fresh target and compare every row.
+        self.database('postgres', 'CREATE DATABASE oldqa TEMPLATE dest; CREATE DATABASE newprod TEMPLATE dest;')
+        self.database('oldqa', '\n'.join([staged(legacy), parents_sql, install,
+            rel._stage('public.invitation_issuances', legacy['public.invitation_issuances']),
+            rel._insert('public.invitation_issuances'), """
+            INSERT INTO public.profiles (id,email,full_name,role,organisation_id,updated_at)
+            SELECT gen_random_uuid(),'history-'||n||'@example.invalid','Fixture','masterkey',id,now()
+              FROM public.organisations CROSS JOIN generate_series(1,8) n;
+            COMMIT;
+        """]))
+        def read_copy(db):
+            return rel.capture(lambda sql: json.loads(self.database(db, sql)), first_copy=True)
+
+        def write_copy(sql):
+            production_transfer._guard_transaction(sql)
+            self.database('newprod', sql)
+
+        qa = read_copy('oldqa')
+        rel.restore(qa, read_copy('newprod'), write_copy)
+        rel.reconcile(qa, read_copy('newprod'))
+
         original = staged(source['tables'])
         with self.assertRaisesRegex(RuntimeError, 'invitations_retired'):
             self.database('dest', '\n'.join([

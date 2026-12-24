@@ -27,7 +27,7 @@ from test_production_transfer import BINDING, GATES, TRANSFER, Remote, Store
 
 def ledger():
     files = sorted((ROOT / 'packages/db/prisma/migrations').glob('*/migration.sql'))
-    return [[p.parent.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in files[:114]]
+    return [[p.parent.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in files[:115]]
 
 
 def snapshots():
@@ -54,6 +54,64 @@ class Data(unittest.TestCase):
         self.binding = dict(BINDING, first_copy=auth.FIRST_COPY, source_sha=auth.FIRST_SHA,
                             migrations_sha256=auth.FIRST_LEDGER)
         self.gates = dict(first_copy=auth.FIRST_COPY, **{k: v for k, v in GATES.items() if k not in TRANSFER})
+
+    def test_only_exact_main_merge_of_reviewed_tree(self):
+        base = '48463c645a68fe7abf03e27d699a494160063cc9'
+        tree = '9d4b9018f5ede698b58bbbeb175dce7686cf0bd3'
+        merge = 'b' * 40
+        with patch('migration_binding.git') as read:
+            read.return_value = f'{base} {auth.FIRST_SHA} {tree}\n'.encode()
+            self.assertTrue(auth.first_release(merge))
+            self.assertEqual(read.call_args.args[-1], merge)
+            for wrong in [f'{base} {tree}', f'{auth.FIRST_SHA} {base} {tree}',
+                          f'{base} {merge} {tree}', f'{base} {auth.FIRST_SHA} {merge}']:
+                read.return_value = wrong.encode()
+                self.assertFalse(auth.first_release(merge))
+
+    def test_batch_pin_stays_in_transfer_identity(self):
+        pin = 'a' * 64
+        owner = Mock(review=dict(self.gates, cutoff=self.binding['cutoff'], dispose_by=self.binding['dispose_by'],
+                                 storage_batch_sha256=pin), policy=dict(qa_project_ref=self.binding['source']),
+                     ref=self.binding['destination'])
+        binding = release.binding_for(owner, dict(source=dict(source_sha=auth.FIRST_SHA,
+            migrations=[dict(name=n, sha256=h) for n, h in ledger()])))
+        preflight(binding, owner.review)
+        self.assertEqual(binding['storage_batch_sha256'], pin)
+        with patch.dict(owner.review, storage_batch_sha256='0' * 64), self.assertRaises(SafeFailure):
+            preflight(binding, owner.review)
+
+    def test_only_linked_bulk_and_pre_rule_finals(self):
+        qa, dest = snapshots()
+        org = qa['tables']['public.organisations'][0]['id']
+        add(qa, 'public.subsidiaries', id='company', organisation_id=org)
+        category = 'Mobile Combustion'
+        upload = add(qa, 'public.import_batches', id='upload', organisation_id=org, source='bulk',
+                     state='sent', category=category)
+        batch = add(qa, 'public.fuel_batches', id='batch', organisation_id=org, source='bulk',
+                    subsidiary_id='company', category=category, import_batch_id='upload')
+        record = add(qa, 'public.activity_records', fuel_batch_id='batch', subsidiary_id='company',
+                     category=category, activity_type='fixture')
+        add(qa, 'public.inventory_boundaries', id='boundary', organisation_id=org, reporting_year='2025',
+            created_by='creator', frozen_at=qa['snapshot_at'], version='1')
+        dataset = add(qa, 'public.report_datasets', id='dataset', schema_version='2',
+                      organisation_id=org, boundary_id='boundary', selection='inventory', reporting_year='2025',
+                      content='{"schemaVersion":2,"boundary":{"decision":"confirmed"},'
+                              '"coverage":{"obligations":[],"gaps":[]}}', fingerprint_hex='abc',
+                      captured_at='2026-11-07 21:00:00+00')
+        issue = add(qa, 'public.report_issuances', id='issue', dataset_id='dataset', status='final',
+                    organisation_id=org, reporting_year='2025', dataset_fingerprint_hex='abc', gaps='[]',
+                    issued_by='creator', issued_at='2026-11-09 02:59:59+03')
+        rel.validate_target(qa, dest)
+        for row, change in [
+            (upload, dict(organisation_id='other')), (upload, dict(state='draft')),
+            (batch, dict(location_id='other')), (batch, dict(source='shell')),
+            (batch, dict(subsidiary_id='other')), (batch, dict(category='Fuel')),
+            (record, dict(reported_by_subsidiary_id='other')), (record, dict(import_batch_id='upload')),
+            (issue, dict(issued_at='2026-11-09 03:00:00+03')), (issue, dict(gaps='[{}]')),
+            (dataset, dict(schema_version='3')), (dataset, dict(captured_at='2026-11-09 00:01:00+00')),
+        ]:
+            with self.subTest(change=change), patch.dict(row, change), self.assertRaises(SafeFailure):
+                rel.validate_target(qa, dest)
 
     def test_policy_scope(self):
         preflight(self.binding, self.gates)
@@ -164,14 +222,14 @@ class Data(unittest.TestCase):
         bundle = dict(source_sha=auth.FIRST_SHA, migrations=[dict(name=n, sha256=h) for n, h in chain])
         db = Mock()
         for migrated in (False, True):
-            state = dict(empty=True, quiet=True, installer=migrated, finished=True,
+            state = dict(empty=True, quiet=True, installer=True, finished=True,
                          ledger=chain if migrated else chain[:-1])
             db.query.return_value = state
             first.check_empty(db, bundle, migrated=migrated)
             sql = db.query.call_args.args[0]
             for table in (*rel.COLUMNS, 'storage.objects'):
                 self.assertIn('NOT EXISTS (SELECT FROM ' + table + ')', sql)
-            for change in [dict(empty=False), dict(quiet=False), dict(installer=not migrated),
+            for change in [dict(empty=False), dict(quiet=False), dict(installer=False),
                            dict(finished=False), dict(ledger=chain[:-2]), dict(ledger=chain[::-1])]:
                 db.query.return_value = dict(state, **change)
                 with self.assertRaises(SafeFailure):
