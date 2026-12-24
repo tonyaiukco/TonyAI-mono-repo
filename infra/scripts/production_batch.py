@@ -65,7 +65,7 @@ def storage_phase(binding, db, *, expected=None, receipt=None, state=None, manif
         and objects.base == 'https://' + project + '.supabase.co/storage/v1/object/'
         and objects.batch is None
         and (operation == 'capture' if capture else operation == write_operation if write
-             else operation in ('verify-copy', 'open'))
+             else operation in ('verify-copy', 'open', 'complete-copy'))
         and (capture or manifest == review['manifest_sha256']),
         REFUSAL,
     )

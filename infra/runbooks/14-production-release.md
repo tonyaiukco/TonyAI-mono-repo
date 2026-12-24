@@ -79,7 +79,7 @@ customer rows or raw provider responses in evidence.
 Keep production closed until every live prerequisite is verified. A rehearsal
 or merge grants no access. For the first copy pin the reviewed candidate,
 production project and exact `approved_operation` in the private review for
-each of `restrict-auth`, `capture`, `import`, `resume`, `resume-storage`, `verify-copy` and `open`.
+each of `restrict-auth`, `capture`, `import`, `resume`, `resume-storage`, `complete-copy`, `verify-copy` and `open`.
 Use the [restricted Auth procedure](16-production-qualification.md#live-reads-and-owner-evidence)
 before exposing any real identity to the target. Never issue a legacy activation.
 The owner requires all QA accounts with their existing passwords and all
@@ -512,6 +512,7 @@ python3 -B infra/scripts/production_release.py OPERATION --source /private/path/
 | `plan`, `apply` | Add `--stage STAGE`. Apply obtains a new plan, inspects and hashes it, then prompts again. | `applied-STAGE.json` only after successful apply |
 | `capture` | Agreed quiet window, reviewed restrictions and encrypted temporary space | `capture-receipt.json` |
 | `import`, `resume`, `resume-storage`, `verify-copy` | Exactly one sealed capture. Verification alone never writes cloud data. | `reconciled.json` |
+| `complete-copy` | Only the [fully verified units](#complete-the-interrupted-receipt) of the sealed first copy. One conditional receipt update. | `reconciled.json` |
 | `release-lease` | Verified abandoned writer, private lease record, reviewed `no_active_writer` proof, no runtime sessions, explicit owner approval | Releases only the recorded lease on the original blob |
 | `post-import-owner-check` | Add `--engine /private/path/to/schema-engine` after a completed copy and reconciliation | `db-post-import-owner-check.json` |
 | `dispose`, `verify-disposal` | Independently approved local archive removal and readback | `disposal-started.json` and `disposed.json` |
@@ -756,6 +757,34 @@ Do not repeat `capture` or `import`.
    to `verify-copy`. Run independent verification before `post-import-owner-check`
    and opening.
 
+### Complete the interrupted receipt
+
+Use this exception only after the first copy on `b85a3be0` stopped with all
+317 files and the database individually verified. Keep QA running, production
+restricted, email login disabled and all destination writers stopped. Check
+the receipt and resolve any abandoned lease separately under cutoff step 7.
+Never repeat the import or upload any files.
+
+1. Preserve the private evidence. Use the clean, reviewed completion helper
+   descended from `b85a3be0`. Only the release, transfer, receipt and batch
+   scripts, storage recovery test and this runbook may differ. Start from
+   the original import review, changing only `helper_sha` and setting
+   `approved_operation` to `complete-copy`.
+2. Run `python3 -B infra/scripts/production_release.py complete-copy --source <accepted-checkout>`.
+   The unlocked receipt must be started with the original restrictions and
+   exactly the verified units. Approve one ordered batch of 317 downloads.
+   The helper compares every file and row to the sealed archive, checks
+   writer exclusion again and requests separate approval to complete the
+   receipt. It sends one conditional PUT with the original ETag and reads
+   back the result. No lease is held during comparison. A changed version
+   or an active lease prevents the update.
+3. On interruption inspect the remote receipt before further action. If it is
+   unchanged and unfinished, a newly approved comparison can start again.
+   If complete, never repeat the write. Return to the original `e1220c3d`
+   helper with the original import review changed only to `verify-copy`.
+   Independently verify the completed transfer, rebuilding a missing local
+   reconciliation if necessary, before the owner check and opening.
+
 ## Destination writer exclusion
 
 Production uses a zero minimum for the API at `restricted`, `bind` and
@@ -767,7 +796,7 @@ verify zero running API replicas. Keep other workers stopped. Schedule the
 entire operation outside the storage verification job at 02:00 UTC and
 verify no prior execution is active. Never disable the QA workflow.
 
-`import`, `resume`, `resume-storage`, `verify-copy`, `post-import-owner-check` and the initial
+`import`, `resume`, `resume-storage`, `complete-copy`, `verify-copy`, `post-import-owner-check` and the initial
 opening plan and apply each read `pg_catalog.pg_stat_activity` under owner
 authority and require zero `tonyai_runtime` sessions, including idle
 connections. Drain again after probes and before each opening check,

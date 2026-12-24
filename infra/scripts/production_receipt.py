@@ -3,6 +3,7 @@
 import json
 import re
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from email.utils import formatdate
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
@@ -19,6 +20,7 @@ from production_authority import (
     require,
     role_inventory,
     save_private,
+    timestamp,
 )
 from production_relational import FORMAT
 from secure_transport import NoRedirect, azure_token
@@ -122,7 +124,7 @@ class Receipt:
                 'Private control container required.',
             )
 
-    def request(self, label, method='GET', headers=None, body=None, lease=False, missing=False):
+    def request(self, label, method='GET', headers=None, body=None, lease=False, missing=False, *, versioned=False):
         # Approve acquisition and release of this exact lease as a pair. Never
         # challenge the operator while unwinding an interrupted session.
         cleanup = (
@@ -140,6 +142,13 @@ class Receipt:
             self.batch.consume(self.url, self.lease, method, body)
         elif not cleanup:
             self.owner.confirm(label, [self.url, method, headers, digest(body) if body else None], paid=True)
+        if self.owner.review.get('approved_operation') == 'complete-copy':
+            require(not self.lease and not lease and self.batch is None and not missing
+                    and (method == 'GET' or (method == 'PUT' and body and body.get('status') == 'complete'
+                         and headers and headers.get('x-ms-blob-type') == 'BlockBlob'
+                         and re.fullmatch(r'"0x[0-9A-Fa-f]+"', headers.get('If-Match', ''))
+                         and datetime.now(timezone.utc) < timestamp(self.owner.review['dispose_by']))),
+                    'Only conditional completion of this receipt is allowed.')
         head = {
             'Authorization': 'Bearer ' + self.token,
             'x-ms-version': '2023-11-03',
@@ -154,6 +163,11 @@ class Receipt:
             with build_opener(NoRedirect).open(
                 Request(url, method=method, headers=head, data=data), timeout=45
             ) as r:
+                if versioned:
+                    tag = r.headers.get('ETag', '')
+                    require(r.headers.get('x-ms-lease-status') == 'unlocked'
+                            and re.fullmatch(r'"0x[0-9A-Fa-f]+"', tag), 'Expected an unlocked, versioned receipt.')
+                    return json.loads(r.read()), tag
                 return json.loads(r.read()) if method == 'GET' else None
         except HTTPError as error:
             if missing and error.code == 404 and error.headers.get('x-ms-error-code') == 'BlobNotFound':
@@ -162,6 +176,19 @@ class Receipt:
 
     def read(self, missing=False):
         return self.request('read production initialization receipt', missing=missing)
+
+    def finish_verified(self, state, tag, proof):
+        # A stale ETag or an active lease makes Azure refuse this single PUT.
+        require(self.owner.review.get('approved_operation') == 'complete-copy'
+                and state['status'] == 'started' and 'proof' not in state,
+                'Only the interrupted copy can be completed.')
+        final = dict(state, status='complete', proof=proof)
+        complete(final, state['identity'])
+        self.owner.confirm('obtain owner token for production control storage')
+        self.token = azure_token('https://storage.azure.com/')
+        self.request('complete verified copy at the reviewed receipt version', 'PUT',
+                     {'x-ms-blob-type': 'BlockBlob', 'If-Match': tag}, final)
+        require(self.read() == final, 'Uncertain completion. Inspect the receipt before any further action.')
 
     def record(self, state):
         require(self.lease, 'No destination lease.')
