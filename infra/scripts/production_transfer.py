@@ -282,7 +282,7 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
             actual = _before_probe(source, actual, probe)
         proof = verify_copy(source, expected, actual, final)
         if complete_only:
-            destination_writers_stopped(target)
+            destination_writers_stopped(target)  # Recheck after the full download, before completing the receipt.
             require(datetime.now(timezone.utc) < timestamp(binding['dispose_by']), 'Capture expired.')
             receipt.finish_verified(state, tag, proof)
         else:
