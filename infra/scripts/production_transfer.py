@@ -232,7 +232,19 @@ def _before_probe(source, actual, probe):
 
 
 def restore(archive, binding, manifest, target, receipt, resume=False, verify_only=False, *, probe=None,
-            storage_only=False):
+            storage_only=False, complete_only=False):
+    owner = getattr(target, 'owner', None)
+    if complete_only or getattr(owner, 'review', {}).get('approved_operation') == 'complete-copy':
+        require(complete_only and not (resume or storage_only or verify_only) and probe is None
+                and owner is receipt.owner and owner.verified and owner.binding == digest(owner.review)
+                and owner.review.get('approved_operation') == 'complete-copy'
+                and owner.review.get('access_closed') is True and 'first_copy' in binding
+                and owner.review.get('dispose_by') == binding['dispose_by']
+                and owner.review.get('transfer_sha256') == digest(binding)
+                and owner.review.get('manifest_sha256') == manifest
+                and 'storage_batch_sha256' in binding
+                and owner.review.get('storage_batch_sha256') == binding['storage_batch_sha256'],
+                'Completion requires the approved sealed copy.')
     if storage_only:
         require(resume and not verify_only and probe is None and 'first_copy' in binding
                 and 'storage_batch_sha256' in binding
@@ -252,18 +264,29 @@ def restore(archive, binding, manifest, target, receipt, resume=False, verify_on
     identity = dict(format=binding['format'], binding=digest(binding), manifest=manifest)
     bans = {row['id']: row['banned_until'] for row in source['tables']['auth.users']}
     names = {key: digest([manifest, key]) for key in expected}
-    if verify_only:
-        state = receipt.read()
-        complete(state, identity)
-        require(state.get('original_bans') == bans, 'Original account restrictions differ.')
-        require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')
+    if verify_only or complete_only:
+        if complete_only:
+            state, tag = receipt.request('read the interrupted copy and its version', versioned=True)
+            verified = dict.fromkeys(set(names.values()) | {'relational'}, 'verified')
+            require(state == dict(identity=identity, status='started', original_bans=bans, units=verified),
+                    'Expected the exact fully verified, unfinished receipt.')
+        else:
+            state = receipt.read()
+            complete(state, identity)
+            require(state.get('original_bans') == bans, 'Original account restrictions differ.')
+            require(set(state['units']) == set(names.values()) | {'relational'}, 'Completion unit list mismatch.')
         with storage_phase(binding, target, expected=expected, manifest=manifest):
             final = read_index(target.query, target.objects)
         actual = read_snapshot(target.query, binding)
         if probe is not None:
             actual = _before_probe(source, actual, probe)
         proof = verify_copy(source, expected, actual, final)
-        require(proof == state['proof'] and receipt.read() == state, 'Changed completion evidence.')
+        if complete_only:
+            destination_writers_stopped(target)
+            require(datetime.now(timezone.utc) < timestamp(binding['dispose_by']), 'Capture expired.')
+            receipt.finish_verified(state, tag, proof)
+        else:
+            require(proof == state['proof'] and receipt.read() == state, 'Changed completion evidence.')
         return dict(
             identity=identity,
             proof=proof,

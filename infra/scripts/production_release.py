@@ -90,6 +90,7 @@ ACTIONS = (
     'import',
     'resume',
     'resume-storage',
+    'complete-copy',
     'verify-copy',
     'release-lease',
     'dispose',
@@ -355,6 +356,8 @@ def production_db(owner):
 # The original import review already pins the manifest, target, source, images,
 # transfer window and file inventory. Only the runner and operation may change.
 STORAGE_BASE = 'e1220c3d2e3eaaaa6bc76fdbf412cfa023d97dea'
+COMPLETION_BASE = 'b85a3be0b05e0747313c24c6b8ed9c95747cabaa'
+RECOVERY_OPERATIONS = ('resume-storage', 'complete-copy')
 STORAGE_IMPORT_REVIEW = '5cb35b6677bb598c371f9f9c7185a9d480505ebc0f8cacc2a2c82bb0f6958f01'
 
 
@@ -362,25 +365,29 @@ def check_storage_runner(owner, op, reduced):
     review = owner.review
     original = dict(review, helper_sha=STORAGE_BASE, approved_operation='import')
     require(
-        reduced and op == review.get('approved_operation') == 'resume-storage'
+        reduced and op in RECOVERY_OPERATIONS and op == review.get('approved_operation')
         and digest(original) == STORAGE_IMPORT_REVIEW,
         'Storage recovery requires the original first-copy import review.',
     )
     clean_infra(owner)
     runner = review['helper_sha']
-    git(ROOT, 'merge-base', '--is-ancestor', STORAGE_BASE, runner)
+    base = COMPLETION_BASE if op == 'complete-copy' else STORAGE_BASE
+    git(ROOT, 'merge-base', '--is-ancestor', base, runner)
     paths = git(ROOT, 'diff-tree', '--no-commit-id', '--no-renames', '--ignore-submodules=none',
-                '--name-only', '-r', '-z', STORAGE_BASE, runner).split(b'\0')
-    require(set(filter(None, paths)) == {
+                '--name-only', '-r', '-z', base, runner).split(b'\0')
+    expected = {
         b'infra/scripts/production_release.py',
         b'infra/scripts/production_transfer.py',
         b'infra/scripts/production_batch.py',
         b'infra/tests/test_production_storage_recovery.py',
         b'infra/runbooks/14-production-release.md',
-    }, 'Unexpected changes in storage recovery runner.')
+    }
+    if op == 'complete-copy':
+        expected.add(b'infra/scripts/production_receipt.py')
+    require(set(filter(None, paths)) == expected, 'Unexpected changes in storage recovery runner.')
 
 
-TRANSFER_OPERATIONS = ('capture', 'import', 'resume', 'resume-storage', 'verify-copy')
+TRANSFER_OPERATIONS = ('capture', 'import', 'resume', *RECOVERY_OPERATIONS, 'verify-copy')
 
 
 def transfer(owner, candidate, operation, observe_again):
@@ -436,6 +443,8 @@ def transfer(owner, candidate, operation, observe_again):
         record('capture-receipt', dict(format=binding['format'], binding=digest(binding), manifest=manifest))
         return
     identity = transfer_identity(owner, binding)
+    if operation == 'complete-copy':
+        require(not (PRIVATE / 'reconciled.json').exists(), 'Existing reconciliation. Use verify-copy.')
     owner.confirm('one-time production ' + operation, identity, paid=True)
     result = restore(
         private_archive(binding),
@@ -445,6 +454,7 @@ def transfer(owner, candidate, operation, observe_again):
         Receipt(owner),
         resume=operation in ('resume', 'resume-storage'),
         storage_only=operation == 'resume-storage',
+        complete_only=operation == 'complete-copy',
         verify_only=operation == 'verify-copy',
     )
     if operation == 'verify-copy' and (PRIVATE / 'reconciled.json').exists():
@@ -913,7 +923,7 @@ def main():
     clean(source, acceptance['source_sha'])
     require(owner.review['acceptance_sha256'] == digest(acceptance), 'Acceptance changed.')
     reduced = first_copy(owner.review, acceptance['source_sha'])
-    if op == 'resume-storage' or owner.review.get('approved_operation') == 'resume-storage':
+    if op in RECOVERY_OPERATIONS or owner.review.get('approved_operation') in RECOVERY_OPERATIONS:
         check_storage_runner(owner, op, reduced)
     control_runner = 'control_seal_helper_sha' in owner.review
     if control_runner:
@@ -959,7 +969,7 @@ def main():
         return record('seal', seal)
     # After capture, later QA work must not alter this sealed release.
     seal = accepted(owner, source, acceptance, (acceptance['ci'], acceptance['apps']))
-    if op == 'resume-storage':
+    if op in RECOVERY_OPERATIONS:
         seal = dict(seal, helper_sha=STORAGE_BASE)
     if control_runner:
         # accepted() checked the current runner and runtime tree. Compare every

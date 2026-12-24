@@ -245,3 +245,146 @@ class Runner(unittest.TestCase):
         with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
             release.main()
         dispatch.assert_called_once()
+        with patch.dict(owner.review, approved_operation='complete-copy'), patch.object(
+                sys, 'argv', ['release', 'complete-copy', '--source', '.']):
+            release.main()
+            self.assertEqual(dispatch.call_args.args[:3], (owner, candidate, 'complete-copy'))
+            self.assertEqual(git.call_args.args[-2:], (release.COMPLETION_BASE, current['helper_sha']))
+            git.return_value = paths
+            with self.assertRaisesRegex(SafeFailure, 'Unexpected changes'):
+                release.main()
+
+
+class Completion(unittest.TestCase):
+    object_request = StorageRecovery.object_request
+
+    def setUp(self):
+        StorageRecovery.setUp(self)
+        self.target.files = {('evidence', f'held-{i}'): b'x' for i in range(317)}
+        units = {digest([self.manifest, key]): 'verified' for key in self.target.files}
+        self.state['units'] = dict(units, relational='verified')
+        self.owner.review.update(approved_operation='complete-copy', dispose_by=self.binding['dispose_by'])
+        self.owner.binding = digest(self.owner.review)
+        self.token = self.enterContext(patch('production_receipt.azure_token', return_value='fresh'))
+        self.tag = '"0x1234"'
+        self.busy = False
+        self.failure = None
+        self.puts = 0
+
+    def journal(self, req, timeout):
+        headers = {k.lower(): v for k, v in req.header_items()}
+        self.assertNotIn('x-ms-lease-id', headers)
+        self.assertEqual(req.full_url, self.receipt.url)
+        if req.get_method() == 'GET':
+            response = {'ETag': self.tag, 'x-ms-lease-status': 'locked' if self.busy else 'unlocked'}
+            return nullcontext(SimpleNamespace(headers=response, read=lambda: canonical(self.state)))
+        self.assertEqual(req.get_method(), 'PUT')
+        self.assertEqual(headers.get('if-match'), '"0x1234"')
+        self.assertEqual(headers.get('authorization'), 'Bearer fresh')
+        self.puts += 1
+        if self.failure == 'version changed':
+            raise SafeFailure('precondition failed')
+        final = json.loads(req.data)
+        self.assertEqual(final, dict(self.state, status='complete', proof=final['proof']))
+        self.state = final
+        self.writes += 1
+        if self.failure == 'lost reply':
+            raise TimeoutError
+        if self.failure == 'readback':
+            self.state['proof'] = 'd' * 64
+        return nullcontext(SimpleNamespace())
+
+    def finish(self, **options):
+        return transfer.restore(self.archive, self.binding, self.manifest, self.target, self.receipt,
+                                complete_only=True, **options)
+
+    def tearDown(self):
+        self.target.execute.assert_not_called()
+        self.receipt.persist_lease.assert_not_called()
+        self.assertIsNone(self.target.objects.batch)
+        self.assertTrue(all(call.args[0].get_method() == 'GET' for call in self.objects.call_args_list))
+
+    def test_completion_downloads_once_and_only_writes_the_versioned_receipt(self):
+        result = self.finish()
+        self.assertEqual((self.puts, self.writes, self.objects.call_count), (1, 1, 317))
+        self.assertEqual(result['proof'], self.state['proof'])
+        self.assertEqual(sum('complete-copy 317 private files, 317 requests' in c.args[0]
+                             and c.kwargs['paid'] for c in self.owner.confirm.call_args_list), 1)
+        self.token.assert_called_once()
+        self.owner.review.update(approved_operation='verify-copy')
+        self.owner.binding = digest(self.owner.review)
+        self.assertEqual(result, transfer.restore(self.archive, self.binding, self.manifest, self.target,
+                                                  self.receipt, verify_only=True))
+        self.assertEqual((self.puts, self.objects.call_count), (1, 634))
+
+    def test_no_fallback_or_partial_receipt(self):
+        for options in (dict(resume=True), dict(storage_only=True), dict(probe={}), dict(verify_only=True)):
+            with self.assertRaises(SafeFailure):
+                self.finish(**options)
+        with self.assertRaises(SafeFailure):
+            transfer.restore(self.archive, self.binding, self.manifest, self.target, self.receipt)
+        for field in ('approved_operation', 'access_closed', 'storage_batch_sha256', 'manifest_sha256', 'dispose_by'):
+            with patch.dict(self.owner.review, {field: 'wrong'}), self.assertRaises(SafeFailure):
+                self.owner.binding = digest(self.owner.review)
+                self.finish()
+        self.owner.binding = digest(self.owner.review)
+        for update in (dict(status='complete'), dict(proof=None), dict(original_bans={}),
+                       dict(units={'relational': 'verified'}), dict(units=dict(self.state['units'], extra='verified')),
+                       dict(units=dict(self.state['units'], relational='pending')), dict(identity={})):
+            with patch.dict(self.state, update), self.assertRaises(SafeFailure):
+                self.finish()
+        for self.tag, self.busy in [('"0x1234"', True), ('', False), ('*', False), ('W/"0x1"', False)]:
+            with self.assertRaises(SafeFailure):
+                self.finish()
+        self.objects.assert_not_called()
+        self.assertEqual(self.puts, 0)
+
+    def test_deadline_rechecked_after_the_last_approval(self):
+        from datetime import datetime, timezone
+
+        with patch('production_receipt.datetime') as clock:
+            clock.now.return_value = datetime.max.replace(tzinfo=timezone.utc)
+            with self.assertRaisesRegex(SafeFailure, 'conditional completion'):
+                self.finish()
+        self.assertEqual((self.objects.call_count, self.puts), (317, 0))
+
+    def test_row_byte_or_writer_drift_prevents_completion(self):
+        with patch.dict(self.target.files, {('evidence', 'held-0'): b'y'}), self.assertRaises(SafeFailure):
+            self.finish()
+        with patch.dict(self.target.snapshot['tables']['public.profiles'][0], email='changed@example.invalid'):
+            with self.assertRaises(SafeFailure):
+                self.finish()
+        with patch.object(transfer, 'destination_writers_stopped', side_effect=[None, SafeFailure('writer')]):
+            with self.assertRaises(SafeFailure):
+                self.finish()
+        self.assertEqual(self.puts, 0)
+
+    def test_interrupted_download_leaves_no_lease_or_progress(self):
+        self.objects.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.finish()
+        self.assertEqual(self.puts, 0)
+        self.objects.side_effect = self.object_request
+        self.assertEqual(self.finish()['proof'], self.state['proof'])
+
+    def test_lost_reply_recovers_through_verify_only(self):
+        self.failure = 'lost reply'
+        with self.assertRaises(TimeoutError):
+            self.finish()
+        with self.assertRaises(SafeFailure):
+            self.finish()
+        self.owner.review.update(approved_operation='verify-copy')
+        self.owner.binding = digest(self.owner.review)
+        proof = transfer.restore(self.archive, self.binding, self.manifest, self.target, self.receipt, verify_only=True)
+        self.assertEqual(proof['proof'], self.state['proof'])
+        self.assertEqual((self.puts, self.writes), (1, 1))
+
+    def test_no_retry_on_etag_conflict_or_mismatched_readback(self):
+        self.failure = 'version changed'
+        with self.assertRaisesRegex(SafeFailure, 'precondition'):
+            self.finish()
+        self.assertEqual((self.puts, self.writes), (1, 0))
+        self.failure = 'readback'
+        with self.assertRaisesRegex(SafeFailure, 'Uncertain completion'):
+            self.finish()
+        self.assertEqual((self.puts, self.writes), (2, 1))
