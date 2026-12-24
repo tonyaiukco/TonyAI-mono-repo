@@ -190,7 +190,7 @@ admission and readback proof. Never independently load or reseal the library.
 
 The relational projection covers 58 public tables and two Auth tables. The disposable
 PostgreSQL 17 test [test_historical_refusal](../tests/test_production_relational_postgres.py)
-applies the 113 baseline migrations and the owner history migration to both
+applies the 113 baseline migrations and both owner history migrations to both
 databases. Only the source receives a
 sent invitation before retirement and a terminal acceptance on its linked issuance afterwards.
 The mixed snapshot raises flags 1–3, 5–10 and 20. The old admission refused 14 classes. The guarded
@@ -220,7 +220,17 @@ The destination reconciles to its empty baseline after the probes.
 ### Owner history migration
 
 The [history installer](../../packages/db/prisma/migrations/20261223010000_owner_history_install/migration.sql)
-has no client or application grant. Catalog admission checks both function
+and its [bulk and legacy final extension](../../packages/db/prisma/migrations/20261224010000_owner_bulk_and_legacy_finals/migration.sql)
+have no client or application grant. The installer now requires all 16 staged
+relations including activity records. Load company grants, uploads and batches
+before invoking it. Retain a bulk record only for a matching sent upload,
+company, location, reporting company and category. Only the installer may
+retain a confirmed, gap-free schema-2 final with empty obligations issued
+before 9 November 2026 UTC. Normal writes still require a batch step and
+current final eligibility. The database migration alone does not authorize
+a transfer. Verify the accepted QA build and matching ledger separately.
+
+Catalog admission checks both function
 bodies, ownership, invoker mode, search path and private grants before transfer.
 Keep the live copy blocked until isolated rehearsal and separate approval.
 

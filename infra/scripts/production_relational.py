@@ -75,7 +75,7 @@ HISTORY = REVIEW_ONLY | {
     'public.inventory_boundaries', 'public.inventory_boundary_subsidiaries',
     'public.inventory_boundary_sites', 'public.inventory_attribution_policies',
     'public.inventory_applicability_cells', 'public.inventory_sources',
-    'public.report_datasets', 'public.report_issuances',
+    'public.report_datasets', 'public.report_issuances', 'public.activity_records',
 }
 MANIFEST = """CREATE TEMP TABLE x_history_manifest(relation text PRIMARY KEY, value text NOT NULL) ON COMMIT DROP;
 COPY pg_temp.x_history_manifest FROM STDIN;"""
@@ -161,7 +161,7 @@ def _catalog():
                               WHERE a.grantee<>p.proowner)
               AND (p.oid::regprocedure::text,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) IN (
                 ('owner_transfer.installing(oid)','a1a02aaf53ed4fb60fb6dd179759b7e437110b2b80c41b8c033dda0ed1e778f7'),
-                ('owner_transfer.install_history()','1fe4799f7c352f19603edc755ba4acb00fd4b9c79b00bdd67513761d5c62ce20')))
+                ('owner_transfer.install_history()','2cd2b1efbf4a360dcea35eecb3023443853e73bde3cf151d9e7b6e8bcb73ea44')))
             FROM pg_namespace n JOIN pg_proc p ON p.pronamespace=n.oid JOIN pg_language l ON l.oid=p.prolang
             WHERE n.nspname='owner_transfer'),
       'version', current_setting('server_version_num'),
@@ -652,6 +652,12 @@ def _order(catalog):
     edges['public.period_locks'].add('public.activity_records')
     edges['public.user_subsidiary_access'].add('public.organisation_memberships')
     edges['public.activity_records'].add('public.user_subsidiary_access')
+    edges['public.activity_records'].update({'public.fuel_batches', 'public.import_batches'})
+    # One installer call loads the whole manifest at the first history table.
+    # Every external parent must exist before that call, including bulk uploads.
+    parents = set().union(*(edges[table] for table in HISTORY)) - HISTORY
+    for table in HISTORY:
+        edges[table].update(parents)
     edges['public.reporting_year_closures'].update(
         t for t in edges if t.startswith('public.') and not t.startswith('public.reporting_year_')
     )

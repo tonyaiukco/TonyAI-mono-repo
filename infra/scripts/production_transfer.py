@@ -71,7 +71,7 @@ def _templates():
 
 def _guard_transaction(sql):
     before, after, tables, manifest, install = _templates()
-    require(digest([before, after, tables, manifest, install]) == '8f833de11811bfdfe335b9f75bb0b1147cd3ab5d6625caeb450a60b622967174', _REFUSAL)
+    require(digest([before, after, tables, manifest, install]) == '0d4e2927fa10618db2529c8bbd37b45b487e115505f016e0d5273a670548d23e', _REFUSAL)
     require('\r' not in sql and '\x00' not in sql, _REFUSAL)
     lines = iter(sql.split('\n'))
 
@@ -111,7 +111,11 @@ def _guard_transaction(sql):
             expect(header)
         count = copy_rows(width)
         if table in relational.HISTORY and not installed:
-            require({'public.locations', 'public.profiles', 'public.organisations'} <= set(order[:order.index(table)]), _REFUSAL)
+            require(
+                {'public.locations', 'public.profiles', 'public.organisations',
+                 'public.user_subsidiary_access', 'public.fuel_batches', 'public.import_batches'}
+                <= set(order[:order.index(table)]), _REFUSAL,
+            )
             inserts.append(install)
             installed = True
         if count and insert:
