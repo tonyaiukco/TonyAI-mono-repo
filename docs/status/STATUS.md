@@ -12,7 +12,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## In flight
 
 - The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
-- QA's acceptance of the v4 sprint, no result recorded yet; the reader's gate on the 27 golden invoices waits until the assistant is on. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
+- QA's acceptance of the v4 sprint, no result recorded yet: the real-file tests and a short screen pass; the invoice reader waits until the assistant is on. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T11 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
 - Phase 3 Rounds 2–5 (items 18–39; 24 deferred): #411–#426 live; D-20261206-01 to -05, D-20261207-01, -02; follow-ups per PR in the [open-questions index](../plan/open-questions/README.md).
