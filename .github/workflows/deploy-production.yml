@@ -1,7 +1,7 @@
 name: Deploy Production
 run-name: Deploy Production (${{ inputs.qa_run_id != '' && format('QA deploy run {0}', inputs.qa_run_id) || 'the release QA serves' }})
 # Started by hand only (D-20261225-01): a merge never changes production. `prepare` shows what would
-# change, without any cloud access; `deploy` then waits for the owner's approval on the environment
+# change, without any cloud access; `deploy` then waits for a reviewer's approval on the environment
 # `production`. It serves the API image QA served and a web image rebuilt from the same commit,
 # applies pending migrations and moves the two apps' images. No QA data is copied, and Terraform
 # keeps owning every setting (infra/scripts/production_deploy.py).

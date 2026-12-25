@@ -258,13 +258,23 @@ class EnvironmentTests(unittest.TestCase):
                     'protection_rules': rules, **settings}
         return read
 
-    def test_preflight_requires_the_owner_alone_and_no_bypass(self):
-        def rules(*logins):
-            return [{'type': 'required_reviewers', 'reviewers': [{'type': 'User', 'reviewer': {'login': n}} for n in logins]}]
-        prod.check_owner_approval(self.reader(rules('tonyaiukco'), can_admins_bypass=False))
-        for logins, bypass in ((('tonyaiukco',), True), (('tonyaiukco',), None), (('other',), False), (('tonyaiukco', 'other'), False)):
-            with self.subTest((logins, bypass)), self.assertRaisesRegex(SafeFailure, 'owner alone'):
-                prod.check_owner_approval(self.reader(rules(*logins), can_admins_bypass=bypass))
+    def test_preflight_admits_only_the_named_approvers_and_no_bypass(self):
+        def rules(*logins, kind='User'):
+            return [{'type': 'required_reviewers', 'reviewers': [{'type': kind, 'reviewer': {'login': n}} for n in logins]}]
+        for logins in (('tonyaiukco',), ('dnzbekts',), ('tonyaiukco', 'dnzbekts')):
+            with self.subTest(logins):
+                prod.check_approvers(self.reader(rules(*logins), can_admins_bypass=False))
+        self.assertEqual(prod.APPROVERS, ('tonyaiukco', 'dnzbekts'))
+        for rule in (rules('other'), rules('tonyaiukco', 'other'), rules('other', 'tonyaiukco'), rules('dnzbekts2'),
+                     rules('dnzbekts', kind='Team'),
+                     [{'type': 'required_reviewers', 'reviewers': [{'type': 'User', 'reviewer': None}]}]):
+            with self.subTest(rule), self.assertRaisesRegex(SafeFailure, 'only by tonyaiukco or dnzbekts'):
+                prod.check_approvers(self.reader(rule, can_admins_bypass=False))
+        with self.assertRaisesRegex(SafeFailure, 'approving reviewer'):
+            prod.check_approvers(self.reader([], can_admins_bypass=False))
+        for bypass in (True, None):
+            with self.subTest(bypass), self.assertRaisesRegex(SafeFailure, 'bypass'):
+                prod.check_approvers(self.reader(rules('tonyaiukco'), can_admins_bypass=bypass))
 
     def test_production_needs_a_reviewer_and_main_only(self):
         reviewed = [{'type': 'branch_policy'}, {'type': 'required_reviewers', 'reviewers': [{'type': 'User'}]}]
@@ -587,7 +597,7 @@ class CommandTests(unittest.TestCase):
         self.assertIs(migrate.call_args.kwargs['bundle_source'], prod.migration_bundle)
 
     def test_check_github_checks_main_and_the_environment(self):
-        with patch.object(qa, 'verify_main_ruleset') as main, patch.object(prod, 'check_owner_approval') as approval:
+        with patch.object(qa, 'verify_main_ruleset') as main, patch.object(prod, 'check_approvers') as approval:
             self.main(['check-github'])
         main.assert_called_once()
         approval.assert_called_once()

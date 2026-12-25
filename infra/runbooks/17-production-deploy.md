@@ -3,7 +3,8 @@
 An ordinary release reaches `app.tonyai.io` through the workflow **Deploy
 Production** (`.github/workflows/deploy-production.yml`,
 `infra/scripts/production_deploy.py`; [D-20261225-01](../../docs/decisions/log/2026-12.md#d-20261225-01)).
-It is started by hand and waits for the owner's approval. A merge to `main`
+It is started by hand and waits for an approval by `tonyaiukco` or `dnzbekts`
+([D-20261225-02](../../docs/decisions/log/2026-12.md#d-20261225-02)). A merge to `main`
 deploys QA only.
 
 It changes three things: the database schema (pending migrations), the API image
@@ -84,10 +85,11 @@ protection the first time a workflow names it, so `production` must exist before
 the Azure identity trusts it. `prepare` checks this on every run.
 
 1. **GitHub environment.** Settings → Environments → **New environment** →
-   `production`. Add yourself as **required reviewer**. Deployment branches:
+   `production`. Add `tonyaiukco` and `dnzbekts` as **required reviewers**; one of
+   them is enough. The script's `APPROVERS` names the same accounts, so change both together. Deployment branches:
    **Selected branches**, exactly `main`. Clear **Allow administrators to bypass
-   configured protection rules**. If you are the only one who starts and approves
-   runs, leave **Prevent self-review** off. Then, signed in to `gh` as an admin:
+   configured protection rules**. Leave
+   **Prevent self-review** off: either account may approve a run it started. Then, signed in to `gh` as an admin:
 
    ```bash
    python3 infra/scripts/production_deploy.py check-github
