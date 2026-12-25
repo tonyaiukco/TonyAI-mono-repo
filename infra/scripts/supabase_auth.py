@@ -36,7 +36,8 @@ def ensure_signing_key(api, ref, journal):
     return identity
 
 
-def configure_auth(api, ref, origin, public_key, signing_id, public_web_host=None):
+def configure_auth(api, ref, origin, public_key, signing_id, public_web_host=None, confirm=None):
+    """`confirm(names)` sees the names of the differing settings before the write, and raises to stop it."""
     if not re.fullmatch(r'https://[a-z0-9-]+\.[a-z0-9-]+\.swedencentral\.azurecontainerapps\.io', origin):
         raise SafeFailure('Expected an exact HTTPS Azure staging origin.')
     if public_web_host is not None and not is_public_host(public_web_host):
@@ -45,9 +46,11 @@ def configure_auth(api, ref, origin, public_key, signing_id, public_web_host=Non
     current = api(path)  # May contain secrets: stays in process memory, never saved.
     desired = {key: False for key in current if key.startswith('external_') and key.endswith('_enabled')}
     desired.update(managed_auth_settings(origin, public_web_host))
-    changed = any(type(current.get(key)) is not type(value) or current[key] != value
-                  for key, value in desired.items())
+    changed = sorted(key for key, value in desired.items()
+                     if type(current.get(key)) is not type(value) or current[key] != value)
     if changed:
+        if confirm:
+            confirm(changed)
         api(path, 'PATCH', desired)
     actual = api(path)
     validate_managed_auth_settings(actual, origin, public_web_host)

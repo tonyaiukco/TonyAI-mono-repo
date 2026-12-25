@@ -270,7 +270,7 @@ class LiveComparisonTests(unittest.TestCase):
             'minimum replicas': lambda p, t, c: t['scale'].update(minReplicas=0),
             'maximum replicas': lambda p, t, c: t['scale'].update(maxReplicas=2),
             'CPU': lambda p, t, c: c['resources'].update(cpu=2), 'memory': lambda p, t, c: c['resources'].update(memory='4Gi'),
-            'secret database-url': lambda p, t, c: p['configuration']['secrets'][0].update(keyVaultUrl='https://other.vault.azure.net/secrets/database-url/' + DATABASE),
+            'secret database-url': lambda p, t, c: p['configuration']['secrets'][0].update(keyVaultUrl='https://tonyaiprodkv98.vault.azure.net/secrets/database-url/' + DATABASE),
             'secret smtp-password': lambda p, t, c: p['configuration']['secrets'][1].update(identity='/subscriptions/other'),
             'secret supabase-service-role-key': lambda p, t, c: p['configuration']['secrets'][2].update(value='sekret'),
             'secret extra': lambda p, t, c: p['configuration']['secrets'].append({'name': 'extra'})}
@@ -299,7 +299,7 @@ class CheckTests(unittest.TestCase):
     """`check` accepts the state the summary started from, the one applied, or a reviewed one between them."""
     def check(self, start=START, azure=None, commits=(BETWEEN, START), **states):
         known = {'HEAD': state(web_replicas={'min': 1, 'max': 2}), START: state(), **states}
-        self.asked = []
+        self.asked, self.range = [], None
         def render(sha):
             self.asked.append(sha)
             if isinstance(known.get(sha), Exception):
@@ -314,6 +314,12 @@ class CheckTests(unittest.TestCase):
             return 0, '\n'.join(commits)
         prod.check_settings(FOUNDATION, PROJECT, start, azure or FakeAzure(), git, render)
 
+    def accepted(self, *args, **options):
+        try:
+            self.check(*args, **options)
+        except SafeFailure as error:
+            self.fail('refused: ' + str(error))
+
     def edited(self, name='LOG_FORMAT', value='postgresql://o:sekret@h'):
         azure = FakeAzure()
         row = next(e for e in azure.apps['api']['properties']['template']['containers'][0]['env'] if e['name'] == name)
@@ -321,11 +327,11 @@ class CheckTests(unittest.TestCase):
         return azure
 
     def test_the_described_start_and_the_applied_state_are_accepted(self):
-        self.check()
+        self.accepted()
         self.assertEqual(self.asked, [START, 'HEAD'])
         done = FakeAzure()
         done.apps['web']['properties']['template']['scale']['minReplicas'] = 1
-        self.check(azure=done)
+        self.accepted(azure=done)
 
     def test_a_hand_edit_stops_the_run_and_only_its_name_is_shown(self):
         with self.assertRaises(SafeFailure) as caught:
@@ -339,22 +345,22 @@ class CheckTests(unittest.TestCase):
         azure.apps['api']['properties']['template']['containers'][0]['env'] = [
             {**e, 'value': '301'} if e['name'] == 'STORAGE_SWEEP_INTERVAL_SECONDS' else e
             for e in live_app('api')['properties']['template']['containers'][0]['env']]
-        self.check(azure=azure, **{BETWEEN: state(storage_sweep_interval_seconds=301)})
+        self.accepted(azure=azure, **{BETWEEN: state(storage_sweep_interval_seconds=301)})
         self.assertEqual(self.range, START + '..HEAD')
         # A commit on the way whose record never rendered cannot have been applied: it is passed over.
-        self.check(azure=azure, commits=(SHA, BETWEEN), **{SHA: SafeFailure('x'), BETWEEN: state(storage_sweep_interval_seconds=301)})
+        self.accepted(azure=azure, commits=(SHA, BETWEEN), **{SHA: SafeFailure('x'), BETWEEN: state(storage_sweep_interval_seconds=301)})
         with self.assertRaisesRegex(SafeFailure, 'API STORAGE_SWEEP_INTERVAL_SECONDS'):
             self.check(azure=azure)
 
     def test_the_first_run_accepts_only_the_record_itself(self):
         same = {'HEAD': state()}
-        self.check(start=LIVE, **same)
+        self.accepted(start=LIVE, **same)
         changed = {'HEAD': state(web_replicas={'min': 1, 'max': 2}), BETWEEN: state()}
         with self.assertRaisesRegex(SafeFailure, 'web minimum replicas'):
             self.check(start=LIVE, commits=(BETWEEN,), **changed)
 
     def test_without_a_known_start_any_reviewed_state_of_main_counts(self):
-        self.check(start=prod.UNKNOWN, commits=(BETWEEN,), **{BETWEEN: state()})
+        self.accepted(start=prod.UNKNOWN, commits=(BETWEEN,), **{BETWEEN: state()})
         self.assertEqual(self.range, 'HEAD')
         with self.assertRaisesRegex(SafeFailure, 'API LOG_FORMAT'):
             self.check(start=prod.UNKNOWN, azure=self.edited(), commits=(BETWEEN, SHA, START), **{BETWEEN: state()})
@@ -419,7 +425,7 @@ class SummaryTests(unittest.TestCase):
     def test_names_every_change_with_old_and_new_value(self):
         before = state(evidence_assistant={'enabled': False, 'tolerance_percent': 1})
         after = state(web_replicas={'min': 1, 'max': 2}, runtime_limits={'RATE_IP_PER_MINUTE': 240})
-        del before['api']['env']['REVIEW_ANCESTOR_ROUTING']
+        before['api']['env'].pop('REVIEW_ANCESTOR_ROUTING', None)
         text, changed = self.lines(before, after)
         self.assertTrue(changed)
         self.assertEqual(text.splitlines()[2:], [
@@ -489,12 +495,18 @@ class RolloutTests(unittest.TestCase):
                    fetch=fetch or (lambda url: 401 if url.endswith('/synthetic') else 200), log=self.logs.append,
                    forward_only=forward_only, shield=shield, desired=apply)
 
+    def served(self, azure, **options):
+        try:
+            self.rollout(azure, **options)
+        except SafeFailure as error:
+            self.fail('refused: ' + str(error))
+
     changes = {'web_replicas': {'min': 1, 'max': 2}, 'runtime_limits': {'RATE_IP_PER_MINUTE': 240, 'SHUTDOWN_GRACE_MS': 180000},
                'database_secret_version': ROTATED}
 
     def test_images_and_settings_move_in_one_update_per_app(self):
         azure, before = FakeAzure(), FakeAzure()
-        self.rollout(azure, **self.changes)
+        self.served(azure, **self.changes)
         self.assertEqual([kind for kind, _ in azure.bodies], ['api', 'web'])
         for kind in ('api', 'web'):
             live = settings.live(azure.apps[kind], kind, FOUNDATION)
@@ -506,10 +518,10 @@ class RolloutTests(unittest.TestCase):
 
     def test_secret_references_are_sent_only_when_a_version_changes(self):
         azure = FakeAzure()
-        self.rollout(azure, web_replicas={'min': 1, 'max': 2})
+        self.served(azure, web_replicas={'min': 1, 'max': 2})
         self.assertEqual([set(body['properties']) for _, body in azure.bodies], [{'template'}, {'template'}])
         azure = FakeAzure()
-        self.rollout(azure, database_secret_version=ROTATED)
+        self.served(azure, database_secret_version=ROTATED)
         self.assertEqual([set(body['properties']) for _, body in azure.bodies], [{'template', 'configuration'}, {'template'}])
         sent, live = azure.bodies[0][1]['properties']['configuration'], live_app('api')['properties']['configuration']
         self.assertTrue(sent['secrets'][0].pop('keyVaultUrl').endswith('/database-url/' + ROTATED))
@@ -518,7 +530,7 @@ class RolloutTests(unittest.TestCase):
 
     def test_without_desired_settings_the_request_and_checks_are_todays(self):
         azure, before = FakeAzure(), FakeAzure()
-        self.rollout(azure, desired=False)
+        self.served(azure, desired=False)
         for kind, body in azure.bodies:
             template = copy.deepcopy(before.apps[kind]['properties']['template'])
             template['containers'][0]['image'] = 'tonyaiprodacr99.azurecr.io/tonyai/' + kind + '@' + base.record()[kind + '_digest']
@@ -557,7 +569,7 @@ class RolloutTests(unittest.TestCase):
             self.assertTrue(any('previous images and settings' in line for line in self.logs))
             # The API's previous secret versions were sent back, not left to a merge.
             restored = [body for kind, body in azure.bodies if kind == 'api'][-1]
-            self.assertEqual(restored['properties']['configuration'], live_app('api')['properties']['configuration'])
+            self.assertEqual(restored['properties'].get('configuration'), live_app('api')['properties']['configuration'])
 
     def test_a_cancelled_run_is_restored(self):
         azure, shielded = FakeAzure(), []
@@ -587,9 +599,9 @@ class RolloutTests(unittest.TestCase):
     def test_the_longer_grace_decides_how_long_a_stop_may_take(self):
         seen = []
         with patch.object(qa, 'drain', lambda *a, attempts, **k: seen.append(attempts)):
-            self.rollout(FakeAzure(), **self.changes)
-            self.rollout(FakeAzure(), runtime_limits={'SHUTDOWN_GRACE_MS': 110000})
-            self.rollout(FakeAzure(), desired=False)
+            self.served(FakeAzure(), **self.changes)
+            self.served(FakeAzure(), runtime_limits={'SHUTDOWN_GRACE_MS': 110000})
+            self.served(FakeAzure(), desired=False)
         self.assertEqual(seen, [(180000 + 31999) // 2000, (120000 + 31999) // 2000, (120000 + 31999) // 2000])
 
 
@@ -642,6 +654,7 @@ class CommandTests(unittest.TestCase):
     def test_rollout_applies_this_commits_settings(self):
         wanted, seen = state(web_replicas={'min': 1, 'max': 2}), {}
         def rollout(*args, desired, **options):
+            self.assertIsNotNone(desired)
             seen.update({kind: desired(kind, live_app(kind)) for kind in ('api', 'web')})
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), patch('builtins.print'), \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), patch.object(prod, 'bind'), patch.object(prod.signal, 'signal'), \
@@ -658,7 +671,10 @@ class CommandTests(unittest.TestCase):
                     patch.object(prod.check_settings, '__defaults__', (base.git, None)):
                 azure = FakeAzure()
                 with patch.object(qa, 'Arm', lambda foundation: azure):
-                    prod.main(['settings'], self.env)
+                    try:
+                        prod.main(['settings'], self.env)
+                    except SafeFailure as error:
+                        self.fail('refused: ' + str(error))
                     self.assertIn('PASS', said.call_args.args[0])
                     azure.apps['web']['properties']['template']['scale']['minReplicas'] = 1
                     with self.assertRaisesRegex(SafeFailure, 'web minimum replicas'):

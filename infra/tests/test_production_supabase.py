@@ -50,11 +50,13 @@ class ProductionSetup(unittest.TestCase):
         stack.enter_context(patch('supabase_setup.PRODUCTION_JOURNAL', self.args.journal.resolve()))
         mock('terraform_run.clean_environment')
         mock('hosted_target.production_target', return_value=POLICY)
+        self.hosts = dict(web='app.tonyai.io', api='api.tonyai.io', certificates=True)
         mock('foundation_contract.validate_foundation', return_value=dict(
-            subscription_id='sub', tenant_id='tenant', resource_group='prod', environment='production'))
+            subscription_id='sub', tenant_id='tenant', resource_group='prod', environment='production', public_hosts=self.hosts))
+        self.answer = mock('builtins.input', return_value='yes')
         mock('session_resources.restore', return_value=self.session)
         mock('supabase_setup.sys.stdin.isatty', return_value=True)
-        mock('supabase_setup.getpass.getpass', return_value='private-token')
+        self.prompt = mock('supabase_setup.getpass.getpass', return_value='private-token')
         self.vault = mock('supabase_setup.Vault').return_value
         self.vault.get.return_value = {'value': 'private-password'}
         self.vault.put.return_value = 'https://vault.invalid/secret/version'
@@ -110,6 +112,22 @@ class ProductionSetup(unittest.TestCase):
         self.assertEqual(url, base + '/.well-known/jwks.json')
         return 200, b'{"keys":[{"kid":"production-key","alg":"ES256","kty":"EC"}]}'
 
+    def public_host(self, **change):
+        self.args.config.write_text(json.dumps({**self.config, 'public_web_host': 'app.tonyai.io', **change}))
+
+    def patches(self):
+        return [call for call in self.api.call_args_list if call.args[1] != 'GET']
+
+    def reconciled(self):
+        """Production as it is today: set up, on its public host, about to be reconciled."""
+        run(self.args)
+        self.args.reconcile_auth_only = True
+        self.public_host()
+        run(self.args)
+        for mock in (self.api, self.answer, self.prompt):
+            mock.reset_mock()
+        self.stdout.truncate(0)
+
     def journal(self):
         return json.loads(self.args.journal.read_text())
 
@@ -152,6 +170,7 @@ class ProductionSetup(unittest.TestCase):
         self.vault.put.assert_called_once()
         self.auth['disable_signup'] = False
         self.args.reconcile_auth_only = True
+        self.public_host()
         run(self.args)
         self.assertTrue(self.auth['disable_signup'])
         self.vault.put.assert_called_once()
@@ -170,6 +189,61 @@ class ProductionSetup(unittest.TestCase):
         self.args.billing_approved = True
         self.args.journal = self.args.journal.with_name('qa.json')
         self.refused()
+        self.api.assert_not_called()
+
+    def test_auth_policy_change_keeps_the_public_host_and_is_confirmed_by_name(self):
+        self.reconciled()
+        self.auth['jwt_exp'], self.auth['smtp_pass'] = 60, 'private-smtp'
+        run(self.args)
+        self.answer.assert_called_once()
+        self.assertEqual(len(self.patches()), 1)
+        self.assertEqual(self.auth['jwt_exp'], 3600)
+        self.assertEqual(self.auth['site_url'], 'https://app.tonyai.io')
+        self.assertTrue(self.auth['uri_allow_list'].startswith('https://app.tonyai.io,https://app.tonyai.io/login,'))
+        self.assertIn(ORIGIN + '/auth/confirm', self.auth['uri_allow_list'])
+        said = self.stdout.getvalue()
+        self.assertIn('differ from the policy: jwt_exp.', said)
+        self.assertIn('production variable PRODUCTION_AUTH_POLICY_DIGEST): authpolicy-v1:', said)
+        self.assertNotIn('private-', said)
+        self.assertEqual(self.journal()['target'], TARGET)
+
+    def test_auth_policy_without_a_difference_writes_and_asks_nothing(self):
+        self.reconciled()
+        run(self.args)
+        self.answer.assert_not_called()
+        self.assertEqual(self.patches(), [])
+        self.assertIn('PRODUCTION_AUTH_POLICY_DIGEST', self.stdout.getvalue())
+
+    def test_auth_policy_change_not_confirmed_leaves_auth_unchanged(self):
+        self.reconciled()
+        self.auth['jwt_exp'] = 60
+        for answer in ('', 'no', 'YES', 'y'):
+            self.answer.return_value = answer
+            with self.subTest(answer), self.assertRaisesRegex(SafeFailure, 'Declined'):
+                run(self.args)
+        self.assertEqual((self.patches(), self.auth['jwt_exp']), ([], 60))
+        self.assertNotIn('PRODUCTION_AUTH_POLICY_DIGEST', self.stdout.getvalue())
+
+    def test_auth_policy_needs_the_certified_public_host_before_the_token(self):
+        self.reconciled()
+        self.args.config.write_text(json.dumps(self.config))
+        cases = [('missing', {}, 'public_web_host": "app.tonyai.io"')]
+        for host in ('qa.tonyai.io', 'api.tonyai.io', 'app.evil.io', ''):
+            cases.append((host, dict(public_web_host=host), 'public_web_host": "app.tonyai.io"|Complete the nonsecret'))
+        for name, change, message in cases:
+            if change:
+                self.public_host(**change)
+            with self.subTest(name), self.assertRaisesRegex(SafeFailure, message):
+                run(self.args)
+        self.public_host()
+        for hosts in (dict(certificates=False), dict(certificates=None), dict(web='other.tonyai.io')):
+            with self.subTest(hosts), patch.dict(self.hosts, hosts), self.assertRaisesRegex(SafeFailure, 'certificate exists'):
+                run(self.args)
+        # First-time setup never takes a public host, certified or not.
+        self.args.reconcile_auth_only = False
+        with self.assertRaisesRegex(SafeFailure, 'First-time production setup'):
+            run(self.args)
+        self.prompt.assert_not_called()
         self.api.assert_not_called()
 
     def test_refuse_crossed_journals_and_provider_drift(self):

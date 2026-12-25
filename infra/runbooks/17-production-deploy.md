@@ -7,15 +7,12 @@ It is started by hand and waits for an approval by `tonyaiukco` or `dnzbekts`
 ([D-20261225-02](../../docs/decisions/log/2026-12.md#d-20261225-02)). A merge to `main`
 deploys QA only.
 
-It changes three things: the database schema (pending migrations), the API image
-and the web image. It never copies QA data, seeds, or touches Auth, DNS, secrets
-or app settings; production's users, files and records stay as they are.
-
-**Configuration changes have no supported path yet.** The terminal tool
-([runbook 14](14-production-release.md#later-production-releases)) accepts only a new
-release ID, source and image digests, and refuses any other production change. If a
-release needs a new setting on production, do not approve it: the tool has to learn
-that change first ([open question](../../docs/plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
+It changes four things: the database schema (pending migrations), the API image, the
+web image, and the settings of the two apps. The settings come from the reviewed record
+`infra/config/production-settings.json` on `main` ([Change a setting](#change-a-setting),
+[D-20261225-04](../../docs/decisions/log/2026-12.md#d-20261225-04)). It never copies QA
+data, seeds, or touches Auth, DNS or a secret's value; production's users, files and
+records stay as they are.
 
 ## Release to production
 
@@ -24,8 +21,9 @@ that change first ([open question](../../docs/plan/open-questions/2026-12-16-lp2
    Leave the field empty for the release QA serves now, or paste the **run ID** of
    the QA deploy you tested (the number in that run's URL, not `#216`).
 3. Open the run and read the summary of **prepare**: the release, the pull requests
-   production would receive, the database migrations, any configuration change, and
-   deploy tooling on `main` that is newer than the release (it runs in this deploy).
+   production would receive, the database migrations, **every setting that would change**
+   with its old and new value, and deploy tooling on `main` that is newer than the
+   release (it runs in this deploy).
    If it lists migrations, check in Supabase that today's production backup exists.
 4. **Review deployments** → `production` → **Approve and deploy**. To stop, reject.
 5. Wait for **deploy** to turn green. The API is unavailable for a few minutes
@@ -38,6 +36,88 @@ Do not cancel a run once **migrate** or **rollout** has started. Merging to `mai
 while a run waits or works does not change what it deploys. After the approval every
 step refuses a release other than the one described.
 
+The images come from the QA release you chose. The settings come from `main` as it was
+when the run started. A setting can therefore reach production before the code that
+reads it, or after: keep a new setting optional in the code until both are live.
+
+## Change a setting
+
+`infra/config/production-settings.json` is the only place. Do not change the two apps in
+the Azure portal or with `az`: the next run stops on it.
+
+1. Change the value in a pull request. CI refuses an unknown name, a value outside its
+   limits and anything that is not an exact secret version. Never put a secret in it.
+2. After the merge, wait for **QA deploy** and start **Deploy Production** as above.
+   With no newer release, the run applies the setting to the release production already
+   serves; the API is still unavailable for a few minutes.
+3. Read the **Settings** list in the summary. It must contain your change and nothing
+   else. A red box means the storage cleanup would be released, which deletes files.
+4. Approve. A failed rollout restores the previous images **and** the previous settings.
+
+| Field | What it sets |
+| --- | --- |
+| `web_replicas` | how many copies of the web app run: `min` 0–2, `max` 1–2. `min` 0 lets it sleep, and the first visitor waits for it to start |
+| `storage_cleanup_hold` | `true` holds every deletion of stored files |
+| `storage_sweep_interval_seconds` | how often the API looks for files to clean up |
+| `runtime_limits` | the API's optional limits (names and ranges in `infra/scripts/runtime_limits.py`) |
+| `mail` | mail server, sender and the version of its password |
+| `review_ancestor_routing` | optional switch: reviews go to the next company up; leave out for the default |
+| `evidence_assistant` | optional block for the evidence assistant (`infra/scripts/evidence_assistant_settings.py`); leave out to keep it off |
+| `database_secret_version`, `backend_secret_version` | exact Key Vault versions |
+
+**Not in the record.** A run leaves these as they are and does not compare them: public
+hosts, certificates and address rules, health probes and the web app's scaling rule. The
+apps' size and the API's single copy are fixed in `infra/scripts/production_settings.py`:
+a run checks and applies them, and a pull request changes them. Registration, monitoring,
+the vault and the registry belong to the foundation. When a release changes such a file, the
+summary warns; reject the run if production needs that change, because no run applies it.
+
+A **new** setting needs code first: `production_settings.py` writes it, and a test keeps
+its names equal to the Terraform module QA uses.
+
+### Rotate a secret
+
+The record names an exact version, so a new version in the vault changes nothing until a
+run applies it. The order for each secret is in
+[runbook 05](05-rotation.md#rotate-a-production-secret).
+
+### Give the API a new secret
+
+The API's identity may read only the secrets it was granted by name. A new version of an
+existing secret needs no grant. For a new name, first add it to the code as above, then
+store it in the vault and grant it before the run (owner):
+
+```bash
+(
+set -eu
+NAME=new-secret-name
+GROUP="/subscriptions/cb7efc2f-37a7-4672-b62c-93c207bcd33d/resourceGroups/tonyai-prod-apps/providers"
+API=$(az identity show --ids "$GROUP/Microsoft.ManagedIdentity/userAssignedIdentities/tonyaiprod-production-api" --query principalId -o tsv)
+az role assignment create --assignee-object-id "$API" --assignee-principal-type ServicePrincipal \
+  --role 'Key Vault Secrets User' --scope "$GROUP/Microsoft.KeyVault/vaults/tonyaiprodkv01/secrets/$NAME" --output none
+)
+```
+
+Without the grant the new API revision does not start and the run restores the old one.
+
+### Compare production with the record
+
+Read-only, from a checkout of `main`, signed in to `az` and `gh`:
+
+```bash
+(
+set -eu
+value() { gh variable get "$1" --env production; }
+export AZURE_SUBSCRIPTION_ID=$(value AZURE_SUBSCRIPTION_ID) AZURE_TENANT_ID=$(value AZURE_TENANT_ID)
+export ACA_DEFAULT_DOMAIN=$(value PRODUCTION_ACA_DEFAULT_DOMAIN) ACR_NAME=$(value PRODUCTION_ACR_NAME)
+export VAULT_NAME=$(value PRODUCTION_VAULT_NAME) SUPABASE_PROJECT_REF=$(value PRODUCTION_SUPABASE_PROJECT_REF)
+python3 infra/scripts/production_deploy.py settings
+)
+```
+
+It names what differs and never prints a value. A merged change that no run has applied
+yet shows up as a difference.
+
 ## What the run checks
 
 | Step | Stops when |
@@ -45,6 +125,7 @@ step refuses a release other than the one described.
 | prepare (no cloud access) | `production` has no reviewer or admits another branch; the QA deploy did not succeed on `main`; its release differs from its commit; it is older than production; or, with the field empty, the last QA deploy is still running, failed, was repeated without deploying or was followed by a rollback |
 | Auth policy (before the Azure login) | the policy recorded in `PRODUCTION_AUTH_POLICY_DIGEST` is not this release's |
 | Compare with live production | the live apps serve unrelated commits, use another Supabase project or are restricted by address; the release is older than what either live app serves; or the summary started from a release newer than the live one, so changes were left out |
+| Settings | the live settings of an app equal neither the ones the summary started from, nor the ones it would apply, nor a version reviewed on `main` in between. The message names the settings, not their values |
 | Images | the imported API digest is not the one QA served; the browser key is wrong; the web bundle contains QA's settings |
 | Migrations | a bucket differs from its contract; the ledger is not a prefix of the release's; the database lacks a migration the approval summary did not list (nothing is applied); the owner privilege check fails |
 | Rollout | the public smoke fails: `/api/v1/health`, `/api/v1/health/ready`, the closed synthetic route and `/login` |
@@ -52,14 +133,48 @@ step refuses a release other than the one described.
 The revision suffix is `p<run number>-<attempt>`. Each successful run publishes its
 record as the artifact `production-release-<number>-<attempt>` (90 days).
 
+## Change the Auth policy
+
+Sign-in rules live in `infra/scripts/auth_settings.py`. QA gets them first. For production
+the owner applies them from a private terminal, in the checkout of the release that will be
+deployed:
+
+1. In `.infra-local/production/supabase.json` set `"public_web_host": "app.tonyai.io"`.
+   Without it, or with another host, the command stops before it asks for the token: the
+   policy would otherwise take `app.tonyai.io` out of the sign-in and reset links.
+   `.infra-local/production/foundation.json` must name the same host under `public_hosts`
+   with `certificates` true. The first setup of [runbook 13](13-production-supabase.md) is
+   the opposite and takes no public host.
+2. Restore the production session as in runbook 13 step 2, then run:
+
+   ```bash
+   python3 infra/scripts/supabase_setup.py --reconcile-auth-only --billing-approved \
+     --config .infra-local/production/supabase.json \
+     --foundation .infra-local/production/foundation.json \
+     --journal .infra-local/production/supabase-journal.json
+   ```
+
+3. It lists the **names** of the settings that differ and waits. Type `yes` only if the list
+   is what the release changes. Anything else stops with production unchanged. Without a
+   difference it writes nothing and asks nothing.
+4. Set the printed digest as `PRODUCTION_AUTH_POLICY_DIGEST` in the environment
+   `production`, sign in once on `app.tonyai.io`, and start the deploy.
+
+The new policy applies at once, before the new release serves. The first use is attended.
+
 ## When a run fails
 
 - **Before migrate:** production is unchanged. Fix the cause and start again.
 - **In migrate:** the apps still serve the previous release. Applied migrations stay.
   An ordinary (expand-only) migration is compatible with it. A forward-only one is
   not: the previous release may fail on the new schema, so fix and run again at once.
-- **In rollout:** the previous images are restored automatically and the message says
-  `rolled back`. If it says `ROLLBACK INCOMPLETE`, one app is still on the new image:
+- **Production's live settings differ from every reviewed version:** someone changed an
+  app outside this workflow, and nothing was changed now. Find out who and why. To keep the
+  live value, put it into the record in a pull request; to drop it, set the named setting back
+  in the Azure portal to the record's value and check with the command
+  [above](#compare-production-with-the-record). Then start a new run.
+- **In rollout:** the previous images and settings are restored automatically and the message
+  says `rolled back`. If it says `ROLLBACK INCOMPLETE`, one app is still on the new release:
   run the workflow again. If it says the smoke still fails after the rollback, look at
   shared services such as Supabase. A release is not restored when it crosses a migration marked
   `-- tonyai:forward-only`: production is down until a fixed
@@ -161,11 +276,9 @@ the Azure identity trusts it. `prepare` checks this on every run.
 ## Keep current
 
 - **`direct-url` rotated:** update `PRODUCTION_DIRECT_URL_SECRET_VERSION`.
-- **Auth policy changed in a release:** the run stops at the Auth policy step. Do
-  **not** run `supabase_setup.py --reconcile-auth-only` against production: it knows
-  only the generated Azure address and would take `app.tonyai.io` out of the sign-in
-  and reset links. The tool needs the public host first; then apply, verify and update
-  `PRODUCTION_AUTH_POLICY_DIGEST`.
-- **A configuration change is listed in the summary:** approve only if production does
-  not need it (for example a QA-only setting). See the note at the top of this runbook.
+- **Auth policy changed in a release:** the run stops at the Auth policy step until the
+  [Auth policy](#change-the-auth-policy) is applied.
+- **The summary warns about configuration the record does not cover:** approve only if
+  production does not need it (for example a QA-only file). See
+  [Change a setting](#change-a-setting).
 - **Ruleset, reviewers or environment changed:** run `check-github` again.
