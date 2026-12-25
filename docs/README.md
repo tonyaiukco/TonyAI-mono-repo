@@ -29,9 +29,9 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`plan/execution-rules.md`](plan/execution-rules.md) | living | Start-here steps, fixed pilot scope and rules, working agreement, phase map, definition of done, assignment and handoff templates. |
 | [`plan/open-questions/README.md`](plan/open-questions/README.md) | living | Index of the review follow-up groups; each group file is listed there. |
 | [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) | archive | The architecture assessment of 2026-09-27 (findings F01–F18, cited by the task cards). |
-| [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) | archive | Design notes for post-pilot features (formerly Phase 3), cited by LP7 cards. |
+| [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) | living | Design constraints already decided for post-pilot features, cited by the LP7 cards. |
 | [`plan/hosted-roadmap.md`](plan/hosted-roadmap.md) | living | The hosted route: Supabase Cloud and Azure Container Apps for QA and the pilot — environments, work packages, operation records. |
-| [`plan/Pilot_launch_v4.md`](plan/Pilot_launch_v4.md) | living | The UAT v4 sprint plan and its package state; becomes archive when its sprint closes. |
+| [`plan/Pilot_launch_v4.md`](plan/Pilot_launch_v4.md) | archive | The UAT v4 sprint plan and its package ledger; cited by decisions and a migration. |
 | [`decisions/README.md`](decisions/README.md) | living | Index of every decision by identifier; the monthly logs under `decisions/log/` are listed there. |
 | [`api/bounded-access.md`](api/bounded-access.md) | living | API contract: pagination, limits and bounded reads. |
 | [`api/endpoints.md`](api/endpoints.md) | living | API contract: the endpoint reference. |
@@ -66,11 +66,6 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`uat/Tonyai_bug_report_v3.md`](uat/Tonyai_bug_report_v3.md) | source record | UAT round 3 merged report (v2.4 + v2.5; Turkish original). The source Decisions 2026-11-20 (D1–D9) cite, and the only in-repository text of the sealed specification `TONYAI-MASTER-COMP-v2.4`, whose §1.1 (fail-closed 422) code cites. Its golden vectors are superseded by specification v2.1 and increment v2.5. |
 | [`uat/TonyAI BUG Report MD_v2.md`](uat/TonyAI%20BUG%20Report%20MD_v2.md) | source record | UAT round 1 bug and finding report. |
 | [`uat/uat_phase1_feedback_round1.md`](uat/uat_phase1_feedback_round1.md) | source record | Frontend and UX feedback of UAT round 1. |
-| [`uat/archive/uat_phase1.md`](uat/archive/uat_phase1.md) | archive | UAT phase 1 plan and results. |
-| [`uat/archive/uat_round2.md`](uat/archive/uat_round2.md) | archive | UAT round 2. |
-| [`uat/archive/uat_round3.md`](uat/archive/uat_round3.md) | archive | UAT round 3. |
-| [`uat/archive/uat_round3_results.md`](uat/archive/uat_round3_results.md) | archive | UAT round 3 results. |
-| [`uat/archive/l10_hosted_acceptance.md`](uat/archive/l10_hosted_acceptance.md) | archive | L10 hosted acceptance on QA. |
 
 `md_docs/` keeps its name because two paths in it are data: `md_docs/Revision MD.md` is stored in sealed factor-release files and printed in issued reports, and `md_docs/calculation_logic.md` is the placeholder seed's `source`. The third frozen path is the v2.1 specification, which a factor-release test reads from disk. The two signed sources are pinned by SHA-256 in the documentation test.
 
@@ -93,7 +88,7 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | 1387–1404 | Part D heading; What works today | dropped | — |
 | 1405–1416 | Known gaps / placeholders | verbatim | [`plan/open-questions/known-gaps.md`](plan/open-questions/known-gaps.md) |
 | 1417–1483 | Roadmap intro, Phases 0–2 | dropped | — |
-| 1484–1636 | Phase 3 | verbatim | [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) |
+| 1484–1636 | Phase 3 | verbatim | [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md), cut down on 2026-12-25 |
 | 1637–1664 | Phase 4 | dropped | each open box mapped to a task card first |
 | 1665–1682 | Phase 5; Post-launch operations | verbatim | [`plan/backlog.md`](plan/backlog.md), "Post-pilot" |
 | 1683–2245 | Open questions | verbatim | [`plan/open-questions/`](plan/open-questions/README.md), one file per group |
@@ -101,6 +96,16 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | 2720–3972 | Delivered (pull-request history), session log, archive of superseded status entries | dropped | — |
 
 ## Removed documents
+
+Removed on 2026-12-25 ([D-20261225-05](decisions/log/2026-12.md#d-20261225-05)). Each is in git history at commit `4224974f763f0dd7215bd6ea00f9e0bd91430b61`, the last one of `main` that holds them; the same commit has the full text of the documents that were cut down in that change (`plan/hosted-roadmap.md`, `plan/post-pilot-design-notes.md`, `plan/open-questions/`, the runbooks, `md_docs/`).
+
+| Document | Replaced by |
+|---|---|
+| `uat/archive/uat_phase1.md`, `uat_round2.md`, `uat_round3.md`, `uat_round3_results.md` | The current checklist, [`uat/v4_qa_handover.md`](uat/v4_qa_handover.md), and QA's rounds in [`status/STATUS.md`](status/STATUS.md). [D-20261124-02](decisions/log/2026-11.md#d-20261124-02) cites §7.14 and §11 of round 3. |
+| `uat/archive/l10_hosted_acceptance.md` | G2's evidence in [runbook 11](../infra/runbooks/11-qa-hosted.md#g2-closure-2026-11-08). |
+| `plan/open-questions/`: the R004-A1, r004 rollout, L9 combined closure and QA round-1 groups | Closed; what was still open moved to [LP5-03](plan/backlog.md) and [known gaps](plan/open-questions/known-gaps.md). |
+| `infra/staging-deployment.md` | [`development/testing.md`](development/testing.md) (CI's image rules) and the [runbooks](../infra/README.md). |
+| `infra/azure-deploy/SKILL.md` | The [runbooks](../infra/README.md). |
 
 Removed on 2026-11-30 after a per-file check that each holds no open finding, acceptance criterion, decision or test vector recorded nowhere else. Each is still in the tag (see [History](#history)).
 
@@ -130,4 +135,4 @@ git show planning-file-final:docs/roadmap_docs/project_status_roadmap_phases.md
 git show planning-file-final:docs/md_docs/arda_vercel.md
 ```
 
-Any other removed document prints the same way, by its former path under `docs/`.
+Any other document removed on 2026-11-30 prints the same way, by its former path under `docs/`; one removed on 2026-12-25 prints with its commit in place of the tag.

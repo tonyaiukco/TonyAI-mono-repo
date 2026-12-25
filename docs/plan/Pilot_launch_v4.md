@@ -2,12 +2,13 @@
 
 **Written:** 2026-11-24 (Claude Code) · **QA handover:** 2026-11-29 · **Acceptance run:** 2026-11-30
 
-This file is the working plan for one sprint: the UAT round 4 bug list and the four increment specs under
+> **Archive (2026-12-25, [D-20261225-05](../decisions/log/2026-12.md#d-20261225-05)).** Every package is merged. Only QA's acceptance is open, tracked in [`STATUS.md`](../status/STATUS.md) and LP4-08; the text below is the plan as it stood.
+
+This file was the working plan for one sprint: the UAT round 4 bug list and the four increment specs under
 [`docs/uat/v4/`](../uat/v4). It exists on the owner's instruction (2026-11-24). Status lives in
 [`docs/status/STATUS.md`](../status/STATUS.md), the sprint's card is LP4-08 in [`backlog.md`](backlog.md) and
 decisions are indexed in [`docs/decisions/README.md`](../decisions/README.md); history before 2026-11-30 is in the
-tag `planning-file-final`. This file only tracks the sprint's ledger below. When the sprint closes, LP4-08 is
-reduced to one backlog line and this file becomes an archive in [`docs/README.md`](../README.md).
+tag `planning-file-final`.
 
 ## 1. Sources
 

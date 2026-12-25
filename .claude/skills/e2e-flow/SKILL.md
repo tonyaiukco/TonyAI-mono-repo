@@ -67,8 +67,8 @@ in `e2e/helpers.ts`.
   `pickByFieldLabel(page, 'Value', 'Q3')` / `selectSubsidiary`. Matching the trigger by accessible name is
   unreliable (Radix composes it) and the Subsidiary field is a Skeleton until data loads — the
   field-scoped, auto-waiting locator handles both, and it waits for the listbox to close.
-- **Assert on the toast/text the app actually renders.** Gate messages come from the API body via
-  `saveErrorMessage` (e.g. `/requires at least one evidence file/`, `/is locked/`); the client anomaly
+- **Assert on the toast/text the app actually renders.** An API refusal is worded by its code
+  through `useErrorToast` (`messages/*/errors.json`, e.g. `/requires at least one evidence file/`, `/is locked/`); the client anomaly
   guard is `/looks anomalous — add a variance comment/`.
 - **Build a locator's name from the shared label, above all when you assert its absence.** When an
   accessible name embeds a label that `@tonyai/shared-types` exports (e.g. `WHOLE_COMPANY_ENTITY_LABEL`),

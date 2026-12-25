@@ -1,7 +1,5 @@
 # TonyAI: Observability guide
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
-
 ## Observability
 
 The API emits **one structured JSON line per request** to stdout — the shape every log aggregator (Cloud Logging, Loki) expects from a container:

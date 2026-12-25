@@ -1,7 +1,5 @@
 # TonyAI: Local setup
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
-
 ## Getting started
 
 ### Prerequisites
@@ -35,7 +33,7 @@ supabase start
 
 # 4. Create the schema and seed demo data
 pnpm db:migrate     # applies Prisma migrations (incl. RLS policies)
-pnpm db:seed        # 1 org as a group tree (root, 5 companies, a sector group, a child company, an associate), 8 locations, 5 users (every role, two auditors), the placeholder factor library for DEMO_YEAR (2026) — insert-if-absent
+pnpm db:seed        # 1 org as a group tree (root, 5 companies, a sector group, a child company, an associate), 8 locations, 8 users (every role), the placeholder factor library for DEMO_YEAR (2026) — insert-if-absent
                     # + 96 approved Scope 1&2 records (90 subsidiary-level monthly, 6 location-level),
                     # one demo evidence file each, 3 targets + 12 intensity denominators
                     # A month reported per site is NOT also reported company-wide: the two
@@ -53,13 +51,16 @@ pnpm dev            # web -> http://localhost:3000   api -> http://localhost:300
 
 | Email | Password | Role | Sees |
 | --- | --- | --- | --- |
-| `admin@tonyai.local` | `TonyAI-CI!2026` | `masterkey` | the whole group tree — root, 5 companies, a sector group, a child company, an associate (no grant) — decides a `super_admin`'s records, its own (a self-approval) and the fallback |
+| `admin@tonyai.local` | `TonyAI-CI!2026` | `masterkey` | the whole group tree — root, 5 companies, a sector group, a child company, an associate (no grant); decides a `super_admin`'s and a masterkey's records, and the fallback |
+| `admin2@tonyai.local` | `TonyAI-CI!2026` | `masterkey` | the same: a second masterkey, for records one masterkey enters and another decides |
 | `approver@tonyai.local` | `TonyAI-CI!2026` | `super_admin` | 4 companies — every seed company but TonyAI Trading, which keeps no super_admin so the fallback to the masterkey has a home — and the child company it created under TonyAI Energy; decides the standard user's records in them |
-| `entry@tonyai.local` | `TonyAI-CI!2026` | `standard_user` | main company TonyAI Energy (`assigned`) and a central reporter grant for TonyAI Logistics (`central_reporter`), every category ticked on both — the records it enters for Logistics name Energy as their reporting company (tenant‑isolation and central reporting demo) |
+| `entry@tonyai.local` | `TonyAI-CI!2026` | `standard_user` | two memberships: a standard user in TonyAI Energy, and a central reporter for TonyAI Logistics, every category ticked on both |
+| `dual@tonyai.local` | `TonyAI-CI!2026` | `super_admin` and `standard_user` | a different role per company: super_admin in TonyAI Gas, standard user in TonyAI Mfg with Electricity |
+| `reporter@tonyai.local` | `TonyAI-CI!2026` | `standard_user` | a central reporter only: Mobile Combustion for TonyAI Gas and TonyAI Mfg, no company role |
 | `review@tonyai.local` | `TonyAI-CI!2026` | `auditor` | organisation‑wide read only; no writes |
 | `viewer@tonyai.local` | `TonyAI-CI!2026` | `auditor` | organisation‑wide read only — dashboards, Emissions and reports; no writes |
 
-The seed passwords predate the 12-character minimum (LP4-01) and still sign in — the minimum applies when a password is set. Invitation and password-reset emails sent locally land in the stack's mail catcher, **mailpit, at http://127.0.0.1:54324** (`pnpm setup` points the API at its SMTP port).
+Invitation and password-reset emails sent locally land in the stack's mail catcher, **mailpit, at http://127.0.0.1:54324** (`pnpm setup` points the API at its SMTP port).
 
 ---
 

@@ -1,13 +1,12 @@
 # 5. Rotation, rollback and recovery
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
 **Production** does not use the manifests and commands of this runbook, which are QA's.
 See [Rotate a production secret](#rotate-a-production-secret).
@@ -21,7 +20,9 @@ Every selected manifest must explicitly carry `storage_cleanup_hold` and
 rollback manifest. Clearing an on/unknown hold requires owner-run
 `--ack-clear-storage-hold` only after the runbook 04 reports have been reviewed.
 
-## Initial LP1-03 runtime handoff (owner-run, before G2)
+## Initial runtime handoff (new environment)
+
+Done on QA and production. Follow it when an environment or its Supabase project is created again.
 
 Keep application traffic and `runtime_secrets_ready` off during first setup.
 Runbook 02 stores only owner `direct-url` (`postgres.<project-ref>`, session 5432).
@@ -110,7 +111,7 @@ it is never a workload secret or an application environment variable.
    a release manifest or an existing runtime version. Put the returned version ID and runbook 02's backend version in the initial
    release manifest. This allows a complete immutable manifest before migration;
    the migration helper does not read or connect through the runtime URL.
-3. For L6 on the repaired Linux transport, follow runbook 03's separately approved
+3. Follow runbook 03's separately approved
    `owner-check` before activation and `runtime-check` after activation. These use
    the selected source's checker in a read-only transaction and hide credentials
    from Docker metadata/argv. A nonzero platform-default finding count still
@@ -147,8 +148,8 @@ it is never a workload secret or an application environment variable.
    the **Runtime connection and privilege evidence** procedure below before
    opening traffic. Enable foundation `runtime_secrets_ready`, deploy via runbook
    03, update the scheduled storage-verify job via runbook 06, and repeat the same
-   evidence procedure against the deployed version. Attach both identity and
-   privilege output, including all PUBLIC warnings, to the LP1-03 handoff.
+   evidence procedure against the deployed version. Keep both identity and
+   privilege output, including all PUBLIC warnings, as the evidence.
 
 ## Runtime connection and privilege evidence
 
@@ -262,9 +263,9 @@ LOGIN is disabled or sessions are closed: collect the separate SQL evidence belo
 
 ## Provision the loader login per environment
 
-**Hosted procedure — NOT RUN by this PR.** After the B1 migration, in the private
+**Hosted procedure.** After the migrations, in the private
 owner terminal open `owner-psql` with the exact selected `direct-url` version
-(command under Initial LP1-03 handoff above). Confirm current_user and session_user
+(command under [Initial runtime handoff](#initial-runtime-handoff-new-environment) above). Confirm current_user and session_user
 are both the project's owner (`postgres`), and review the both-role owner check.
 Do not grant memberships: TA013 expects the loader's **own** session login.
 
@@ -348,8 +349,8 @@ endpoint. Record the completed duration and pooler outcome. **Do not override
 timeouts for the probe:** it must reflect what the CLI inherits. A failure stops
 qualification; resolve the configuration with the platform owner, then repeat
 the unchanged-environment probe and the both-role check before loading.
-This is owner-run evidence, **NOT RUN** here; the identity unit tests prove no
-hosted timeout or pooler behaviour.
+This is owner-run evidence: the identity unit tests prove no hosted timeout or
+pooler behaviour.
 
 ## Load or withdraw from the owner workstation
 
@@ -460,7 +461,7 @@ the load procedure](#load-or-withdraw-from-the-owner-workstation) only for a
 reviewed idempotent retry with a fresh dry run. Never infer rollback from a missing report. After success,
 disable/close it too, run the owner reconciliation check, verify the release via
 `GET /api/v1/factors`, and retain both-role evidence. Users may need to save drafts
-again; B2's stale-calculation refusal is required by the staging gate.
+again: approval refuses a stale calculation.
 
 ## Disable, rotate or revoke the loader credential
 
@@ -508,7 +509,7 @@ For permanent revocation, disable and terminate first, then as owner
 `ALTER ROLE tonyai_factor_loader PASSWORD NULL;`, verify fresh-login refusal and
 retire its stored credential. Do not drop the cluster-wide role or its policies.
 A new project requires provisioning again; a data-only restore carries no role
-password. All these hosted steps remain **NOT RUN** until the owner records them.
+password.
 
 ## Owner draft clean-up
 
@@ -619,13 +620,32 @@ Each store prints only a validated Key Vault version ID; copy it into the new
 manifest before verification. Strict URL checks reject wrong roles, projects,
 regions, ports, query keys, TLS settings and CA paths. Backend keys require a live
 exact-project probe. New release IDs create fresh revisions even with unchanged
-images. Verify login, authenticated requests/new DB connections, all three bucket
+images. Verify login, authenticated requests/new DB connections, all four bucket
 probes and the browser build; update the scheduled job through runbook 06 before
 revoking old provider keys or disabling vault versions. Key-only rotation applies
 no migrations. A legacy JWT/anon-key rotation changes compiled browser inputs:
 rebuild the same qualified web source for the target/public key, select its digest,
 and retain the deployed API digest unless explicitly promoting an API release.
 Record references and results only.
+
+## Rotate QA's SMTP credential
+
+The secret `smtp-password` is an Entra client secret of `tonyaiqt-staging-smtp`. It expires on
+**2027-01-27**: that is the date recorded when it was created on 2026-10-30, and no record of a
+later rotation was found. Check the live date in Entra (the application → **Certificates &
+secrets**) before relying on it. When it expires, invitation and password-reset mail stops and
+the API reports failed sends; signed-in users notice nothing.
+
+1. In Entra add a second client secret to the same application, valid for at most 90 days. The
+   first one keeps working.
+2. Store the new value at the hidden prompt, name the returned version in a new manifest and
+   release it: [runbook 03 §3.5](03-deploy.md#35-api-smtp-parameters-lp4-01).
+3. Send one password reset to a synthetic account and see it arrive from `no-reply@tonyai.io`.
+4. Delete the old client secret in Entra, disable the old vault version, and record the new
+   expiry here.
+
+Production's credential is separate. Its expiry is in the owner's private credential register and
+it rotates as below.
 
 ## Rotate a production secret
 

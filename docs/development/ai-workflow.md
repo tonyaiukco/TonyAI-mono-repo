@@ -12,7 +12,7 @@ TonyAI is built by a **simulated software team of specialised AI subagents**, ea
 | **backend-integrator** | NestJS endpoints & services, frontend↔API wiring | `apps/api/src`, `apps/web/lib/api.ts` |
 | **frontend-engineer** | UI, auth flow, state, wiring pages to live data | `apps/web` |
 | **security-rls** | RBAC, RLS policies, tenant isolation, KVKK/GDPR, audit immutability | `apps/api` guards, `packages/db` RLS |
-| **data-factors** | Emission‑factor library (DEFRA/Türkiye/AIB), versioning, unit normalization, methodology | `packages/db` seed |
+| **data-factors** | Emission‑factor library (Türkiye: IPCC and ETKB), versioning, unit normalization, methodology | `packages/db` seed |
 | **qa-auditor** | Unit + E2E tests, RBAC/tenant tests, ISO/GHG conformance | `apps/**/test`, `e2e/` |
 | **devops-cloud** | Monorepo, Supabase, Docker, CI/CD, cloud deploy | repo root, `supabase/`, `.github/` |
 

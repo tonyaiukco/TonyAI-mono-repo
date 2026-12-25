@@ -10,19 +10,19 @@ This document defines role based access control for TonyAI Enterprise. It govern
 - data perimeter rules
 - audit responsibilities
 
-This document must be used as the single source of truth for permission logic across frontend and backend workflows.
+The source of truth for permissions is `ROLE_CAPABILITIES` in `@tonyai/shared-types`; this document explains it and the rules around it.
 
 ---
 
 ## 2. Role Definitions
 
-TonyAI uses the four roles of INC-2.6 §1 (`inc26-roles-approval-chain`, 2026-11-25); the canonical list is `USER_ROLES` in `@tonyai/shared-types`. Until 2026-11-25 the roles were `super_admin` (organisation-wide, now `masterkey`), `consultant` and `executive_viewer` (now `auditor`) and `data_entry` (now `standard_user`); audit rows keep the names they were written with (see `docs/architecture/data-model.md`, "Roles (RBAC)").
+TonyAI uses the four roles of INC-2.6 §1 (`inc26-roles-approval-chain`, 2026-11-25); the canonical list is `USER_ROLES` in `@tonyai/shared-types`. `masterkey` and `auditor` hold their role across the organisation. A company role (`super_admin` or `standard_user`) is held per company, so one person may be a super_admin in one company and a standard user in another; the membership selected for the session (`X-TonyAI-Membership`) supplies the request's role and scope ([security](../architecture/security.md#roles-per-company-and-the-selected-membership-phase3)). Audit rows written before 2026-11-25 keep the earlier role names.
 
 | Role | Responsibility | Data Scope |
 | :--- | :--- | :--- |
 | `masterkey` | The organisation's administrator: its group tree (companies, their control, the consolidation approach), facilities, period locks, targets, the inventory boundary, report capture and issue, users and roles | The whole organisation; holds no grant. There is no platform-wide administrator (D18) |
 | `super_admin` | Enters records and decides a standard user's records in its companies; manages their facilities; creates a `child_company` under one of its companies (and is granted it); writes its companies' inventory-boundary declarations in the open version; invites standard users into its companies | The companies it is explicitly assigned and, under the selected membership, every company and location beneath it in the current tree (Phase 3 Round 6 item 40). The stored grant still names one company; the branch is read from the tree on each request, so a company moved out of the branch leaves the scope |
-| `standard_user` | Enters, edits, submits and bulk-uploads records in its ticked categories | One main company (its `assigned` grant), plus the companies of a central reporter grant a masterkey may give it (`central_reporter.grant`); narrowed to the categories ticked on each grant ([D-20261126-01](../decisions/log/2026-11.md#d-20261126-01), [D-20261130-01](../decisions/log/2026-11.md#d-20261130-01)) |
+| `standard_user` | Enters, edits, submits and bulk-uploads records in its ticked categories | The companies it is granted, narrowed to the categories ticked on each grant. A central reporter grant (`central_reporter.grant`) is a membership of its own: it acts as a standard user in the companies and categories it names, and needs no company role beside it ([D-20261126-01](../decisions/log/2026-11.md#d-20261126-01), [D-20261130-01](../decisions/log/2026-11.md#d-20261130-01)) |
 | `auditor` | Reads everything, changes nothing | The whole organisation; holds no grant |
 
 No account is assigned to an associate or a sector group (`subsidiary_not_assignable`, `inc26-group-tree`).
@@ -46,6 +46,9 @@ Every row is a capability of `ROLE_CAPABILITIES` in `@tonyai/shared-types`, aske
 | `company.write` | Create any node of the group tree; change, move or delete a company; set its control | ✅ | ❌ | ❌ | ❌ |
 | `company.create_child` | Create a `child_company` under a `company` or `child_company` in scope (a super_admin: its selected branch), granted to its creator in the same step | ✅ | ✅ | ❌ | ❌ |
 | `consolidation.write` | Set the organisation's consolidation approach | ✅ | ❌ | ❌ | ❌ |
+| `organisation_node.delete` | Delete an eligible company or facility one created oneself | ✅ | ✅ | ❌ | ❌ |
+| `organisation_node.delete_any` | Delete an eligible company or facility another person created | ✅ | ❌ | ❌ | ❌ |
+| `tree.restructure` | Move or retire a company or a facility, rename a facility | ✅ | ❌ | ❌ | ❌ |
 | `location.write` | Create, edit and delete facilities (a super_admin in its selected branch; renaming a facility is the masterkey's alone) | ✅ | ✅ | ❌ | ❌ |
 | `period_lock.write` | Lock and unlock a period | ✅ | ❌ | ❌ | ❌ |
 | `target.write` · `intensity.write` | Targets and intensity denominators | ✅ | ❌ | ❌ | ❌ |
@@ -58,10 +61,14 @@ Every row is a capability of `ROLE_CAPABILITIES` in `@tonyai/shared-types`, aske
 | `import_batch.read_all` | Every import batch of the organisation (the others see their own) | ✅ | ❌ | ❌ | ✅ |
 | `audit.read` | The organisation-wide audit trail | ✅ | ❌ | ❌ | ✅ |
 | `record_trail.read_any` | Any readable record's and fuel batch's history (a standard user reads its own records' and batches') | ✅ | ✅ | ❌ | ✅ |
-| `users.list` · `users.invite` · `users.set_access` | List, invite and set the access of accounts (`INVITABLE_ROLES`, `ACCESS_ASSIGNABLE_ROLES`: a masterkey super_admins and auditors, a super_admin standard users in its companies) | ✅ | ✅ | ❌ | ❌ |
+| `users.list` · `users.invite` · `users.set_access` | List, invite and set the access of accounts (`INVITABLE_ROLES`, `ACCESS_ASSIGNABLE_ROLES`: a masterkey invites every role and sets a super_admin's and a standard user's access; a super_admin does both for standard users in its companies) | ✅ | ✅ | ❌ | ❌ |
 | `users.set_role` · `users.disable` | Change a role, disable or enable an account (never one's own) | ✅ | ❌ | ❌ | ❌ |
 | `onboarding.run` | Run a new organisation's setup wizard and finish it (INC-2.6 §7.1; `POST /organisation/onboarding/complete`) | ✅ | ❌ | ❌ | ❌ |
-| `central_reporter.grant` | Give, change or withdraw a standard user's central reporter grant: one category list over several owning companies, beside the user's one main company (INC-2.6 §4.1; `PUT /users/:id/central-reporter-grant`) | ✅ | ❌ | ❌ | ❌ |
+| `fuel_rows.take_over` | Withdraw any open batch, not only one's own | ✅ | ❌ | ❌ | ❌ |
+| `network_gas_composition.read` | Read a company's network gas compositions | ✅ | ✅ | ❌ | ✅ |
+| `network_gas_composition.write` | Set or withdraw a company's network gas composition | ✅ | ❌ | ❌ | ❌ |
+| `bulk_mapping.manage` | Manage the organisation's saved bulk-upload choices. A central reporter manages those of its own categories, decided from its membership | ✅ | ❌ | ❌ | ❌ |
+| `central_reporter.grant` | Give, change or withdraw a standard user's central reporter grant: one category list over several owning companies (INC-2.6 §4.1; `PUT /users/:id/central-reporter-grant`) | ✅ | ❌ | ❌ | ❌ |
 
 Everyone resets their own password from the sign-in page and changes their own language and theme.
 
@@ -78,7 +85,7 @@ The UI must show or hide navigation, pages, buttons, and actions based on role.
 
 ### Action Button Rules
 - `Add company` renders for a masterkey (`company.write`); a super_admin sees `Add child company` under a company of its selected branch (`company.create_child`)
-- `Approve` and `Return` render for the record's approver (`recordApprover`): a super_admin of the record's company for anyone else's record; the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's own record is decided by that masterkey alone (self-approval, R1); nobody else decides a record they created (D01; [D-20261125-06](../decisions/log/2026-11.md#d-20261125-06), [D-20261125-05](../decisions/log/2026-11.md#d-20261125-05))
+- `Approve` and `Return` render for the record's approver (`recordApprover`): a super_admin of the record's company for anyone else's record; the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's record is decided by any masterkey, its author included (recorded as `self_approve`, R1); a super_admin never decides a record it created (D01; [D-20261125-06](../decisions/log/2026-11.md#d-20261125-06), [D-20261125-05](../decisions/log/2026-11.md#d-20261125-05))
 - Only a masterkey locks or unlocks a period (`period_lock.write`) or voids an approved record (`record.void`)
 - `Save Draft` and `Submit for Review` render for every role that authors records (`record.author`: masterkey, super_admin, standard_user); `Submit for Review` only on the viewer's own record (D02)
 
@@ -105,7 +112,7 @@ The Approve button must only be enabled for the record's approver (`recordApprov
 - `submitted`
 - `under_review`
 
-The approver is a super_admin of the record's company for anyone else's record, and the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's own record is decided by that masterkey alone (self-approval, R1); nobody else decides a record they created (decision D01, 2026-09-29; the API answers 403 otherwise). Since Phase 3 Round 6 (item 40) each submission stores its receiving company, and the decider is a super_admin whose selected membership is that company. With the hosted switch `review_ancestor_routing` off (the default) the receiver is the record's own company, as above; once the owner turns it on, a fresh attempt goes to the nearest company above the record's owner, the owner first, with an active, explicitly assigned super_admin, and to the masterkeys when there is none or when the author is a reviewer anywhere in the organisation. A pending attempt keeps the receiver it was submitted to ([security](../architecture/security.md#record-lifecycle-who-decides-a-record)). Only the author may submit (D02), so the creator and the submitter are the same person.
+The approver is a super_admin of the record's company for anyone else's record, and the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's record is decided by any masterkey, its author included (recorded as `self_approve`, R1); a super_admin never decides a record it created (decision D01; the API answers 403 otherwise). Each submission stores its receiving company, and the decider is a super_admin whose selected membership is that company. With the switch `review_ancestor_routing` off (the default) the receiver is the record's own company, as above. It is on in QA and production: a fresh attempt goes to the nearest company above the record's owner, the owner first, with an active, explicitly assigned super_admin, and to the masterkeys when there is none or when the author is a reviewer anywhere in the organisation. A pending attempt keeps the receiver it was submitted to ([security](../architecture/security.md#record-lifecycle-who-decides-a-record)). Only the author may submit (D02), so the creator and the submitter are the same person.
 
 ## 5.2a Concurrent changes
 Two people acting on one record at once are serialised by the API (LP1-01): the second request runs after the first commits and is re-checked against the result. If it no longer holds — the record was approved while a reviewer was opening it, submitted while its author was still editing — the API answers 409 "This record was changed by someone else while your request was in progress. Reload it and try again." and changes nothing.
@@ -148,13 +155,11 @@ hands an attacker a tenant-enumeration oracle. The implemented rule is:
 
 List endpoints never 404: they return only the rows in scope.
 
-¹ **Narrowed 2026-07-30 (WP7).** The shipped `audit_log` RLS policy admits a
+The `audit_log` RLS policy admits a
 masterkey and an auditor of the same organisation only (`audit_log_select_scoped`).
-Per-record scoping has no column to hang on — audit rows are
-scoped by organisation, not by subsidiary. Widening it later is a policy change
-plus a scoping decision (which subsidiary does a `report` row with a null
-`entityId` belong to?), so it is deliberately out of scope for the WP7 viewer. One record's history
-is a separate read since WP5, built by the API from an allow-list and keyed by
+Audit rows are
+scoped by organisation, not by subsidiary. One record's history
+is a separate read, built by the API from an allow-list and keyed by
 the record and the caller's organisation; the policy above is unchanged.
 
 ## 6.3 Context Filtering Rule
@@ -202,8 +207,7 @@ by the containment probes in `scripts/rls-probes.mjs`).
   later means a projection change in `toDTO` — a partial DTO or a second
   serialiser, since `list()` and `get()` share it — not a policy change.
 - `audit_log` retention and the lawful basis for keeping these values
-  indefinitely are still unrecorded, and must be settled before staging holds
-  real customer data.
+  indefinitely are not recorded yet.
 
 ---
 
@@ -211,54 +215,27 @@ by the containment probes in `scripts/rls-probes.mjs`).
 
 How an account starts, recovers access and ends. The design is Decisions 2026-10-10 (second), K3–K6 ([D-20261010-02](../decisions/log/2026-10.md#d-20261010-02)), with sub-decisions S1–S12 ([D-20261010-03](../decisions/log/2026-10.md#d-20261010-03)).
 
+The mechanics are in [security, "Account lifecycle"](../architecture/security.md#account-lifecycle-lp4-01).
+
 | Step | Who | What happens |
 | :--- | :--- | :--- |
-| Provision an organisation and its first `masterkey` | Operator (`pnpm onboarding provision`, owner connection) | Organisation, its default subsidiary (the company itself, so a facility can be added at once — UAT round 2, K1; none for `--organisation-id`), profile and invitation created in one transaction, audited with a null `userId` and the operator in the diff; the invitation email follows. Re-run, it completes what failed and re-sends an unaccepted invitation; a dry run unless `--apply` |
+| Provision an organisation and its first `masterkey` | Operator (`pnpm onboarding provision`) | Organisation, default subsidiary, profile and invitation in one transaction; the email follows. A dry run unless `--apply`; a re-run completes what failed |
 | Register | Anyone with the registration code (`/register`) | Creates an organisation and becomes its masterkey |
-| Invite | `masterkey`, `super_admin` (`/users`) | A masterkey invites super_admins and auditors; a super_admin invites standard users into its companies (`INVITABLE_ROLES`; [D-20261130-03](../decisions/log/2026-11.md#d-20261130-03)). Profile (role, language), grants and invitation created first, audited; then the Supabase Auth user (same id) and the TR/EN email. A failed step is recorded on the invitation and shown on the screen; **Re-send** retries it with a fresh link |
-| Accept | The invitee | Opens the emailed link → `/auth/confirm` (a click, then `verifyOtp`) → invitation `accepted` (audited as the invitee) → chooses a password (≥ 12 characters) |
+| Invite | `masterkey` (every role); `super_admin` (standard users into its companies) | `INVITABLE_ROLES`. An address that already has an account gets the company role added, or an invitation to a further organisation. **Re-send** opens a fresh link and closes the last one |
+| Accept | The invitee | Opens the emailed link (`/invitation`, valid seven days) and continues. A new account chooses a password (≥ 12 characters); an existing one signs in with its own |
 | Reset a password | Anyone, signed out | `/forgot-password`: the same answer for every address; an enabled account gets a link in its own language, at most once per 5 minutes per address, audited |
-| Change role or access | `masterkey` (role; a super_admin's companies; a standard user's central reporter grant, `central_reporter.grant`); `super_admin` (a standard user's company and categories within its own grants, `users.set_access`) | Never one's own role. Any role change withdraws every grant the account holds, each withdrawal audited |
-| Disable / enable | `masterkey` | Refused from the account's **next request** (401 `account_disabled`; the web signs it out), banned in Supabase Auth with every session revoked (its password replaced); no session from before the enable — begun before the disable or while disabled, refreshed or not — survives it (401 `session_revoked`); an open invitation is revoked. A re-enabled person chooses a new password ("Forgot your password?"). Never one's own account, so the organisation keeps an active `masterkey`. A Supabase Auth step that fails is retried by `pnpm onboarding reconcile` |
-| Offboard an organisation | Operator (`pnpm onboarding offboard`) | `offboarded_at` set (D21's 90-day clock), every member disabled and banned, audited. Nothing is deleted until the lawyer confirms D21/D24 |
+| Change role or access | `masterkey` (roles; a super_admin's and a standard user's access; central reporter grants); `super_admin` (a standard user's companies and categories within its own) | Never one's own role. Each grant withdrawn is audited |
+| Disable / enable | `masterkey` | Refused from the account's **next request** (401 `account_disabled`), banned in Supabase Auth with every session revoked; an open invitation is cancelled. A re-enabled person chooses a new password. Never one's own account, so the organisation keeps an active `masterkey` |
+| Offboard an organisation | Operator (`pnpm onboarding offboard`) | `offboarded_at` set (D21's 90-day clock), its members' memberships ended and an account with no other one disabled, audited. Nothing is deleted until the lawyer confirms D21/D24 |
 
-One organisation per account (D17): an address with a profile anywhere cannot be invited again. Known residual (K4, Open questions): a disabled account's live access token can still read its own organisation through PostgREST until it expires (≤ 1 hour); the API refuses it at once.
+A person may belong to several organisations, one membership each. Known residual (K4): a disabled account's live access token can still read its own organisation through PostgREST until it expires (≤ 1 hour); the API refuses it at once.
 
 ---
 
 ## 7. Audit Trail Requirements
 
-Every significant action must be logged.
+Every significant action is logged in `audit_log`, which is append-only. A row holds `organisationId`, `userId`, `role`, `action`, `entity`, `entityId`, `diff` and `createdAt`. The actions are `AUDIT_ACTIONS` in `@tonyai/shared-types`.
 
-### Required Audit Fields
-- `userId`
-- `role`
-- `actionType`
-- `resourceType`
-- `resourceId`
-- `timestamp`
-- `comment` where applicable
-
-### Example actionType values
-- `create`
-- `edit`
-- `submit`
-- `approve`
-- `reject`
-- `lock`
-- `delete`
-- `login`
-- `request_unlock`
-- LP4-01's lifecycle verbs: `invite`, `accept`, `disable`, `enable`, `offboard`, `password_reset` (the current taxonomy is `AUDIT_ACTIONS` in `@tonyai/shared-types`). Rows no person performed — the operator CLI's, a reset requested through the public endpoint — carry a null `userId`; the operator is named in the diff. A diff never holds an invited person's address or name
-
-### Example JSON shape
-```json
-{
-  "userId": "user_001",
-  "role": "standard_user",
-  "actionType": "submit",
-  "resourceType": "activity_record",
-  "resourceId": "record_001",
-  "timestamp": "2026-04-14T10:12:00Z",
-  "comment": "Submitted for review"
-}
+- A row no person performed (the operator CLI's, a reset requested through the public endpoint) carries a null `userId`; the operator is named in the diff.
+- A diff never holds an invited person's address or name.
+- A reason (a rejection, a void) is in the diff.

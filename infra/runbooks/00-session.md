@@ -1,19 +1,18 @@
 # 0. Safe owner session and restoration
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
 ## L1: prerequisite evidence before provisioning
 
 L1 authorizes only local preparation and explicitly approved read-only metadata
-checks. Record each result in the central planning file as `VERIFIED`,
-`OWNER_CONFIRMATION_REQUIRED` or `BLOCKED`, with observation time and source.
+checks. Record each result privately as `VERIFIED`, `OWNER_CONFIRMATION_REQUIRED` or
+`BLOCKED`, with observation time and source.
 An expired CLI session or a cached `az account show` result is not live evidence.
 Never run provider registration, backend bootstrap, Terraform plan/apply or
 `supabase_setup.py` as an offline preflight.
@@ -45,11 +44,12 @@ Collect the following without requesting secret values:
 
 The binding is Supabase `eu-north-1` (Stockholm), Azure `swedencentral`,
 `staging`, prefix `tonyaiqt`, groups `tonyai-qatmp-tfstate` and
-`tonyai-qatmp-apps`. The owner selects a dedicated backend account matching
-`tonyaiqt[a-z0-9]{1,16}`; Azure name availability is a point-in-time check, not
-a reservation. Update the versioned `infra/config/hosted-qa-exception.json`
-with that confirmed account/subscription in a reviewed change before live use.
-Do not edit the frozen deployment policy or replace missing IDs with test UUIDs.
+`tonyai-qatmp-apps`, backend account `tonyaiqtqabe`. For a recreation the owner selects
+a new account matching `tonyaiqt[a-z0-9]{1,16}`; Azure name availability is a
+point-in-time check, not a reservation. Update the versioned
+`infra/config/hosted-qa-exception.json` with the confirmed account and subscription in a
+reviewed change before live use. Do not edit the frozen deployment policy or replace
+missing IDs with test UUIDs.
 
 After real nonsecret backend inputs and the exact exception are available, this
 pure validation makes no cloud call:
@@ -84,7 +84,7 @@ The state container/key pairs are `foundation` / `staging.tfstate` and
 `application` / `staging.tfstate`. Owner writes foundation;
 the later application writer gets only application-container access and the
 public `application_contract`, never foundation state. Keep its principal empty
-until the separately authorized WP-6 federation work.
+until the deploy identity exists (runbook 11, one-time owner setup).
 
 L1 does not require invented downstream outputs: full foundation validation
 awaits L1b's real SMTP client/SP IDs; Supabase's vault/web origin await L3.
@@ -122,8 +122,8 @@ of the nonsecret journal/release manifests outside Git; losing an intent journal
 requires owner recovery of creation provenance; it never authorizes project adoption. Never fill a secret into a JSON input.
 Use unique backend account, vault, registry, group and project names for each
 recreation. Production uses a separate backend account, RG, identities, vault,
-Supabase project and protected GitHub environment; LP2-04 completes its domain,
-email, backup and operational acceptance. No shared staging credentials/state.
+Supabase project and protected GitHub environment (runbooks 12 to 17) and shares no
+staging credential or state.
 
 ```bash
 az login --tenant '<tenant-uuid>' --output none

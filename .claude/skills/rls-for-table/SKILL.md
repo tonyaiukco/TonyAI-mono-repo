@@ -15,17 +15,20 @@ roles), client-role grants, and the runtime role's grants (step 2c).
 - `ENABLE ROW LEVEL SECURITY` — **never `FORCE`** (it breaks the owner's migrations and seed, and filters nothing useful for the runtime role, whose queries carry no user context).
 - App tables: **SELECT-only** policies for the `authenticated` role, keyed on `auth.uid()`. Writes go through
   the API (runtime role) — do **not** add INSERT/UPDATE/DELETE policies for client roles.
-- The explicit-grant branch **joins the caller's profile and requires the same organisation** (LP1-03) — never
-  a bare `user_subsidiary_access` lookup, even though the composite keys already refuse cross-organisation grants.
-- Audit-style tables: SELECT only for the organisation-wide readers, `p.role IN ('masterkey','auditor')` (as
+- Every branch reads the caller through **`public.tenant_principal()`**, never `profiles`: it answers the
+  caller's one accepted, standing organisation membership, and no row when the account is disabled or belongs
+  to several organisations (direct reads then fail closed). The grant branch also requires the
+  same organisation (`p.organisation_id = s.organisation_id`), even though the composite keys already refuse
+  cross-organisation grants.
+- Audit-style tables: SELECT only for the organisation-wide readers (`masterkey`, `auditor`, as
   `audit_log_select_scoped`); append-only (never any UPDATE/DELETE policy).
-- **Roles in a policy:** the organisation-wide branch names exactly `('masterkey','auditor')`; `super_admin`
-  and `standard_user` read through the grant branch only. Never add a role to the organisation-wide branch
-  to give it more — the scoped `super_admin` must never appear there. A condition that NARROWS one role
-  names the role that passes whole, not the one narrowed (`activity_records_select_scoped`'s category
-  clause: `p.role = 'super_admin' OR <row's category in usa.categories> OR <row is the holder's own>`), so a
-  role added later fails closed. The role lists mirror `ROLE_CAPABILITIES['scope.organisation']` and
+- **Roles in a policy:** the organisation-wide branch names exactly `masterkey` and `auditor`. A company role is
+  the grant's own `usa.role`, never `p.role`: one person may hold different roles in different companies. A
+  condition that NARROWS one role names the role that passes whole (`usa.role = 'super_admin'`), so a role
+  added later fails closed. The role lists mirror `ROLE_CAPABILITIES['scope.organisation']` and
   `['scope.granted']` in `@tonyai/shared-types`.
+- A client-readable table also carries the RESTRICTIVE `reviewed_notice_access` policy: no read before the
+  caller has reviewed the current notices.
 
 ## Steps
 1. Create an empty migration:
@@ -49,28 +52,55 @@ roles), client-role grants, and the runtime role's grants (step 2c).
    END $$;
    ```
 
-   **(b) Enable RLS and add the tenant-scoped SELECT policy** (example for a child of `subsidiaries`):
+   **(b) Enable RLS, revoke, grant and add the policies** (example for a child of `subsidiaries` whose rows
+   carry a category and an author, modelled on `activity_records`; pattern for the block:
+   `20261210100000_round7_foundation`, for the branch policy: `20261209130000_descendant_company_reads`):
    ```sql
-   ALTER TABLE "<table>" ENABLE ROW LEVEL SECURITY;
+   ALTER TABLE public."<table>" ENABLE ROW LEVEL SECURITY;
+   REVOKE ALL ON public."<table>" FROM PUBLIC;
 
-   CREATE POLICY "<table>_select_scoped" ON "<table>" FOR SELECT TO authenticated
-   USING (EXISTS (
-     SELECT 1 FROM subsidiaries s
-     WHERE s.id = "<table>".subsidiary_id
-       AND (
-         EXISTS (SELECT 1 FROM user_subsidiary_access a JOIN profiles p ON p.id = a.user_id
-                 WHERE a.subsidiary_id = s.id AND a.user_id = (SELECT auth.uid())
-                   AND p.organisation_id = s.organisation_id)
-         OR EXISTS (SELECT 1 FROM profiles p WHERE p.id = (SELECT auth.uid())
-                    AND p.role IN ('masterkey','auditor')   -- the organisation-wide branch
-                    AND p.organisation_id = s.organisation_id)
-       )
-   ));
+   DO $$
+   BEGIN
+     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN RETURN; END IF;
+     REVOKE ALL ON public."<table>" FROM anon, authenticated, service_role;
+     GRANT SELECT ON public."<table>" TO authenticated;
+
+     CREATE POLICY reviewed_notice_access ON public."<table>" AS RESTRICTIVE FOR ALL TO authenticated
+       USING ((SELECT public.current_identity_has_reviewed_notices()))
+       WITH CHECK ((SELECT public.current_identity_has_reviewed_notices()));
+
+     CREATE POLICY "<table>_select_scoped" ON public."<table>" FOR SELECT TO authenticated
+     USING (EXISTS (
+       SELECT 1 FROM public.subsidiaries s
+       WHERE s.id = "<table>".subsidiary_id
+         AND (
+           EXISTS (SELECT 1 FROM public.user_subsidiary_access usa
+                     JOIN public.tenant_principal() p ON p.id = usa.user_id
+                    WHERE usa.subsidiary_id = s.id
+                      AND usa.user_id = (SELECT auth.uid())
+                      AND p.organisation_id = s.organisation_id
+                      AND (   -- the company role; leave this clause out when rows carry no category
+                        (usa.kind = 'assigned' AND usa.role = 'super_admin'::"UserRole")
+                        OR ("<table>".category = ANY (usa.categories)
+                            AND (usa.kind <> 'assigned'
+                                 OR NOT category_entered_by_central_reporter(usa.subsidiary_id, "<table>".category)))
+                        OR "<table>".created_by = (SELECT auth.uid())
+                      ))
+           OR EXISTS (SELECT 1 FROM public.tenant_principal() p   -- the organisation-wide branch
+                       WHERE p.id = (SELECT auth.uid())
+                         AND p.role = ANY (ARRAY['masterkey','auditor']::"UserRole"[])
+                         AND p.organisation_id = s.organisation_id)
+         )
+     ));
+
+     -- A super_admin also reads the companies beneath each one it is assigned.
+     CREATE POLICY "<table>_branch_read" ON public."<table>" FOR SELECT TO authenticated
+       USING (subsidiary_id IN (SELECT subsidiary_id FROM public.current_company_branches()));
+   END $$;
    ```
-   The first branch is the grant branch (a `super_admin` or `standard_user` granted the row's company,
-   same organisation); the second the organisation-wide branch (a `masterkey` or an `auditor` of the row's
-   organisation). A table whose rows carry an activity-record category must add the standard user's
-   category condition to its grant branch, as `activity_records_select_scoped` does.
+   Compare the scoped policy with the live one before copying it:
+   `SELECT qual FROM pg_policies WHERE policyname = 'activity_records_select_scoped';`. A table only the API
+   reads gets no grant to `authenticated` and no client policy (see "A table only the API reads" below).
 
    **(c) Grant the runtime role exactly what the API does with the table** — never `ALL`, never TRUNCATE;
    an append-only table gets `SELECT, INSERT` only; a table the API row-locks (`FOR UPDATE`) needs UPDATE:

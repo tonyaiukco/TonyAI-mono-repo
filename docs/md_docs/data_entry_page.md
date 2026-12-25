@@ -2,17 +2,10 @@
 **Route:** `/data-entry`
 
 ## 1. Page Purpose
-The Data Entry page is the main operational workspace for creating, editing, uploading, and submitting activity data records.
-
-It is designed as a split view workspace that supports:
-- structured category navigation
-- dynamic entry forms
-- live emissions calculation preview
-- anomaly detection
-- evidence upload
-- draft and submission workflows
+The Data Entry page is the workspace for creating, editing, uploading and submitting activity records, with a live calculation preview, anomaly feedback and evidence upload.
 
 ---
+
 
 ## 2. Page Architecture
 
@@ -34,111 +27,29 @@ The page reads in a fixed order (UAT round 2, BUG-R2-05):
 
 ---
 
-## 3. Component: Live Session Totals
+## 3. Totals
+The page shows no running total: a sum over drafts, submitted and approved records would read as a figure it is not. Totals live on Emissions.
 
-**Layout:** 4 column metrics row on desktop
-
-These values update from frontend state before final database commit.
-
-| Metric Box | Label | Logic | Unit |
-| :--- | :--- | :--- | :--- |
-| BOX-01 | Total Session Impact | Sum of current draft and active session entries in the current page context | tCo2e |
-| BOX-02 | Scope 1 Subtotal | Sum of active session entries in Scope 1 | tCo2e |
-| BOX-03 | Scope 2 Subtotal | Sum of active session entries in Scope 2 | tCo2e |
-| BOX-04 | Scope 3 Subtotal | Sum of active session entries in Scope 3 | tCo2e |
-
-### Notes
-- These are session level working totals
-- They are not the same as approved reporting totals
-- Values should reflect current editable state where possible
+## 4. Choosing a Category
+The category is a field of `Reporting scope`. It lists the categories the user may enter, and choosing one loads its form.
 
 ---
 
-## 4. Component: Category Navigation
-
-### Layout
-Left side panel with:
-- category search
-- accordion groups
-- status badges
-
-### Search
-Small search bar to filter categories by name
-
-### Accordion Groups
-- **Scope 1**
-  - stationary_combustion
-  - mobile_combustion
-  - process_emissions
-  - fugitive_emissions
-
-- **Scope 2**
-  - purchased_electricity
-  - purchased_heating
-  - purchased_steam
-  - purchased_cooling
-
-- **Scope 3 Upstream**
-  - purchased_goods_and_services
-  - capital_goods
-  - fuel_and_energy_related_activities
-  - upstream_transportation_and_distribution
-  - waste_generated_in_operations
-  - business_travel
-  - employee_commuting
-  - upstream_leased_assets
-
-- **Scope 3 Downstream**
-  - downstream_transportation_and_distribution
-  - processing_of_sold_products
-  - use_of_sold_products
-  - end_of_life_treatment_of_sold_products
-  - downstream_leased_assets
-  - franchises
-  - investments
-
-### Visual State
-Each category item should show a status badge such as:
-- `draft`
-- `submitted`
-- `missing`
-- `approved`
-- `locked`
-
-### Interaction
-Selecting a category loads the corresponding dynamic form in the center workspace.
-
----
 
 ## 5. Component: Dynamic Input Form
 
-Fields change based on selected `categoryKey`.
-
-### 5.1 Header Section
-- **Title:** Category name
-- **Instructions:** Short helper text explaining expected activity data and evidence type
+Fields change with the selected category.
 
 ### 5.2 Entry Fields
-- **Reporting Entity:** Select dropdown for subsidiary or operational location
-  - selected entity determines `geographyCode` for factor selection
-- **Date Range:** Start date and end date picker
-- **Activity Value:** Numeric input
-- **Unit Selector:** Filtered dropdown based on `categoryKey`
-- **Description / Notes:** Optional text area
-
-### 5.3 Optional Conditional Fields
-Show when relevant:
-- `Reason for Variance`
-- sub category selector
-- month or reporting period selector
-- evidence requirement note
+- **Reporting entity:** the subsidiary, and one of its locations or the whole subsidiary. The chosen entity determines the `geographyCode` the factor is selected by.
+- **Period:** the reporting year and a monthly, quarterly or annual period.
+- **Activity value** and **unit**; the units are those the category accepts.
+- **The category's own inputs**, such as the activity type or the equipment lines.
+- **Reason for Variance**, when the figure is flagged (§7.2).
 
 ### 5.4 Validation Rules
-- required fields must be completed
-- unit must match allowed category units
-- numeric value must be valid
-- anomaly comment must be completed when triggered
-- required evidence must be present before completion status can become complete
+The rules are `validation_anomaly_rules.md` §2–§3; the API enforces them.
+
 
 ### 5.5 Fire Suppression and the Refrigerant Entry (UAT round 4, BUG-12)
 **Fire Suppression** is its own Scope 1 category beside Refrigerants ("Yangın söndürme" in Turkish). For a Türkiye site its form is annual and priced by the capacity method, exactly as a refrigerant record is (`calculation_logic.md` §2.4):
@@ -191,7 +102,7 @@ A refrigerant record without a file lists its four accepted documents: the equip
 ### One File for Several Records
 A saved refrigerant or fire suppression record offers **Attach this document to the year's other gas records** when its subsidiary and year hold at least two records of the same category that the user may attach files to. The records table opens its attach step with those records ticked. The shortcut never crosses the two categories.
 
-One document can evidence several records of the same subsidiary (WP8 decision 3a) — e.g. a quarterly invoice behind three monthly records, or the invoice behind the drafts of an import. It is attached from **Entered records** (§9.2), not from the vault, and the vault of each record then lists it. Attaching and removing follow the record's own rules: its author or a `super_admin`, while it is a `draft` or `rejected`, and while its period is open.
+One document can evidence several records of the same subsidiary (WP8 decision 3a) — e.g. a quarterly invoice behind three monthly records, or the invoice behind the drafts of an import. It is attached from **Entered records** (§9.2), not from the vault, and the vault of each record then lists it. Attaching and removing follow the record's own rules: its author only, a `super_admin` included, while it is a `draft` or `rejected`, and while its period is open.
 
 ---
 
@@ -200,16 +111,10 @@ One document can evidence several records of the same subsidiary (WP8 decision 3
 The right side panel provides live calculation visibility and anomaly feedback.
 
 ### 7.1 Real Time Calculation Card
-- **Label:** `Live Calculation Estimate`
-- **Formula View:** `{{activityValue}} {{unit}} × {{factorValue}} = {{kgCo2e}} kgCo2e`
-- **Primary Result:** large bold `X.XX tCo2e`
-- **Factor Traceability:** methodology and geography source text such as:
-  - `Source`: the factor row's source and its release edition (`Source: {source} ({version})`), and `Package sealed on` with the seal date
-- **Optional Detail:**
-  - normalized value
-  - conversion applied
-  - factor source label
-  - a `Factor status` row: Authoritative, or Placeholder — not authoritative, when the factor or a conversion is a placeholder (`isAuthoritativeSnapshot`)
+- **Primary result:** the figure in tCO₂e, with its scope and kgCO₂e
+- **Trace:** geography, normalised input and any conversion, methodology, source and release edition (`{source} ({version})`), and `Package sealed on` with the seal date
+- a `Factor status` row: Authoritative, or Placeholder — not authoritative, when the factor or a conversion is a placeholder (`isAuthoritativeSnapshot`)
+
 
 ### 7.2 Anomaly Alert
 This appears conditionally.
@@ -228,7 +133,7 @@ Calculated result differs by more than 50 percent from the rolling average of th
 | `1`–`2` and no average | the same neutral note, saying the record was scored when the check needed three periods (a verdict from before 2026-11-11, kept until the record is next saved or submitted) |
 | `null` | "no calculated figure", so there is nothing to compare — the Water case |
 
-The normative statement of the rule, including why the baseline key deviates from VAR §4.1 as originally written, is `validation_anomaly_rules.md` §4.1. This section describes only what the Data Entry screen does with it.
+The normative statement of the rule is `validation_anomaly_rules.md` §4.1. This section describes only what the Data Entry screen does with it.
 
 #### UI Behaviour
 - right panel alert card border turns amber
@@ -336,32 +241,6 @@ The server-side rules behind this section, and the reasons for them, are in [`do
 
 ## 10. Interaction States
 
-### Loading
-- shimmer or skeleton on calculation preview card
-- disabled actions while loading or validating
-
-### Success
-- show action specific toast
-- refresh category badge and relevant matrix state
-
-### Locked
-If record status is `locked`:
-- disable all form fields
-- disable upload changes
-- show locked badge
-- show no unlock action here; a masterkey unlocks the period on Subsidiaries (`period_lock.write`)
-
-### Submitted or Approved
-If record status is `submitted` or `approved`:
-- fields become read only for every role
-- audit visibility remains available
-- a `submitted` record can be recalled to draft by its author before review starts (§8); an approved figure is corrected by void and `Copy to new draft`
-
----
-
-## 11. Notes for Development
-- This page is for creation and submission, not historical analysis
-- Calculation preview must update in real time when enough valid data exists
-- Category navigation and badge states must stay in sync with current record state
-- Use `tCo2e`, `kgCo2e`, `categoryKey`, and `geographyCode` consistently
-- Keep the right side intelligence panel visible on desktop because it is a core value feature
+- **Loading:** a skeleton on the calculation preview, and actions disabled while a save or submit runs.
+- **Locked:** the fields and uploads are disabled. The page offers no unlock; a masterkey unlocks the period on Subsidiaries (`period_lock.write`).
+- **Submitted or approved:** the fields are read only for every role. The author can recall a `submitted` record before review starts (§8); an approved figure is corrected by void and `Copy to new draft`.

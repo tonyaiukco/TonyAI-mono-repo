@@ -81,6 +81,15 @@ summary warns; reject the run if production needs that change, because no run ap
 A **new** setting needs code first: `production_settings.py` writes it, and a test keeps
 its names equal to the Terraform module QA uses.
 
+### The storage cleanup hold
+
+`storage_cleanup_hold` is **still on** in production. While it is on, no file is removed from
+Storage: the eleven deletions that were due when QA's data was copied are waiting, and every later
+deletion joins them. Releasing the hold deletes those files for good, so it is the owner's
+decision. Before it, run the reconciliation report of
+[runbook 04](04-verify.md#44-rollback-and-recovery-boundaries-f11f12) and read the list. Then set
+the field to `false` as above; the summary shows a red box, which is expected this once.
+
 ### Rotate a secret
 
 The record names an exact version, so a new version in the vault changes nothing until a
@@ -201,7 +210,7 @@ The new policy applies at once, before the new release serves. The first use is 
   gives the same answer until production and the record agree.
 - **After a green run:** there is no on-demand rollback. Revert on `main`, let QA
   deploy it, and run Deploy Production again. To contain an incident meanwhile, follow
-  the containment steps in [runbook 16](16-production-qualification.md).
+  the containment steps in [runbook 16](16-production-qualification.md#contain-an-incident).
 
 Re-running a failed run needs a new approval.
 

@@ -1,11 +1,14 @@
 # Empty production foundation in Sweden Central
 
+**Completed** for `tonyaiprod`. Use it only to build a production foundation from nothing. The live
+foundation has [no ordinary change path](../terraform/README.md#changing-productions-foundation).
+
 Each cloud read, paid operation and change needs separate owner approval.
 Use a clean owner terminal without service principal, OIDC or QA environment
 variables. Record the current QA revision and compare it again after setup.
 Keep the existing automatic QA deployment and rollback paths unchanged.
 
-1. Complete the [independent target record](../README.md#empty-production-foundation).
+1. Complete the [independent target record](../README.md#production-target).
    Check regional capacity and cost, name availability including soft-deleted
    vaults, subscription and tenant, and the signed-in user. Check effective
    Azure access including inherited assignments and group membership at
@@ -56,5 +59,4 @@ or customer access follows from this checklist.
 
 On failure stop, retain inputs, state, locks and journals, and reconcile only
 the production resources with the owner. Never destroy, transplant state or
-redirect QA. PR 2 still needs the actual QA-approved revision, manual release,
-migration and one-time data transfer, TLS, mail, monitoring and opening checks.
+redirect QA.

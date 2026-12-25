@@ -1,46 +1,60 @@
-# TonyAI cloud foundation (LP2-01)
+# TonyAI cloud infrastructure
 
-**Hosted phase (owner decision 2026-10-28).** For the next two to three months QA and
-the pilot run the database, Auth and Storage on **Supabase Cloud (Pro), North EU —
-Stockholm (`eu-north-1`)** and the web and API on **Azure Container Apps in Sweden Central
-(`swedencentral`)**, built from scratch through the reviewed hosted
-path (runbooks 00–06; the `terraform/foundation` and `terraform/application` roots). Claude Code orchestrates it ([D-20261107-02](../docs/decisions/log/2026-11.md#d-20261107-02)); every live operation is owner-run or
-owner-approved. Plan, work packages and live operations:
-[`docs/plan/hosted-roadmap.md`](../docs/plan/hosted-roadmap.md).
-The staging deployment runbook (LP2-01) that used to sit in the root README:
-[`staging-deployment.md`](staging-deployment.md).
-The self-hosted Supabase route (Sweden Central: runbooks 07–10, the `selfhost` and
-`qa` Terraform roots, the `r3_*`, `replacement*` and Sweden `qa_*` helpers and their
-workflows) was retired by [D-20261210-03](../docs/decisions/log/2026-12.md#d-20261210-03):
-its Azure groups were deleted on 2026-12-10 and its files removed. History is in git.
+QA and production run the database, Auth and Storage on **Supabase Cloud (Pro)** in Stockholm
+(`eu-north-1`) and the web and API on **Azure Container Apps** in Sweden Central
+(`swedencentral`). What the route is, its rules and what is open:
+[hosted roadmap](../docs/plan/hosted-roadmap.md). Every live operation is run or approved by the
+owner, except QA's automatic deploy.
 
-The **hosted reference** below (runbooks 00–06) targets Azure Sweden Central
-(`swedencentral`) and Supabase North EU — Stockholm (`eu-north-1`). WP-2 (#253) added the
-exact hosted-QA exception and ACS Email foundation. WP-3 (#254) supplies all three private
-buckets, hosted smoke fixtures and runbooks 00–06/11; cloud acceptance remains owner-run.
-Example inputs remain placeholders, not live contracts.
+| Path | What it holds |
+|---|---|
+| `terraform/foundation` | the resource group's shared resources: registry, vault, logs, identities, mail, certificates, monitoring |
+| `terraform/application` | the two Container Apps |
+| `config/` | example inputs, limits, the pinned targets and production's settings (`production-settings.json`) |
+| `scripts/` | the owner's helpers and the two deploy programs |
+| `runbooks/` | procedures (next section) |
+| `tests/` | offline tests; none of them touches a cloud |
 
-**Hosted phase (owner decision 2026-10-26, extended to the pilot on 2026-10-28; Codex).**
-The lane uses `tonyai-qatmp-apps`, `tonyai-qatmp-tfstate`, prefix `tonyaiqt` and
-environment `staging`, with no VNet. `config/hosted-qa-exception.json` binds the reviewed
-subscription to owner-selected dedicated backend `tonyaiqtqabe`. Its example file
-remains a fail-closed template. L1's read-only name-availability result is not a
-reservation; recheck before provisioning. L1/L1b and the owner-run L2 backend
-completed on 2026-10-29. L3's first apply stopped at the SMTP child-name
-collision. Its separately approved recovery on `6bceba82` completed with
-18 resources and an unlocked lease; `*-smtp-user` is distinct from the public
-`*-smtp` login. L4/L4a and L5 completed. L6's first migration stopped at Prisma
-TLS; the local Linux transport repair is not a live retry. Session restoration
-uses verified subscription/group/registry identifiers. Diagnostics destination
-and vault ACL findings remain open. Follow the central LP2-HQ record and
-[runbook 03](runbooks/03-deploy.md#32-deploy-migrations-separately) for separate
-probe, migration and owner/runtime approvals.
-Both hosted Terraform roots and the Python entrypoints check the same exact tuple;
-backend bootstrap and hosted Terraform invocation also bind the backend group/account.
-The shared backend shape validator remains; the hosted writer accepts only the pinned
-hosted backend. `config/deployment-policy.json` and the
-original subscription-refusal condition stay unchanged. Plan:
-[`docs/plan/hosted-roadmap.md`](../docs/plan/hosted-roadmap.md).
+QA's exact target is pinned in `config/hosted-qa-exception.json` and checked by both Terraform roots
+and the Python entry points; its example file is a template that refuses to run. The backend
+bootstrap accepts only the pinned backend. `config/deployment-policy.json` and the original
+subscription refusal stay unchanged. Example inputs are placeholders, not live contracts.
+
+## Runbooks
+
+**In daily use**
+
+| Runbook | Use it to |
+|---|---|
+| [11 — Hosted QA](runbooks/11-qa-hosted.md) | understand or stop QA's automatic deploy, roll back, change a switch, check a release |
+| [17 — Deploy Production](runbooks/17-production-deploy.md) | release to production, change a setting, change the Auth policy |
+| [05 — Rotation](runbooks/05-rotation.md) | rotate a secret, run the owner reconciliation check, use the factor loader's login, recover state or a vault |
+| [06 — Operations](runbooks/06-operations.md) | read readiness and alerts, plan a migration's compatibility |
+
+**Building or restoring an environment** (QA was built with these)
+
+| Runbook | Use it to |
+|---|---|
+| [00 — Session](runbooks/00-session.md) | open a safe owner session |
+| [01 — Azure](runbooks/01-azure.md) | bootstrap the Terraform backend, apply the foundation, prepare mail |
+| [02 — Supabase](runbooks/02-supabase.md) | create the project, Auth policy, keys and buckets |
+| [03 — Deploy](runbooks/03-deploy.md) | build images, migrate, make an owner release, recover a failed migration |
+| [04 — Verify](runbooks/04-verify.md) | collect acceptance evidence, restore a database, create the first organisation |
+
+**Completed once, for production.** Not to be run against today's production. They stay for building
+such an environment again and as the description of what was done.
+
+| Runbook | What it was |
+|---|---|
+| [12 — Production foundation](runbooks/12-production-foundation.md) | the empty Azure foundation |
+| [13 — Production Supabase](runbooks/13-production-supabase.md) | the empty Supabase project |
+| [14 — First release and copy](runbooks/14-production-release.md) | the first release, the one copy of QA's data and the opening |
+| [15 — Relational transfer](runbooks/15-production-relational.md) | the copy's contract, table by table |
+| [16 — Qualification](runbooks/16-production-qualification.md) | DNS, TLS, mail and Auth checks. Its [incident containment](runbooks/16-production-qualification.md#contain-an-incident) is current |
+
+Runbooks 07 to 10 belonged to the retired self-hosted route and are gone.
+
+## Mail, registration and the evidence assistant
 
 Foundation's `email` block accepts only the owner's existing Entra client ID,
 service-principal object ID and tenant ID, plus optional domain settings. ACS Email
@@ -72,6 +86,8 @@ verification, then set `custom_domain_verified = true` in a reviewed follow-up i
 The service also enforces verification when linking; an unverified domain remains
 unlinked. Entra provisioning, DNS and every cloud operation remain owner-run.
 
+## Tools and secrets
+
 Offline checks include `python3 infra/tests/check_hosted_terraform.py` after both
 hosted roots have been initialized with `-backend=false`: it tests the exact target,
 six wrong-target cases per root and ACS residency/RBAC mutations in disposable copies.
@@ -83,21 +99,7 @@ locks belong with each root; no Supabase or secret-reading Terraform provider
 is used. Hosted helper secrets stay in memory and Key Vault.
 Secret payloads never enter tfvars, state, plan files, logs, repository files or chat.
 
-## Hosted route for QA and the pilot (00–06)
-
-Supabase Cloud `eu-north-1` + Azure `swedencentral`, built from scratch. WP-2 is merged; WP-3 is local preparation, not live evidence.
-Follow the hosted plan's L1–L10 dependency order: project creation at L4, actual
-privilege/readback go/no-go at L4a, then migrations/deploy. Entra IDs precede
-foundation; SMTP secret storage follows vault creation.
-
-1. [Restore a safe session](runbooks/00-session.md).
-2. [Prepare SMTP identities, bootstrap backend and apply foundation; OIDC deferred to WP-6](runbooks/01-azure.md).
-3. [Create/resume Supabase, configure Auth/JWKS and private buckets](runbooks/02-supabase.md).
-4. [Build immutable images, migrate, deploy one release](runbooks/03-deploy.md).
-5. [Collect live acceptance and fresh-recreation evidence; restore a database](runbooks/04-verify.md).
-6. [Rotate, roll back or recover state/vault; run the owner reconciliation check](runbooks/05-rotation.md).
-7. [Prove readiness, alert delivery and staging acceptance](runbooks/06-operations.md).
-8. [Issue QA access and record hosted acceptance](runbooks/11-qa-hosted.md).
+## Storage buckets and smoke
 
 Provisioning/readback, readiness and scheduled verification cover `evidence`
 (10 MiB), `import-sources` (32 MiB: CSV, XLSX, XLS), `report-artifacts` (20 MiB,
@@ -108,15 +110,17 @@ contract, and `cloud_ops.py buckets` updates an existing bucket in place.
 Smoke uses two synthetic masterkey tenants with canonical hosted geography;
 all-role, factorless lifecycle and retained-PDF acceptance are separate owner checks.
 
-## Authoritative writers: the hosted path
+## Authoritative writers
 
 | Surface | Sole writer | Access |
 |---|---|---|
-| The hosted phase's own backend (`tonyai-qatmp-tfstate` and its account): group/account, firewall, containers, recovery/lock and backend RBAC | `bootstrap_backend.py` (pinned to that pair by WP-2) | Owner only; no Terraform state needed |
+| Each environment's backend (`tonyai-qatmp-tfstate`, `tonyai-prod-tfstate` and their accounts): group/account, firewall, containers, recovery/lock and backend RBAC | `bootstrap_backend.py` (accepts only the pinned pairs) | Owner only; no Terraform state needed |
 | Azure resource group, registry, logs, environment, diagnostics, vault, managed identities, Azure role assignments | `terraform/foundation` | Owner; `foundation` blob container only |
 | Scheduled verification job and operator alert delivery | `terraform/foundation` optional `config.monitoring` | Owner only; pinned runtime image/secret references, no deployer grant |
-| Entra app/SP/federation and RG `githubClientId`/`githubPrincipalId` recovery markers | Reviewed `configure_oidc.py` | Owner Graph access; these two tag fields are explicitly excluded from Terraform ownership |
-| Both Container Apps, revisions, ingress, image digests, secret references | `terraform/application`, through `deploy-apps.sh` | First create by owner; then app-scoped deployer and `application` blob container |
+| Entra apps, service principals and federation (mail, the two deploy identities) | The owner, by hand as runbooks 01, 11 and 17 describe | Owner Graph access |
+| QA's Container Apps: settings, secret references, ingress | `terraform/application`, through `deploy-apps.sh` | Owner, with `QA deploy` stopped (runbook 11); `application` blob container |
+| QA's image digests, revision suffix and release tags | `qa_autodeploy.py`, in `deploy-qa.yml` and `rollback-qa.yml` | QA's deploy identity, on every merge |
+| Production's image digests and app settings | `production_deploy.py`, in `deploy-production.yml`, from `config/production-settings.json` | Production's deploy identity, after an approval. Terraform's application root is never applied to production again |
 | Supabase project, Auth/signing keys, buckets | `supabase_setup.py`, journaled Management API calls | Owner management token entered with hidden input |
 | Key Vault secret **values** | Supabase transfer or explicit `release_secrets.py store` rotation | Owner; no Terraform secret resource/data source |
 | Builds and Prisma migrations | Build/migration helpers | Outside Terraform |
@@ -129,11 +133,6 @@ application root. `database-url` is the runtime role and `direct-url` is owner-o
 and controlled fixture provisioning. Bootstrap writes only `direct-url`; runbook
 05 activates runtime login before workload access. Rotate the credentials
 independently and disable historical owner-backed runtime versions. Enforced GitHub environment protections are required.
-
-Bicep is retired from the active tree. Its reviewed baseline remains in Git at
-`40ed0f9` (#139); there is no second Azure writer to apply. The original Bicep-to-Terraform transition was designed for an empty legacy
-state. **The hosted phase starts from that empty state** in its own new backend
-account.
 
 ## Offline validation
 
@@ -159,7 +158,7 @@ pnpm test
 ```
 
 `check_mutations.py` runs a full infrastructure baseline once, then uses the
-relevant test module for each of its 119 regression mutants, retaining a clean
+relevant test module for each of its regression mutants, retaining a clean
 control in every disposable copy. This avoids repeatedly invoking unrelated
 loader mutations and subprocess fixtures. Progress includes the mutant name,
 test selector and control/mutant/total durations, flushed as each result arrives.
@@ -174,11 +173,10 @@ This isolated test directory is not a deployment state.
 Terraform tests use **mock providers**. They test expressions/guards and do not
 establish permissions, region availability, provisioning, pricing, OIDC, TLS,
 secret resolution or health. Infrastructure CI has no cloud credentials and never
-applies resources. D22 keeps per-PR E2E nongating; full release-candidate E2E and
-flow-changing manual runs remain required elsewhere.
+applies resources.
 
 See [provider/state security review](terraform/README.md). API `/health` is process liveness after Nest startup; `/health/ready` checks
-bounded DB connectivity and all three private Storage buckets. `/health/synthetic`
+bounded DB connectivity and all four private Storage buckets. `/health/synthetic`
 requires a real authenticated profile. Full lifecycle acceptance remains owner-run. The included CA under
 `infra/certs/` remains in the API Docker context; other infra files and all
 Terraform/owner artifacts are excluded.
@@ -191,24 +189,15 @@ remote Docker endpoints. `verify` is offline; `probe`, `migrate`, `owner-check` 
 source inside a read-only transaction; platform-default findings need owner review. The legacy `cloud_ops.py migrate` refuses before secret
 access. No local proof authorizes hosted migration, runtime activation or deploy.
 
-## Empty production foundation
-
-Follow the owner procedures for the [Azure foundation](runbooks/12-production-foundation.md)
-and then the [Supabase project](runbooks/13-production-supabase.md).
-Both targets use the protected subscription and Sweden Central.
-Continue with [manual production release](runbooks/14-production-release.md),
-[relational transfer](runbooks/15-production-relational.md) and
-[qualification and activation](runbooks/16-production-qualification.md).
-Ordinary production releases use the approved GitHub workflow
-[Deploy Production](runbooks/17-production-deploy.md).
-Each provider operation and expense requires separate owner approval.
+## Production target
 
 | Target | Environment | Group / state group | Prefix | Web / API |
 | --- | --- | --- | --- | --- |
 | QA | staging | tonyai-qatmp-apps / tonyai-qatmp-tfstate | tonyaiqt | qa.tonyai.io / api.qa.tonyai.io |
 | Production | production | tonyai-prod-apps / tonyai-prod-tfstate | tonyaiprod | app.tonyai.io / api.tonyai.io |
 
-Leave the tracked QA exception and deployment policy intact. With a private
+Production's exact target is a private, untracked policy file on the owner's machine. To create it
+for a new environment, leave the tracked QA exception and deployment policy intact. With a private
 umask (077), copy `infra/config/hosted-production.example.json` to
 `infra/config/hosted-production.local.json` from the repository root.
 Independently review subscription, tenant,

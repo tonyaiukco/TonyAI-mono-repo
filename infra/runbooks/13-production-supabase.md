@@ -1,5 +1,9 @@
 # Prepare the empty production Supabase project
 
+**Completed** for production's project. Use it only to create a production project from nothing.
+[Runbook 17](17-production-deploy.md#change-the-auth-policy) uses step 2 below when the Auth policy
+changes.
+
 Only the owner runs this procedure after verifying the independent production Azure
 foundation. Obtain explicit approval for **each** operation. Confirm Stockholm
 capacity, organization Pro billing, spend limit and compute budget before creating

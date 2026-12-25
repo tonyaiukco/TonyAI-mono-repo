@@ -1,7 +1,5 @@
 # TonyAI: API reports and issuance
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
-
 ## Live reports and issued reports (LP4-03)
 
 Decisions 2026-10-24, K1–K13. A live report (the Reports preview, `GET

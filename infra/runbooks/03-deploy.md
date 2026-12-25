@@ -1,30 +1,23 @@
 # 3. One versioned application deployment path
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
 Restore the session/project variables (runbook 00). Keep infrastructure and image
-source SHAs distinct. First create is owner-run; app-scoped OIDC deployment starts
-only after WP-6 and its protection/runner acceptance, both apps exist and
-runbook 01 grants their exact scopes. Sections 3.1–3.3 and the owner smoke below
-are the initial hosted path; section 3.4's CI dispatch sequence is deferred.
+source SHAs distinct. The owner runs the first creation of an environment with this
+runbook. After that, QA's merges deploy through `deploy-qa.yml`, and this path stays for
+an **owner release**: a change of settings, secret versions, hosts or mail on QA. Before
+one, stop the automatic deploy as [runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)
+describes under "Owner Terraform releases".
 
 ## 3.1 Build and verify immutable images
 
-Select a clean, reviewed source checkout. **B1 staging gate:** no staging candidate
-containing LP4-02 B1 (#169, `2ed5dea`, migration
-`20261011120000_lp4_02_loader`) may be built/promoted for staging without B2's
-K11 recompute at submit/approve and bulk `toIssue`, unless the owner explicitly
-accepts that gap. Record B2's integrated SHA and acceptance evidence, or the
-owner's explicit exception with the candidate. B1 alone still admits a newly
-inserted forged draft; its database guard is not B2's recompute. Green build/CI
-does not waive this gate. The script refuses dirty trees and a
+Select a clean, reviewed source checkout. The script refuses dirty trees and a
 SHA differing from HEAD. From that checkout, with restored foundation variables:
 
 ```bash
@@ -169,195 +162,48 @@ examples below describe existing migration semantics; they do not authorize
 running an old CLI recovery command after this transport incident. Prepare and
 review a credential-safe, migration-specific recovery packet first.
 
-**LP3-03 preflight (independent review F4).** While the target has not applied
-`20261004120000_lp3_03_factor_model`, run this read-only check in an `owner-psql`
-session (runbook 05) before `hosted_migrate.py migrate`. Skip it on initial setup: a new
-project has no tables yet, and the query errors.
+### Recover a failed migration
 
-```sql
-BEGIN READ ONLY;
-SHOW server_version;
-SELECT migration_name FROM _prisma_migrations
- WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
- ORDER BY migration_name DESC LIMIT 1;
-SELECT "version", count(*) AS factor_rows,
-       ("version" ~ '^[0-9]{4}\.[0-9]{1,2}$' OR "version" LIKE '0000-%') AS seed_shaped
-  FROM emission_factors GROUP BY 1 ORDER BY 1;
-ROLLBACK;
-```
+Migrations that take heavy locks set `lock_timeout`, five seconds for **each lock wait** and
+not for the whole migration. Apply migrations in a window with no writes and no long transaction, reads
+included, and pause the scheduled Storage verification job: some take ACCESS EXCLUSIVE locks
+until they commit.
 
-Expected on staging and production:
+A migration that fails, on a lock timeout or on a precondition, rolls back whole. Prisma still
+records it as failed (P3018), and the next deploy refuses with P3009 until the owner resolves
+that row. Never mark a failed migration as applied and never bypass its precondition.
 
-- `server_version` is 17.x;
-- the last migration is the previous release's;
-- the factor query returns **zero rows**, because the seed never runs there.
+1. Read the cause in an `owner-psql` session (runbook 05). A migration that refuses existing
+   rows says which rule they break. Correct data only under the owner's reviewed procedure:
+   never edit or delete a factor row, rewrite a committed snapshot or merge two people to pass.
+2. Prepare the owner session URL as in runbook 05's
+   [owner reconciliation check](05-rotation.md#owner-reconciliation-check): hidden input, the
+   exact `direct-url` version, and **only** `sslcert`'s container path replaced by the absolute
+   path of the repository's CA. Keep strict TLS. Export the same value as `DATABASE_URL` and
+   `DIRECT_URL`. Never print it or put it in an argument. On macOS use runbook 05's Linux
+   container, because Prisma's macOS engine refuses the pooler's certificate.
+3. Resolve the row, then clear both variables:
 
-Any factor row stops the deploy; raise it with the owner, and never edit or
-delete rows to pass. A `seed_shaped = f` row makes the migration refuse to apply
-(`LP3-03: emission_factors holds versions …`). The deploy fails with P3018. The
-migration rolls back whole, but Prisma records it as failed, so the next deploy
-refuses with P3009. After the owner has classified the rows,
-`prisma migrate resolve --rolled-back 20261004120000_lp3_03_factor_model` clears
-that record. A `seed_shaped = t` row becomes a
-placeholder release (`YYYY.N`) or a fixture release (`0000-…`), which the owner
-reconciliation check reports as a finding (K3). Apply the migration in a window
-with no writes and no long-running transaction, reads included (pause the
-scheduled Storage verification job). It takes ACCESS EXCLUSIVE locks with a
-5-second `lock_timeout`, and gives up rather than queue behind a long
-transaction.
+   ```bash
+   pnpm --filter @tonyai/db exec prisma migrate resolve --rolled-back <migration-name>
+   ```
 
-### LP4-01 migration window and recovery
+4. After a separate approval, run `hosted_migrate.py migrate` again with the unchanged
+   application source. Record the migration name, the cause and the result, with no address or
+   row content.
 
-Both migrations below use `SET LOCAL lock_timeout = '5s'`: **each lock wait**
-gives up after five seconds, not the whole migration after five seconds. Pause
-writes and the scheduled Storage verification job, and avoid long transactions
-(reads included). A failed migration rolls back whole but leaves a failed Prisma
-row; the next deploy refuses with P3009 until the owner resolves that row. Never
-mark these failed migrations applied or bypass their preconditions.
+A new, empty project has no tables, so it needs no data check before its first migration. It does
+need the owner's CREATEROLE, and a role named `tonyai_factor_loader` that already exists must be
+`NOLOGIN`, without SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS and without
+memberships. If it is not, stop and investigate; never strip privileges from an unrecognised
+cluster-wide role to pass.
 
-- `20261010120000_lp4_01_cascade_guard` holds **ACCESS EXCLUSIVE** on
-  `activity_records`, `locations`, `subsidiaries` and `import_batches`, with
-  lighter locks on `organisations`, until commit. Its precondition refuses any
-  activity record whose location belongs to a different subsidiary. Before
-  applying to an existing database, inspect this count in owner-psql:
+Migrations are forward-only. The loader migration's seals and revoked grants are not undone by
+an image rollback, and its role is cluster-wide: do not drop it as a rollback.
 
-  ```sql
-  SELECT count(*) AS mismatched_sites
-    FROM activity_records r JOIN locations l ON l.id = r.location_id
-   WHERE l.subsidiary_id <> r.subsidiary_id;
-  ```
+### After the migrations
 
-  Require zero. If a lock timeout or precondition fails, inspect the cause and
-  prepare the selected owner session URL using runbook 05's
-  [Owner reconciliation check](05-rotation.md#owner-reconciliation-check): hidden
-  input into exported `DATABASE_URL`, replacing **only** `sslcert`'s container path
-  with the absolute local repository CA path. Preserve strict TLS and export that
-  same adjusted value as `DIRECT_URL` too; never print either URL or put it in a
-  command argument. Then run:
-
-  ```bash
-  pnpm --filter @tonyai/db exec prisma migrate resolve --rolled-back 20261010120000_lp4_01_cascade_guard
-  ```
-
-  Clear both exported URLs after use. Correct mismatches under the owner's
-  reviewed integrity procedure (a draft's `location_id` may point to a site in
-  its **existing** subsidiary; never change its `subsidiary_id` or rewrite a
-  committed snapshot), then repeat normal migration deployment in a quiet window.
-
-- `20261010180000_lp4_01_onboarding` holds ACCESS EXCLUSIVE on `profiles` and
-  `organisations` until commit. It refuses existing untrimmed or mixed-case profile
-  emails before adding `profiles_email_normalised`; Prisma reports **P3018** and
-  the database **HINT** says to resolve, check duplicates, normalise and redeploy.
-  Before deployment, check the hosted collation under runbook 04 and run:
-
-  ```sql
-  SELECT lower(btrim(email)), count(*) FROM profiles GROUP BY 1 HAVING count(*) > 1;
-  SELECT count(*) AS unnormalised FROM profiles WHERE email <> lower(btrim(email));
-  ```
-
-  Keep addresses and row-level diagnostics private. Resolve any duplicate identity
-  manually under D17 (one account per address); do not merge/delete people blindly.
-  If the migration fails, use **resolve → normalise → redeploy**. Before the
-  resolve command, follow runbook 05's
-  [Owner reconciliation check](05-rotation.md#owner-reconciliation-check): load
-  the exact-version owner session URL through hidden input, replace **only**
-  `sslcert`'s container path with the absolute local repository CA path, and
-  export the adjusted URL as **both `DATABASE_URL` and `DIRECT_URL`**. Preserve
-  strict TLS; never print the URLs or place them in command arguments.
-
-  ```bash
-  pnpm --filter @tonyai/db exec prisma migrate resolve --rolled-back 20261010180000_lp4_01_onboarding
-  ```
-
-  Clear both exported URLs after the command. Then recheck duplicates in owner-psql and, after the owner resolves any collision:
-
-  ```sql
-  UPDATE profiles SET email = lower(btrim(email)) WHERE email <> lower(btrim(email));
-  ```
-
-  After separate recovery approval and verification, use the reviewed
-  `hosted_migrate.py migrate` path with the unchanged selected application source. A lock-only
-  failure still needs `resolve --rolled-back` before retry; no normalisation is
-  needed when the second query is zero. Initial empty projects have no tables
-  before their first deploy: skip only these preflight queries there, never the
-  migration's checks. Record the migration names, counts, timeout outcome,
-  resolve/redeploy result and resulting migration status, with no email addresses.
-
-### LP4-02 B1 migration window and recovery (owner-run, NOT RUN here)
-
-`20261011120000_lp4_02_loader` follows
-`20261010180000_lp4_01_onboarding`. Review the full selected candidate's chain,
-including the staging gate in §3.1. Pause writes, scheduled jobs and long reads;
-finish or cancel ongoing loads before migration. Its **ACCESS EXCLUSIVE** locks
-on `factor_releases`, `emission_factors`, `unit_conversions` and
-`factor_release_events` last until commit (briefly in an uncontended window).
-Creating the constraint trigger requires **SHARE ROW EXCLUSIVE**; function
-replacements take no table lock themselves. `SET LOCAL lock_timeout = '5s'`
-bounds each lock wait, not the total migration duration. Capture the actual
-window/timeout outcome; do not claim a hosted timing from local tests.
-
-Preflight through the owner's own `owner-psql` login:
-
-```sql
-SELECT current_user, session_user, rolcreaterole
-  FROM pg_roles WHERE rolname = current_user;
-SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
-  FROM pg_roles WHERE rolname = 'tonyai_factor_loader';
-SELECT granted.rolname AS member_of
-  FROM pg_auth_members m JOIN pg_roles granted ON granted.oid = m.roleid
-  JOIN pg_roles member ON member.oid = m.member
- WHERE member.rolname = 'tonyai_factor_loader';
-```
-
-Require the migrating owner to have CREATEROLE. A loader role absent before the
-migration is normal; if present it must have `rolcanlogin = false`. If it is true,
-stop preflight: the owner first disables it with
-`ALTER ROLE tonyai_factor_loader NOLOGIN`, closes its sessions under
-[runbook 05](05-rotation.md#disable-rotate-or-revoke-the-loader-credential), and
-resets its password with `\password tonyai_factor_loader`, recording the new
-private secret version. Keep it NOLOGIN and repeat preflight before proceeding.
-The existing role must also have none of SUPERUSER, CREATEDB,
-CREATEROLE, REPLICATION or BYPASSRLS and no memberships. The migration aborts on
-unsafe existing attributes/memberships; investigate with the owner, never strip
-privileges from an unrecognised cluster-wide role merely to pass.
-
-The migration seals **every existing release**, with no back-filled `sealed`
-event (the migration itself is the record). `service_role` loses INSERT/UPDATE/
-DELETE on the library. TA006 becomes live: the service role can no longer rewrite
-a draft or rejected record's figure or calculation inputs, or delete it, or rewrite
-`created_by` at any status. Sealing/withdrawal uses the loader's or owner's
-session (TA013). Existing API draft edits/submits must still succeed.
-
-On a lock/precondition failure, the migration rolls back but Prisma records a
-failed row (P3018; next deploy P3009). Inspect/correct the cause, then use the
-private owner URL preparation described above: strict TLS, exact selected
-`direct-url` version, local CA path, exported as both DATABASE_URL and DIRECT_URL.
-
-```bash
-pnpm --filter @tonyai/db exec prisma migrate resolve --rolled-back 20261011120000_lp4_02_loader
-```
-
-Clear both URLs, then repeat normal migration deployment in a quiet window.
-Never resolve a failed migration as applied. After success, require:
-
-```sql
-SELECT count(*) FROM factor_releases WHERE sealed_at IS NULL;
-```
-
-The count is **0**. From the deployed checkout run `runtime-role.mjs check`
-through the owner per [runbook 05](05-rotation.md#owner-reconciliation-check):
-exit 0, both roles' final line, no problems, event reconciliation completed.
-Perform an ordinary authenticated **API draft edit and submit** and record both
-results before reopening traffic. Do not use a service-role SQL edit as proof.
-
-This is **forward-only**: a seal cannot be undone, revoked library grants are not
-restored by image rollback, and the role is **cluster-wide** (not scoped to one
-database). Do not drop it as rollback. Any image rollback needs compatibility
-with sealed-only pricing, TA006 and the restricted writers; restore uses the
-matching-chain procedure in runbook 04. Provision and then disable the loader
-login per runbook 05; do not leave it enabled after these checks.
-
-Before applying the LP1-03 migration, perform the hosted owner privilege checks in runbook 05. Expected:
+On a new project, perform the hosted owner privilege checks in runbook 05 first. Expected:
 `prisma migrate deploy` then `prisma migrate status` succeed using only the
 explicitly selected owner session URL and the repository CA. For initial setup,
 select `versions.direct_url_version` from the journal; after owner rotation use
@@ -400,117 +246,20 @@ or use `az containerapp update/secret set/revision activate`: Terraform is the s
 application writer, except the reviewed deploy tool’s drain step, which deactivates
 outgoing API revisions before applying the saved plan. Never manually activate
 a revision. Runbook 05 handles rotation/rollback with another manifest.
-Leave the deployer unset during owner-only rollout. In WP-6, after the first
-creation, enable foundation `apps_ready` and apply the exact-app OIDC grants. Preserve manifest, provider locks, infrastructure SHA,
+Leave the deployer unset during the first owner rollout. After the first creation, enable
+foundation `apps_ready` and apply the exact-app OIDC grants (runbook 11). Preserve manifest, provider locks, infrastructure SHA,
 image-source SHA, migration evidence and ready revision IDs for the release.
 
-A successful Terraform apply is not a DB-backed smoke pass. Run runbook 04 and
-LP2-02/03's actual image/login/export and readiness acceptance before release.
+A successful Terraform apply is not a DB-backed smoke pass. Run runbook 04 and the
+smoke in section 3.4 before release.
 
 ## 3.4 LP2-02 release sequence (D22/D23)
 
-> **Retired staging lane.** Its two dispatch workflows are deleted
-> ([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)); the
-> hosted QA environment deploys and rolls back as [runbook 11](11-qa-hosted.md)
-> describes. The setup, qualification and rollback notes below stay as the record
-> of the staging design and still describe the `staging` environment.
-
-**No other E2E during a release.** Reserve the E2E window with the owner; avoid
-the nightly schedule and do not dispatch another branch/PR run until release
-qualification finishes. The shared concurrency group cancels an earlier run;
-a cancelled release run must be rerun at the exact candidate SHA.
-
-These are **owner-run instructions**, not recorded cloud evidence. Terraform is
-still the application configuration writer; the deploy tool also deactivates
-outgoing API revisions for the single-replica maintenance rollout. LP2-01 cloud/fresh-recreation acceptance
-remains open. LP2-02 is not DONE until the exact deployed candidate passes below.
-
-### One-time owner setup
-
-- Before **any first dispatch** (which can otherwise auto-create an unprotected
-  environment) or federation, create and protect `staging`. Require a second
-  human reviewer, prevent self-review, disable administrator bypass
-  (`can_admins_bypass: false`), and allow exactly the `main` branch, no tags.
-  A solo owner cannot approve their own run in this configuration. Do not use an
-  admin bypass; recruit an independent reviewer before enabling deployment.
-- Create the active `tonyai-main-release` repository ruleset from the committed
-  public template. It requires reviewed PRs, current `build`, `docker-build`
-  and `rls-probe` checks from GitHub Actions, and prohibits deletion/force-push.
-  Its bypass list is empty, including administrators and automation. Every PR
-  needs approval from an account other than the latest pusher; the verifier
-  requires `require_last_push_approval: true`. A solo owner cannot satisfy either
-  this ruleset or staging approval alone. Arrange independent human review before
-  applying the ruleset or configuring federation; do not add a bypass. Do not make
-  path-filtered Infrastructure/Integration or manual E2E required PR checks;
-  integration and E2E are separate exact-SHA **release** gates.
-
-  ```bash
-  gh api --method POST repos/tonyaiukco/TonyAI-mono-repo/rulesets --input infra/config/main-ruleset.json
-  ```
-
-  Inspect existing rulesets first and update the matching ID instead of creating
-  a duplicate. Owner-run `github_environment.py` and `configure_oidc.py` refuse
-  missing/inactive/permissive rulesets, missing API fields and unreadable settings.
-- This public, **User-owned** repository uses **ephemeral JIT runners only**.
-  Persistent self-hosted runners are forbidden, even if labelled for staging.
-  Provision a fresh isolated EU host for each job, register it with GitHub's
-  just-in-time configuration and label `tonyai-staging-eu`, allow one job, then
-  destroy the host and disk on success, failure, cancellation or timeout. Never
-  reuse a host, home directory, Docker state, PATH tools or Terraform cache from
-  a prior job. The external owner-operated provisioner needs its own independent
-  review; this PR does not create or attest a working provisioner.
-- Configure all fork PR runs to require approval from **all outside
-  collaborators**, including returning contributors. Set the repository variable
-  `STAGING_RUNNER_MODE=ephemeral-jit` only after reviewing the provisioner.
-  Both protected jobs require that repository variable before they can run.
-  Deployment validation fails explicitly if it is missing or different, so a
-  skipped deployment cannot leave a successful validation run.
-  `verify_environment` reads and checks both settings before federation; a label
-  or this variable alone does **not** prove ephemeral host isolation. Never
-  approve untrusted fork code for a firewall-allowlisted release host.
-- JIT hosts need stable EU NAT egress. Allow only its exact `/32` in the existing
-  state-backend bootstrap configuration. No all-GitHub-IP firewall opening and
-  no firewall administration by the deploy job. A persistent NAT gateway is not
-  a persistent runner. No runner/cloud resource is provisioned by this PR.
-  GitHub-hosted larger static-IP runners and workflow-restricted runner groups
-  require an organization on Team/Enterprise; they are unavailable to this
-  personal repository. An organization migration with a group restricted to
-  the release workflows at `refs/heads/main` is a future alternative requiring a
-  reviewed change to the JIT-only preflight.
-- Using the owner's GitHub administrator session (not the workflow token), run
-  the read-only preflight below before federation and again before each release.
-  The token must be able to read environment protections, rulesets including
-  bypass actors, Actions variables and fork approval settings. An unavailable
-  setting is a failure, never permission to continue.
-
-  ```bash
-  python3 infra/scripts/github_environment.py --repo tonyaiukco/TonyAI-mono-repo
-  ```
-
-  Preserve this result plus independent provisioner/teardown review as owner
-  evidence. If policy drifts, stop releases and remove federation until restored.
-- Finish runbooks 00–02 and the first owner-created application deployment. Only
-  after the prerequisites above, apply `apps_ready` grants and bind the existing
-  OIDC app to `environment:staging` as runbook 01 requires. Never grant workflows
-  foundation, Key Vault data-plane, migration or firewall administration rights.
-  API runtime credentials use the restricted runtime role; the owner credential is never passed to application workloads.
-- Set public environment variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
-  `AZURE_SUBSCRIPTION_ID`, `STAGING_PREFIX`, `STAGING_ACA_DEFAULT_DOMAIN`,
-  `STAGING_ACR_NAME`, `STAGING_RESOURCE_GROUP`, `STAGING_SUPABASE_PROJECT_REF`,
-  `STAGING_SUPABASE_PUBLIC_KEY` (publishable/anon only), `STAGING_BACKEND_JSON`
-  (the validated backend config, identifiers and IPs only). This workflow binds
-  Supabase `eu-north-1` (Stockholm) and Azure Sweden Central (WP-2 merged; WP-6 must qualify the runner/deployment adaptation). No backend key, DB URL, password,
-  refresh token or Terraform state belongs in a workflow input/variable/artifact.
-
-### Candidate → migration → approval → deployment (retired)
-
-The two workflows this subsection dispatched, `candidate.yml` and
-`deploy-staging.yml`, were recorded unused by the owner
-([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)) and deleted
-by the repository-hygiene change that decision names. Hosted QA
-deploys from `main` through `deploy-qa.yml` and rolls back through
-`rollback-qa.yml`: [runbook 11](11-qa-hosted.md). The deleted steps are in the
-tag `planning-file-final` (`git show planning-file-final:infra/runbooks/03-deploy.md`).
+The staging lane this section described, with two dispatch workflows and just-in-time
+runners, was never used and is deleted
+([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)). QA deploys and rolls
+back as [runbook 11](11-qa-hosted.md) describes. What stays is the owner's own check of a
+release on the live environment.
 
 ### Qualify the actual deployed images
 
@@ -546,7 +295,8 @@ English-language super_admin users, not the QA team's role accounts. Empty-tenan
 exports exercise the current report query/byte contract, not factorless record
 content or retained report-artifact storage. Runbook 06's Water / Electricity
 journey and runbook 11's four-role and retained-PDF checks close those separate
-acceptance items. Do not claim this smoke establishes them.
+acceptance items. Do not claim this smoke establishes them. Runbook 11's
+`hosted_smoke.py` runs the same smoke from a pinned Linux container.
 
 The ID-only journal is written **before** Auth creation. Each run closes browser
 sessions, deletes only its exact Auth IDs after matching email and synthetic
@@ -554,8 +304,7 @@ metadata, then proves those IDs absent. Application rows and append-only audit
 rows remain as labelled evidence; there is no broad cleanup or audit deletion.
 Only after smoke, final ARM readback and cleanup pass is
 `smoke-r001.json.passed.json` written, binding evidence to the candidate/release.
-Retain it together with the workflow run IDs, release manifest and migration
-results. No successful deploy workflow alone qualifies a release.
+Retain it together with the release manifest and migration results.
 
 If interrupted (including a lost Auth-create response), keep the journal and run:
 
@@ -569,39 +318,15 @@ After cleanup, use a **new journal** for a fresh qualification attempt. No local
 `db:seed`, `rls:probe`, E2E setup/teardown or demo credentials target cloud. The
 RLS demo harness now refuses all non-loopback targets before its first request.
 
-### Rollback and remaining proof
+### Rollback
 
-Use runbook 05's reviewed compatible-schema rollback manifest and the sole
-Terraform writer. The automated path deliberately requires a current main
-candidate; historical/secret-only rollbacks remain owner-run. Repeat exact-image
-smoke after rollback. Preserve previous image digests and exact secret versions;
-an image rollback cannot undo data migrations. Dependency readiness, DB-loss
-probes and rollback rehearsal remain LP2-03; actual cloud execution and fresh
-recreation remain owner evidence. Auth inventory/create/delete API responses,
-OIDC, static runner access, provider apply and live browser behavior must still
-be proven in staging.
+Use runbook 05's reviewed compatible-schema rollback manifest and repeat the smoke
+afterwards. Preserve previous image digests and exact secret versions. An image rollback
+cannot undo a data migration.
 
-Offline checks (first create the PyYAML environment):
+The offline checks of this path are in [infra/README.md](../README.md#offline-validation).
 
-```bash
-python3 -m venv /private/tmp/tonyai-infra-venv
-source /private/tmp/tonyai-infra-venv/bin/activate
-python3 -m pip install --only-binary=:all: --require-hashes -r infra/tests/requirements.txt
-python3 -m unittest discover -s infra/tests -v
-```
-
-Then
-`node --test infra/tests/*.test.mjs`, the existing mutation/policy/Terraform suites,
-plus root lint/typecheck/build/test. CI's `docker-build` now **loads and starts**
-the actual linux/amd64 images against its isolated local Supabase stack and runs
-startup/login/download/export smoke. Those localhost-bound web images are never
-promoted to staging; staging's own digests require the owner-run smoke above.
-
-Runner prerequisites: [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use),
-[larger runner availability](https://docs.github.com/en/actions/how-tos/manage-runners/larger-runners/use-larger-runners),
-and [fork approval API](https://docs.github.com/en/rest/actions/permissions#get-fork-pr-contributor-approval-permissions-for-a-repository).
-
-## 3.5 API SMTP parameters (LP4-01; production preparation for LP2-04)
+## 3.5 API SMTP parameters (LP4-01)
 
 **Provider: Azure Communication Services Email** (decided 2026-10-27; data location
 Europe). Host `smtp.azurecomm.net`, port `587`, `secure: false` (STARTTLS; the API
@@ -610,7 +335,7 @@ whose client secret is the password), `from` = the sending domain's sender addre
 Azure-managed `*.azurecomm.net` domain for QA's first days (5/min, 10/h, not raisable),
 then a verified custom domain (SPF/DKIM/DMARC). The ACS resources are created by the
 foundation root (#253); the Entra application and its secret are created by the
-owner outside Terraform (hosted-phase plan, L1b). Supabase does not deliver the
+owner outside Terraform (runbook 01 §1.4). Supabase does not deliver the
 pilot's invitation/reset templates: the API uses `generateLink` and its TR/EN
 renderer (K5). Do not enter these credentials into Supabase SMTP settings.
 
@@ -675,14 +400,9 @@ together and pairs the username/password. The per-IP reset quota,
 LP4-05 PR C (`infra/config/runtime-limits.json`): a release overrides it like any
 other limit, and an empty or non-positive value stops the API at start.
 
-**Production (LP2-04):** the same release contract supports
-`foundation.environment=production`, with the production subscription/resource
-identities, vault, Supabase ref and environment domain. Rebuild web for that origin,
-store a distinct password in the production vault and set its own
-`smtp_secret_ready` flag. `APP_URL` derives the production web origin automatically.
-If LP2-04 adopts a custom web domain, extend the reviewed origin contract before
-using it; the current inputs deliberately pin the ACA origin. Production applies,
-Auth reconciliation and delivery evidence remain LP2-04 owner-run gates.
+**Production** has its own mail identity, sending subdomain and vault secret. Its values are in
+`infra/config/production-settings.json` and change through
+[runbook 17](17-production-deploy.md#change-a-setting), never through this section.
 
 For SMTP rotation, repeat hidden storage, select the new exact version in a new
 release, deploy/read back and smoke it; retain the previous enabled version only

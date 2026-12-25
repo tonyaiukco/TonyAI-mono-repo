@@ -1,20 +1,19 @@
 # 2. Supabase Cloud setup (North EU — Stockholm)
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
 First restore the owner session. Complete `supabase.json` with organization ID
 **and slug**, a unique staging/recreation name, the foundation vault and exact
 `WEB_ORIGIN`. Obtain a scoped Supabase management token in the owner's secure
 session; never save it in the repository or Terraform/GitHub inputs. Billing is
 organization-level; selecting a `plan` on project creation is deprecated/ignored.
-The owner approves budget/Pro during UAT separately. The helper requests the exact
+The owner approves budget and the Pro plan separately. The helper requests the exact
 `eu-north-1` region (North EU — Stockholm), not a broad
 smart-region group.
 
@@ -113,14 +112,13 @@ evidence; inspect/remove only these synthetic probes if cleanup was interrupted.
 migrations: no demo users/tenants/factors; private buckets and expected RLS. Never
 run local seed or local RLS/E2E fixtures against cloud. Assess Supabase network
 restrictions against actual ACA egress; don't claim a fixed egress allowlist on
-plain Consumption. SMTP/invitation acceptance is required for hosted QA (runbooks 01/03/04);
-production PITR remains LP2-04.
+plain Consumption. SMTP/invitation acceptance is required for hosted QA (runbooks 01/03/04).
 
 API contract reviewed against [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
 and its public OpenAPI schema on 2026-10-03. Region availability, actual API
 responses, key propagation and the bundled CA chain remain owner-run evidence.
 
-## LP4-02 loader handoff (per environment; owner-run, NOT RUN here)
+## LP4-02 loader handoff (per environment; owner-run)
 
 After `20261011120000_lp4_02_loader`, provision the separate
 `tonyai_factor_loader` login using [runbook 05](05-rotation.md#provision-the-loader-login-per-environment).
@@ -128,7 +126,8 @@ The owner uses `\password tonyai_factor_loader`, then
 `ALTER ROLE tonyai_factor_loader LOGIN`; no member login or `SET ROLE` substitute
 satisfies the session-based TA013 guard. The migration creates it NOLOGIN and
 NOBYPASSRLS. Never run the loopback-only `provision-loader` helper against hosted
-projects or a tunnel to one.
+projects or a tunnel to one. QA's loader was provisioned this way and its releases are loaded.
+Production received QA's factor history with the data copy.
 
 Use the project's Stockholm (`eu-north-1`) **session pooler, port 5432**, with user
 `tonyai_factor_loader.<project-ref>` and the same strict CA verification as the

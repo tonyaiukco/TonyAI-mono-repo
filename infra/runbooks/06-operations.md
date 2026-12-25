@@ -1,34 +1,33 @@
-# 6. LP2-03 operational acceptance (owner-run)
+# 6. Operations: readiness, monitoring and safe rollouts
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
-These steps are procedures, **not evidence of cloud execution**. Record each
-result against source SHA, API/web digests, migration hashes, environment, UTC
-time and the named operator in B9. Use dedicated synthetic tenants. Staging
-deliberately calculates nothing until LP4-02 loads authoritative factor releases
-(owner decision K3). It holds no factor library, and never a placeholder or demo
-release. Never invent a factor, load one by hand or run the local demo seed in
-staging. Preserve audit rows.
-The staging gate is open until the complete flow and recovery checks pass.
+Record each result privately with source SHA, API/web digests, environment, UTC time and the
+named operator. Use dedicated synthetic tenants. Never load a placeholder or demo factor
+release, load a factor by hand or run the local seed in the cloud. Preserve audit rows.
+
+An availability or API alert has fired? Start with the readiness checks below, then the
+[storage verification section](#scheduled-storage-verification-and-operator-delivery) for a
+`storage-verify` alert. On production follow the same reading, change nothing in the portal, and
+go to [runbook 17](17-production-deploy.md#when-a-run-fails).
 
 ## Readiness and authenticated synthetic checks
 
 `GET /api/v1/health` checks the running HTTP process. Readiness at `/health/ready`
 uses runtime `SELECT 1` in a transaction (500 ms pool wait, 1,500 ms transaction,
-1,000 ms statement timeout), plus authenticated metadata reads for both private
+1,000 ms statement timeout), plus authenticated metadata reads for all four private
 Storage buckets (2,000 ms fetch deadline). It returns generic 503 on failure and
 has a 2,500 ms outer deadline and a five-second cache. A pending probe aged
 10 seconds is abandoned for scheduling purposes; a later request can start a
 replacement. At most two unresolved probes may exist per process. If both hang,
 readiness stays false until one settles or the operator restarts the process. It reads no tenant rows, migration tables or privileged DB catalogues.
-LP1-03 must run it using the **actual least-privilege runtime credential**; success
+Run it with the **actual least-privilege runtime credential**; success
 is connectivity proof, not a complete grant/isolation proof. Prisma connects on
 Nest startup, so an initial DB outage can prevent HTTP boot; this existing limit
 is not hidden by liveness. ACA startup/liveness use `/health`; readiness alone
@@ -148,7 +147,7 @@ named operator. Do not paste DSNs or event tenant data.
 Exercise [runbook 05](05-rotation.md) in the isolated staging rehearsal: record
 old references, store new versions, retain deployed image digests, verify exact
 versions, deploy a new revision, update the scheduled job, then run readiness,
-synthetic login and all three bucket checks. Only then revoke old provider keys and
+synthetic login and all four bucket checks. Only then revoke old provider keys and
 disable old Vault versions. Prove revoked credentials fail using a private
 provider probe. Exercise an interruption after storing/validating the new URL but **before**
 changing the PostgreSQL password: the old release and password remain usable;
@@ -156,68 +155,47 @@ resume with the same selected new version IDs. Once `\password` has run, old
 revisions may fail to reconnect even before deployment: keep the write-free
 maintenance window and recover forward. Follow runbook 05's ordered runtime
 rotation, including immediate identity/privilege proof and explicit refusal of
-the old password through Supavisor before disabling old versions.
-Offline tests exercise release selection/readback; provider rotation and receipt
-remain owner-run. LP1-03's runtime and migration credentials must rotate according
-to their separate roles.
+the old password through Supavisor before disabling old versions. The runtime and
+migration credentials rotate separately.
 
-## Migration compatibility, rollback and full staging journey
+## Migration compatibility and rollback
 
-1. Retain the previous qualified manifest, schema/migration hashes, enabled secret
-   references and a consistent DB+all-three-bucket backup. Use runbook 04's hold and
-   post-restore sequence. Record the compatibility decision for **each migration**.
-2. On an isolated representative previous database, run the new migration chain
-   with the owner-only migration credential. Keep previous binaries running and
-   exercise reads/writes, evidence and reports against the new schema. Fresh
-   migration replay/schema diff in CI is necessary but cannot prove binary/data
-   compatibility. A separate read-only catalogue check must verify the exact raw
-   unique index (including NULLS NOT DISTINCT and its voided predicate) in the
-   replayed shadow database before either an empty diff or the exact known DROP
-   representation can pass. The DROP is never executed. Rolled-back index
-   mutations prove the guard fails closed. Prisma diff cannot
-   see RLS policies, grants, CHECK constraints or triggers: retain `rls-probe`
-   and `test:int` as their guards. If the old binary fails, choose a maintenance/forward-fix plan;
-   never imply that image rollback restores a database.
-3. Deploy the candidate digests. Staging computes no figure until LP4-02 (K3), so
-   this journey proves the record lifecycle and the refusal, not a calculation. In
-   dedicated synthetic tenants:
-   - Log in as author and create a **Water** entry. Water is invoice-tracked and
-     may be recorded without a factor. Expect `201`, with a calculation snapshot
-     that carries `reasonCode: "no_emission_factor"` and no tCO₂e figure.
-   - Upload genuine valid evidence and submit. Then log in as a **different**
-     super_admin to review and approve.
-   - Download the live PDF, XLSX and CSV and verify the current Scope 1/2
-     boundary. Water is Scope 3: it is excluded from the live ledger, totals and
-     CSV rows, with Scope 3 "Not covered" disclosure in PDF/XLSX. It must not
-     become a zero-emissions Scope 1/2 row. "Not calculated" remains the Water
-     record's application state; do not expect that row in the live export.
-     Covered factorless rows, where present, retain "Not calculated" markers;
-     never insert a forged Scope 1/2 snapshot just to test this display.
-   - Request a calculation in a category that needs a factor, e.g.
-     `POST /api/v1/calculations/preview` for Electricity. Expect `404` with body
-     `code` `"no_factor"` and a `coverage` object, and nothing persisted. `code`
-     `"placeholder_refused"` appears only if a placeholder release was loaded.
-     Staging never holds one, so that response is a finding, as it is in the
-     owner reconciliation check (runbook 05).
+**Every migration must work with the release before it.** During a rollout the old code keeps
+answering against the new schema for about a minute, then the API drains for two to three
+minutes, and the old revision may run briefly beside the new one. A change that the previous
+release cannot live with goes in two releases, or in a migration marked
+`-- tonyai:forward-only`, after which an image rollback is refused and recovery is a fixed
+release.
 
-   Own approval and non-author submission must be refused; foreign-tenant IDs
-   must remain inaccessible. Record fixture IDs and digest/SHA without
-   passwords/file names. No broad cleanup or audit deletion. Calculated figures,
-   factor standing and the report's factor appendix are accepted only after
-   LP4-02.
-4. Follow runbook 05 to select the previous **compatible** image digests with
-   current enabled credentials and a new revision ID. Include explicit hold and
-   sweep settings in every rollback manifest, preserving any incident hold; never
-   clear it before runbook 04 report review and owner acknowledgement. Deploy/read back, repeat
-   readiness and the authenticated journey. Record elapsed recovery time and
-   preserved record/evidence/report state. Redeploy the candidate and repeat.
-5. Record pass/fail, operator acknowledgement and unresolved gaps in B9. No other
-   E2E may run during the exact-SHA release qualification window (runbook 03).
+1. Before a release with migrations, keep the previous qualified digests, the migration list, the
+   enabled secret references and a recent backup. Record the compatibility decision for **each
+   migration**.
+2. CI replays the whole chain on a fresh database and compares it with the Prisma schema. A
+   separate read-only catalogue check verifies the raw unique index (`NULLS NOT DISTINCT` and
+   its voided predicate) before either an empty diff or the exact known `DROP INDEX`
+   representation can pass; the DROP is never executed. The diff cannot see RLS policies,
+   grants, CHECK constraints or triggers: `rls-probe` and `test:int` guard those. None of this
+   proves that the old binary works on the new schema. When in doubt, run the previous image
+   against the migrated chain on an isolated database.
+3. If the old binary fails there, plan a maintenance window and a forward fix. An image rollback
+   never restores a database.
+4. QA rolls back through [runbook 11](11-qa-hosted.md#on-demand-rollback). An owner rollback
+   uses [runbook 05](05-rotation.md#roll-back-images): compatible digests, current credentials, a
+   new revision ID, and an explicit cleanup hold and sweep interval. Never clear a hold before
+   runbook 04's report review. Repeat readiness and one signed-in journey afterwards.
+
+**A journey that needs no factor.** To prove the record lifecycle on an environment without
+figures: as author create a **Water** entry (it is invoice-tracked), expect `201` and a snapshot
+with `reasonCode: "no_emission_factor"`, attach evidence and submit; as a different super_admin
+review and approve; then download the PDF, XLSX and CSV. Water is Scope 3, so it is absent from
+the Scope 1/2 ledger, totals and CSV, and the PDF and XLSX disclose Scope 3 as "Not covered".
+Never show it as a zero and never insert a snapshot to fill the display. Approval of one's own
+record, submission by a non-author and foreign-tenant IDs must be refused. A response with
+`code: "placeholder_refused"` means a placeholder release is loaded, which is a finding.
 
 Resource contracts: [Container Apps jobs](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/jobs),
 [log alerts](https://learn.microsoft.com/en-us/azure/templates/microsoft.insights/2023-12-01/scheduledqueryrules),
 [console log schema](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/containerappconsolelogs).
-
 
 ### LP4-05 runtime limits and maintenance rollouts
 

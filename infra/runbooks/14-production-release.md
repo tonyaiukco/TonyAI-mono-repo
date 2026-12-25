@@ -1,5 +1,14 @@
 # Manual production release
 
+**Completed.** This is how production's first release and the one copy of QA's data were made; the
+owner accepted the result ([D-20261225-03](../../docs/decisions/log/2026-12.md#d-20261225-03)).
+**Do not run it against today's production:** releases and settings go through
+[runbook 17](17-production-deploy.md), and QA is never copied again. It stays for building a new
+production environment from nothing and for reading the receipts. The one-off recoveries of the
+first attempts, and the terminal promotion path that runbook 17 replaced
+([D-20261225-04](../../docs/decisions/log/2026-12.md#d-20261225-04)), are in git:
+`git show 4224974f:infra/runbooks/14-production-release.md`.
+
 ## First copy of the accepted QA release
 
 For [D-20261223-02](../../docs/decisions/log/2026-12.md#d-20261223-02)
@@ -50,7 +59,6 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    invitations remain unchanged. No invitation is needed to sign in with
    an existing password. Use one capture and import,
    then `verify-copy`. Keep the original manifest, receipt and reconciliation.
-   For the interrupted first import see [storage-only recovery](#storage-only-recovery).
    Never reinitialize the project. Resume QA after a stable sealed capture.
 6. Pin `qualification.json` with just `target` (the QA and production
    projects, source SHA, manifest, both image digests, default domain,
@@ -62,8 +70,6 @@ Use a private owner terminal and the [operator commands](#operator-command-and-r
    complete copy again before allowing public access. Follow [opening](#opening)
    for a lost PATCH reply. Preserve both final records and the remote receipt.
 
-Omit both `first_copy` and `control_seal_helper_sha` from reviews for
-[later manual promotions](#later-production-releases).
 Merges continue to deploy eligible releases to QA only. Never copy QA again.
 
 ## General release procedure
@@ -115,8 +121,8 @@ The owner requires all QA accounts with their existing passwords and all
 
 ## Restricted release review
 
-All observations below are outstanding. R-08 accepted an empty foundation only.
-Before **every** row, the owner must separately approve each observation,
+Each row is a check to make for the release at hand; none carries over from an
+earlier one. Before **every** row, the owner must separately approve each observation,
 plan, apply and retry. An independent reviewer checks the preceding applied
 stage, candidate and input digests, fresh revision suffix where applicable,
 closed access and the following evidence. Stop on any missing approval,
@@ -170,256 +176,6 @@ The source manifest covers the lockfile, Prisma schema, CA, migration lock and
 each SQL file in order. Obtain separate approval for the CI run and each QA
 revision read. If QA moves before the snapshot, obtain fresh acceptance. Do
 not pause automated deployment or silently substitute a different revision.
-
-## Existing candidate and the runtime diagnostics fix
-
-For the closed production candidate sealed by helper
-`8ce85b00c7cac1548b8c602b4e0b672d13ef9cd6`, use a separately reviewed runner
-only for `plan --stage runtime` and `apply --stage runtime`. Keep the original
-evidence intact. Use the dedicated helper checkout with full Git history,
-the reviewed local policy and the same private release directory. Before
-switching commits, confirm the checkout is clean and preserve the original
-review privately. Verify all evidence hashes again after switching. Never
-repeat a completed or uncertain apply from an older snapshot.
-
-Review the exact runner commit against the diagnostics fix
-`50d1c254712f8a8040d51fcc956f5cb13af9507d`. Only the release command, its
-test and this runbook may differ. In the private review, set `helper_sha`
-to the reviewed runner commit and `runtime_seal_helper_sha` to the original
-full helper commit above. Keep the candidate, acceptance and all evidence
-pins unchanged. Never edit a seal, image receipt, rehearsal or database proof.
-Both operations recheck live CI and QA, compare the full seal except for the
-reviewed helper transition, and validate the original candidate and proofs.
-Stop on any other difference. Separate approvals still apply to all reads,
-plans and writes.
-
-After successful apply, retain the original candidate's `applied-runtime.json`
-and independently verify the grants before the next stage. Resume the
-original helper with the complete updated records, restore its `helper_sha`
-and remove `runtime_seal_helper_sha` from the reviewed configuration.
-
-## Tracked failed restricted API (r001 only)
-
-Stop normal retries when the application state tracks a tainted API.
-Never untaint, edit state, import, target one instance, force-unlock or
-delete the app manually. Prefer supported in-place repair. The following
-exception requires a separate decision to replace the failed app. Keep
-customer access and transfer closed throughout.
-
-1. Preserve the original private directory, including the partial apply,
-   retry refusal, state version, ETag, lineage and evidence index. Verify
-   their hashes independently. Work in the same dedicated clean helper
-   checkout and private directory. Verify the reviewed merge commit against
-   `309492f3b736307b63653fad07737fc07ecdc185`. Only the release, Terraform
-   and recovery Python scripts, the recovery test and this runbook may
-   differ. Keep the original source, seals, receipts, proofs and inputs.
-   Preserve byte copies of the original restricted review and matching
-   partial failure as `recovery-original.json` and `recovery-partial.json`.
-   Change only `helper_sha` and add `api_recovery` in the active review.
-   Do not set the runtime exception. Use private owner files throughout.
-2. With separate read approval, exclude concurrent writers, verify state
-   retention and compare the unlocked application state with the original
-   serial 3 failure. Check environment health, capacity, registry access,
-   identities, secret versions and grants. Establish absence of dependents,
-   active requests, traffic, replicas, revisions, storage attachments and
-   custom bindings for the API. Check the web revision, routing, probes and
-   HTTPS login (200). Stop on uncertainty, suspension or any recovery.
-3. Independently review and pin the raw SHA-256 of
-   `proof-api_recovery.json` under `api_recovery`. Use the standard artifact
-   envelope for the original candidate and production project. Its subject
-   is the canonical digest of an object with `helper` (runner SHA),
-   `permit` (validated restricted application permit including allowed_ips),
-   `api` (exact ARM ID), `partial` and `runtime` (canonical digests of the
-   partial record and applied runtime receipt). Include in evidence:
-   - UTC `observed_at` within 30 minutes, raw blob `state_sha256` and
-     canonical `api_sha256` and `web_sha256` of the complete ARM GETs
-     at API version 2025-01-01.
-   - Independently verified true flags `exclusive_writer`, `state_retained`,
-     `no_dependencies`, `no_traffic_or_replicas`, `environment_ready`,
-     `quota_verified`, `pull_verified` and `web_login_verified`.
-4. Run the release command with `recover-plan --source <accepted-checkout>`
-   after plan approval. Inspect the complete plan privately. The pinned
-   disposable copy alone omits the shared static lifecycle guard and matches
-   web transport casing and probe order to Azure. Both checked-in apps keep
-   prevent_destroy. The saved-plan validator requires exactly one tainted
-   API delete then create and one unchanged web no-op. Reject drift, moves,
-   imports, unknown security settings and every other action. Stop on any
-   mismatch. Never invoke Terraform directly in the disposable copy.
-5. Only after independent review, add the printed resource changes digest
-   as `changes_sha256` in the evidence and repin the proof. With separate
-   authorization use `recover-apply --source <accepted-checkout>`. It builds
-   a fresh locked plan and requires the same full resource changes digest.
-   Inspect the new saved plan, checksum, target, cost and outage risk before
-   confirming deletion, cost and exact apply separately. The runner repeats
-   state and live checks and exclusively records `recovery-attempt.json`
-   before applying that saved file. Never remove or reset this marker.
-6. Failure, timeout or lost response consumes the attempt. Stop for separately
-   approved readback. Distinguish a surviving failed API, a missing API and a
-   new API. Escalate recurrent provisioning failure for owner support review.
-   Even a `recovery-returned.json` records only a successful Terraform return.
-   Verify both normal tracked IDs, released lock, web baseline, API readiness,
-   health endpoints, image, grants, routing, allowed and denied access and
-   a full follow-up plan. Require separate reviewed reconciliation before
-   recording restricted completion or resuming the original helper. Never
-   fabricate an applied receipt or repeat restricted apply to obtain one.
-
-### Operator IPv4 change during tracked recovery
-
-Use this exception only if the sole authorized operator address changed
-after the failed apply. The original commands still require unchanged web
-and verified login. Never patch Container Apps directly or remove the last
-ingress rule. Do not run a targeted plan to hide the tainted API.
-
-1. Retain the original review, backend, failed state and all recovery
-   evidence. Verify the new public IPv4 independently. Separately authorize
-   and verify the production state firewall replacement, including the
-   single new address, default deny, no bypass and unchanged state bytes.
-2. In the private working copy change only `allowed_ipv4` in the backend
-   to the single new /32. In addition to the normal recovery review fields,
-   pin the new `backend_sha256`, set `previous_operator_cidr` to the exact
-   original /32 and `operator_cidr` to the new /32. The runner reconstructs
-   the old backend hash. Keep the original input and candidate pins.
-3. Use the same recovery artifact with an additional `operator_transition`
-   object in its subject containing exactly those three review fields.
-   Verify both live apps still use the old operator-0 rule, web is healthy
-   and the new operator gets HTTPS 403 on the generated web login URL.
-   Require independent evidence flags `operator_verified` and
-   `web_denied_before_rotation` instead of `web_login_verified`. A timeout,
-   DNS failure or unrelated denial does not qualify. Keep all other checks.
-4. Use only `recover-ip-plan` and `recover-ip-apply` with the accepted
-   source and the separate approvals above. Review the entire saved plan.
-   Require the same tainted API replacement with the new operator rule
-   and exactly one in-place web update changing only that rule's address.
-   Only the computed web output may become unknown. For IP replacement and
-   two-address recovery only, the refresh may show this exact pair of updates:
-   both apps report ingress transport `auto` as `Auto`, and web reports
-   its three probes in Liveness, Readiness, Startup order instead of
-   Startup, Liveness, Readiness. Compare every probe setting by type.
-   Require all other fields unchanged and the refreshed values identical
-   to the plan's starting values. Stop on partial or additional drift.
-   When present, the reviewed changes digest covers both `resource_changes`
-   and `resource_drift` in a single object. Confirm this ingress
-   change separately from deletion, costs and the exact saved apply.
-5. Terraform can execute both actions concurrently. Even on failure verify
-   each app independently after separate read approval. Check both rules,
-   old address removal, denial from an unlisted address, unchanged web
-   revision, identity and traffic, login 200 from the new address and API
-   health and readiness. Preserve the attempt marker. Stop on any partial
-   result and reconcile before considering any further operation.
-
-### Retain both operator networks during tracked recovery
-
-For the separately approved two-address case, use only `recover-pair-plan`
-and `recover-pair-apply`. The operator is back on the original network and
-wants the second network retained. Follow the same r001 evidence, review,
-locking, saved plan and one-attempt procedure with these differences.
-
-1. Independently verify ownership of both public IPv4 /32 addresses. Keep
-   `operator_cidr` unchanged. Add `additional_operator_cidr` for the second
-   network and omit `previous_operator_cidr`. Preserve the original backend
-   and review. Set the working backend's `allowed_ipv4` to the original
-   address followed by the second, with only `backend_sha256` updated for
-   that backend change. Verify that Storage allows exactly the two addresses
-   with default deny and no bypass. Never add a subnet or a third address.
-2. Bind both ordered addresses in the proof subject's permit. Use
-   `additional_operator_cidr` and `backend_sha256` as the only fields in
-   `operator_transition`. Record `both_operators_verified` and
-   `web_login_verified` only after verifying both addresses and a fresh
-   HTTPS 200 on the generated login URL from the original address.
-   Both apps must still have only the original operator-0 rule before apply.
-3. Require an in-place web update that keeps operator-0 and appends only
-   operator-1. The replacement API must have exactly the same ordered
-   pair. The exact paired Azure refresh exception above also applies.
-   Confirm retaining both rules separately from deletion, cost and apply.
-4. After any outcome inspect both apps independently. Verify both allowed
-   networks and denial from a third, unlisted network before advancement.
-   Subsequent stages do not inherit this recovery exception. Stop if any
-   later plan would remove either rule without separate owner authorization.
-
-### Create the missing restricted API after the pair conflict
-
-Use this once only for the recorded pair deletion followed by HTTP 409
-`FailedIdentityOperation`. A missing API does not prove that Azure has
-released its identity. Stop if the conflict recurs. Never retry the pair
-apply, edit state or change web to work around this failure.
-
-1. Preserve `recovery-attempt.json` and all prior evidence. Copy the private
-   pair result and independent post-attempt readback byte for byte to
-   `recovery-conflict.json` and `recovery-absence.json`. Both must identify
-   that attempt. Require completed deletion, failed creation, unlocked
-   serial 4 with only normal web, confirmed API absence, both rules and
-   successful login. Keep the original serial 3 partial record.
-2. Rebuild the two-address review and subject above with the reviewed
-   runner. Add the canonical readback digest as `absent_api_sha256` in the
-   review. Add `creation` to the subject with `attempt`, `conflict` and
-   `readback` set to the respective canonical digests. With fresh read
-   approval repeat the prerequisites and both-address checks. Pin serial 4
-   bytes and the unchanged web GET in the fresh proof. Omit `api_sha256`.
-   Require complete web-only ARM inventory and a direct API GET returning
-   HTTP 404 with exactly `ResourceNotFound` or `ContainerAppNotFound` in
-   `error.code`. Stop on any ambiguity.
-3. Separately authorize `recover-create-plan --source <accepted-checkout>`.
-   Keep prevent_destroy even in the temporary root. Require one API create,
-   unchanged web no-op, both ordered rules and zero drift. Review the full
-   plan and repin `changes_sha256` as above. Only with separate approval use
-   `recover-create-apply --source <accepted-checkout>`. Confirm creation,
-   cost and the exact saved plan. The runner rechecks live evidence and
-   exclusively records `creation-attempt.json` before calling Terraform.
-4. Any outcome consumes this attempt. Keep both attempt markers. Even
-   `creation-returned.json` requires independent readback and the same
-   reconciliation, network checks and separate completion review above.
-
-### Verify the recovered restricted pair
-
-Use `recover-verify-plan --source <accepted-checkout>` only for the complete
-r001 pair after a successful missing-API creation. This command has no apply
-counterpart. It never records restricted completion or authorizes a later stage.
-
-1. Retain the original review, partial record, pair conflict, absence evidence
-   and both attempts. Preserve the successful creation return. Copy the
-   independent post-creation readback byte for byte to `recovery-pair.json`.
-   Verify its original review, candidate, creation attempt, unlocked serial 5,
-   unchanged lineage, two normal IDs, routing, images, grants, healthy revisions,
-   HTTPS 200 responses and unchanged web. Keep the independent network checks
-   separate. A plan cannot demonstrate reachability from a different network.
-2. Reconstruct the two-address creation review with the reviewed helper.
-   Keep `absent_api_sha256` and add `recovered_pair_sha256` for the canonical
-   readback. Use the same recovery proof subject but replace `creation` with
-   `recovered` containing the canonical digests of the creation attempt,
-   creation return and new readback under `attempt`, `returned` and `readback`.
-   Independently pin fresh `observed_at`, `state_sha256`, `api_sha256`,
-   `web_sha256`, `exclusive_writer` and `state_retained` in the proof.
-3. Obtain separate plan approval. The complete plan must show exactly two
-   unchanged resources with the same ordered operator rules. Preserve
-   prevent_destroy. In the temporary verification module match Azure's
-   transport casing and probe order for both apps. The only permitted
-   refresh is on the newly created API. It must change transport from
-   `auto` to `Auto` and move the entire Startup probe from first to last,
-   leaving Liveness before Readiness. Require every nested probe setting
-   and all other fields to match. Stop on any proposed action or other drift.
-   Retain both printed digests for independent reconciliation.
-
-## Bind after the restricted r001 recovery
-
-Only for the closed serial 5 recovery verified by the runner at
-`777682a2f81be206cfca51a206a7469d4f64baf7`, pin the independently approved
-`restricted-recovery-closure.json` canonical digest as `bind_recovery_sha256`
-in a separate bind review. Match the restricted receipt and the original
-candidate. Use the reviewed bind commit as `helper_sha`. Preserve the
-original seal, application images, QA acceptance and all receipts. Include
-the verified SMTP grant in the access review. Keep the two operator addresses
-in their original order using `operator_cidr` and one approved `monitor_cidrs`
-entry. Require fresh DNS ownership evidence and all normal bind gates.
-
-Use separate approvals for `plan --stage bind` and `apply --stage bind`.
-The disposable module preserves prevent_destroy and the verified Azure
-transport and probe order on both apps. Require exactly the API refresh
-described above. Both updates must preserve the restricted configuration
-and add only their own Disabled hostname and r002 revision suffix and tag.
-Review the new saved plan and cost before applying. Stop on any other
-drift, replacement or additional action. Independently verify both Disabled
-hosts and both IP rules after apply. Restore the original sealed helper
-review for subsequent stages. Never carry the bind exception forward.
 
 ## Plan approval and certificate drift
 
@@ -512,7 +268,7 @@ python3 -B infra/scripts/production_release.py OPERATION --source /private/path/
 | `plan`, `apply` | Add `--stage STAGE`. Apply obtains a new plan, inspects and hashes it, then prompts again. | `applied-STAGE.json` only after successful apply |
 | `capture` | Agreed quiet window, reviewed restrictions and encrypted temporary space | `capture-receipt.json` |
 | `import`, `resume`, `resume-storage`, `verify-copy` | Exactly one sealed capture. Verification alone never writes cloud data. | `reconciled.json` |
-| `complete-copy` | Only the [fully verified units](#complete-the-interrupted-receipt) of the sealed first copy. One conditional receipt update. | `reconciled.json` |
+| `complete-copy` | Only the fully verified units of the sealed first copy. One conditional receipt update. | `reconciled.json` |
 | `release-lease` | Verified abandoned writer, private lease record, reviewed `no_active_writer` proof, no runtime sessions, explicit owner approval | Releases only the recorded lease on the original blob |
 | `post-import-owner-check` | Add `--engine /private/path/to/schema-engine` after a completed copy and reconciliation | `db-post-import-owner-check.json` |
 | `dispose`, `verify-disposal` | Independently approved local archive removal and readback | `disposal-started.json` and `disposed.json` |
@@ -536,8 +292,7 @@ ID for a changed Container Apps template. At `runtime` only, the existing
 production environment's `container-logs` diagnostic setting may report
 `location` changing from explicit null to `swedencentral` as the sole drift.
 Verify the workspace and log categories. Any planned write to this setting
-still blocks the release. Outside the explicit recovery exceptions above
-and the paired refresh below, other stages permit provider drift only in
+still blocks the release. Outside the paired refresh below, other stages permit provider drift only in
 the production app's `output.properties.latestReadyRevisionName` or
 the managed certificate's `output.properties.validationToken`. Stop on
 changes to the resource ID, body, tags or any other output.
@@ -559,35 +314,6 @@ and mail outside the command, each change separately approved. If proof of
 a stage is unavailable, stop with ingress restricted. In particular, verify
 the sending domain independently before approving its ACS link. Do not
 proceed to opening immediately after the monitored stage.
-
-## Resume the partial monitoring stage
-
-Use this procedure only for `ContainerAppInvalidName` after the operator group
-and all three alerts were created. Keep ingress restricted. Verify both unlocked
-states, version retention, the four healthy state entries and their live ARM
-identities, the intended recipient and routing, and the absence of the job.
-Stop on any other outcome. A missing verification can trigger the storage alert.
-
-Keep the original accepted source, seal, candidate, inputs, proofs and receipts.
-Copy the previous private monitoring review verbatim to
-`monitoring-original-review.json`. In a clean helper checkout descended from
-`04d027fb365e2987725028a207ec3fe96a8f47f2` review the six-file repair diff.
-Change only `helper_sha` to that reviewed commit and add
-`monitoring_repair_sha256` with the canonical digest of the original review.
-Repeat the access, CI, QA and monitoring prerequisites. Separately approve
-`plan --stage monitored` and `apply --stage monitored` with the original
-`--source`, including fresh cost and saved-plan approvals.
-
-The production helper renders the pinned monitoring template in its isolated
-foundation copy for monitored and availability. Keep that rendering for later
-availability work. Expect exactly one new job `tonyaiprod-production-verify`
-and one in-place change to the JobName filter on the existing
-`tonyaiprod-production-storage-verify` alert. No other resource may change.
-Never rename the rule, import resources or edit state. After either outcome
-verify both states and locks again. Check the job image, pinned secret
-references, cleanup hold, 02:00 UTC schedule, alert query and operator routing.
-Verify execution and actual alert receipt under runbook 16 before claiming
-monitoring works. Do not open ingress or enable direct Auth.
 
 ## Evidence and independent review
 
@@ -704,86 +430,15 @@ authenticate its author or replace independent inspection of provider records.
   `probe` and `after_load`. Retain the observed chain, alert receipt, RPO
   and RTO measurements and delivery evidence. Never include tokens.
 
-### Storage approval for the first copy
+### Storage approval
 
-For this owner-approved copy of 317 files (111,229,583 bytes), review the
-private QA inventory before capture. Pin the canonical SHA-256 digest of the
-sorted list of `[bucket, path, row]` entries returned by
-`production_batch.inventory_digest` as `storage_batch_sha256` in the private
-review and transfer binding. Include every version and all metadata. Keep the same pin through
-verification and opening. Never print paths or include them in release evidence.
-
-Each invocation prompts separately for cost and operation. Check the phase,
-plan digest, payload budget, request count and expiry against the accepted
-source and target. The fixed request and byte budgets bound consumption.
-Check provider charges before approving. Capture authorizes two ordered
-reads of the pinned versions (634 requests). SHA-256 is computed from the
-actual bytes on both passes. Import binds the sealed manifest and its file
-hashes, non-overwriting uploads, byte checks, final readback and the leased
-journal writes and reads for each unit (2,219 requests). Verification and
-each opening check authorize 317 downloads against the same manifest.
-Database writes, lease operations, final proof and access changes stay separate.
-
-The batch expires within one hour, earlier at the disposal deadline or the
-end of the QA quiet window for capture. Stop on mismatch or interruption.
-A new attempt needs fresh approval. Ordinary `resume` always uses per-object
-approvals. Never reinitialize production.
-
-### Storage-only recovery
-
-Only the sealed first import interrupted during database readback on helper
-`e1220c3d2e3eaaaa6bc76fdbf412cfa023d97dea` qualifies. Leave QA running.
-Confirm the previous process ended, the lease is free and production remains
-restricted with email login off. Follow [writer exclusion](#destination-writer-exclusion).
-Keep the archive, its key, the original private import review and all receipts.
-Do not repeat `capture` or `import`.
-
-1. In the same clean, dedicated helper checkout, switch detached to the reviewed
-   recovery commit. Only the release, transfer and batch scripts, the storage
-   recovery test and this runbook may differ from the original helper. Change
-   only `helper_sha` to that commit and `approved_operation` to `resume-storage`
-   in the active review. Check the remaining archive and credential lifetimes.
-2. Run `python3 -B infra/scripts/production_release.py resume-storage --source <accepted-checkout>`
-   in a private terminal. Under the existing receipt's exclusive lease, the
-   helper requires the original restrictions and only a pending relational
-   checkpoint. It checks empty Storage before and after comparing production
-   rows with the sealed archive. It never writes database rows. After recording
-   the match it requests fresh cost and operation approvals for the same
-   317-file, 2,219-request import batch. The one-hour limit still applies.
-3. On any interruption stop and inspect the receipt. A verified relational
-   checkpoint or any file progress disqualifies another storage-only run.
-   After success keep `reconciled.json`, switch detached to the original helper
-   and restore the original import review with only `approved_operation` changed
-   to `verify-copy`. Run independent verification before `post-import-owner-check`
-   and opening.
-
-### Complete the interrupted receipt
-
-Use this exception only after the first copy on `b85a3be0` stopped with all
-317 files and the database individually verified. Keep QA running, production
-restricted, email login disabled and all destination writers stopped. Check
-the receipt and resolve any abandoned lease separately under cutoff step 7.
-Never repeat the import or upload any files.
-
-1. Preserve the private evidence. Use the clean, reviewed completion helper
-   descended from `b85a3be0`. Only the release, transfer, receipt and batch
-   scripts, storage recovery test and this runbook may differ. Start from
-   the original import review, changing only `helper_sha` and setting
-   `approved_operation` to `complete-copy`.
-2. Run `python3 -B infra/scripts/production_release.py complete-copy --source <accepted-checkout>`.
-   The unlocked receipt must be started with the original restrictions and
-   exactly the verified units. Approve one ordered batch of 317 downloads.
-   The helper compares every file and row to the sealed archive, checks
-   writer exclusion again and requests separate approval to complete the
-   receipt. It sends one conditional PUT with the original ETag and reads
-   back the result. No lease is held during comparison. A changed version
-   or an active lease prevents the update.
-3. On interruption inspect the remote receipt before further action. If it is
-   unchanged and unfinished, a newly approved comparison can start again.
-   If complete, never repeat the write. Return to the original `e1220c3d`
-   helper with the original import review changed only to `verify-copy`.
-   Independently verify the completed transfer, rebuilding a missing local
-   reconciliation if necessary, before the owner check and opening.
+Before a capture, review the private inventory of the source and pin the canonical SHA-256 digest
+of the sorted `[bucket, path, row]` entries (`production_batch.inventory_digest`) as
+`storage_batch_sha256` in the review and the transfer binding. Keep the same pin through
+verification and opening. Never print paths. Each invocation prompts separately for cost and
+operation; check the phase, plan digest, payload budget, request count and expiry against the
+accepted source and target. A batch expires within one hour. Stop on a mismatch or interruption: a
+new attempt needs fresh approval. The first copy moved 317 files (111,229,583 bytes).
 
 ## Destination writer exclusion
 
@@ -849,7 +504,9 @@ rollback and independent readback. D-04 still blocks real snapshot rehearsal.
 
 ## D-04 prerequisite review
 
-All items are outstanding. Before any real access, treat QA as potentially
+**Waived for the first copy** by the owner, who accepted the risk
+([D-20261223-02](../../docs/decisions/log/2026-12.md#d-20261223-02)); it is not recorded as
+performed. It applies in full to any other transfer. Before any real access, treat QA as potentially
 personal data. Stop on a missing or uncertain item, unresolved Auth containment or
 [unsupported history](15-production-relational.md#supported-ordering-and-hard-stops).
 Even a complete paper review grants no authority.
@@ -874,8 +531,8 @@ actual snapshot time separately and reconcile it against the agreed window.
 `dispose_by` limits retention. Never shift the cutoff, combine attempts,
 delete QA data, disable QA automation or schedule recurring synchronization.
 
-**Evidence still owed.** Neither `rehearsal` nor `gotrue_rehearsal` is
-proved. Require an authorized exact rehearsal, independent identity and
+**Rehearsal.** Neither `rehearsal` nor `gotrue_rehearsal` was proved for the
+first copy. For another transfer require an authorized exact rehearsal, independent identity and
 closed-provider checks, injected failure and rollback, isolated recovery and measured
 [RPO and RTO](16-production-qualification.md#recovery-opening-and-rollback).
 Independently read back grants, audit, full row counts and digests and all
@@ -1003,14 +660,15 @@ Consider version-level time-based immutability for the terminal receipt
 version after completion. Confirm provider support, recovery, duration
 and costs before any lock. Never lock the writable in-progress journal.
 
-Complete independent verification before the retention deadline.
-Bind `disposal_reviewed` to the capture receipt after confirming recoverability,
-recovery evidence and separate approval. The `dispose` operation confirms the
-terminal journal and authenticates the exact local files before prompting.
-It only unlinks the approved archive. Separately authorize password-manager
-key destruction and disposal of any backups. Verify the disposal receipt
-at the deadline with `verify-disposal`. A late receipt is an incident.
-After disposal starts or retention expires the helper refuses first opening. Interrupted disposal needs independent recovery review.
+**The first copy's archive and its key are destroyed.** That is the owner's statement of
+2026-12-25; the repository holds no disposal receipt for it. Nothing can be recovered or compared
+from that archive any more: the terminal receipt in `release-control` and production itself are
+what remains.
+
+For another archive, verify independently before the retention deadline, bind `disposal_reviewed` to
+the capture receipt, run `dispose`, destroy the key and any backup separately, and confirm with
+`verify-disposal`. A late receipt is an incident. After disposal starts the helper refuses a first
+opening.
 
 If an apply loses its response, stop. Compare the reviewed resource ID,
 provisioning state, dependencies and backend inventory under separate
@@ -1029,60 +687,3 @@ Keep secrets and receipts intact. Compare actual state to the restricted
 configuration before any further plan. Stop on replacement or reopening.
 Record the SMTP Entra credential expiry, version and owner reminder in the
 private credential register. Review rollback and SMTP rotation independently.
-
-
-## Later production releases
-
-**Retired. Do not use the promotion commands below.** Releases and changes to the apps'
-settings go through the approved GitHub workflow in [runbook 17](17-production-deploy.md)
-([D-20261225-04](../../docs/decisions/log/2026-12.md#d-20261225-04)). After a workflow deploy
-this path refuses, because `previous-production.json` and the Terraform state still name the
-older release. **Never plan or apply the application root against production:** its state is
-older than the live apps, and an apply would put old images and settings back. The text
-stays as the record of how the first releases were guarded.
-
-The first successful opening records `production-release.json` after reading
-both live production images, revision names and traffic. Preserve it with the
-private release evidence. The project-scoped terminal receipt remains in
-owner-only remote storage. A missing workstation file, lost reply or rollback
-never resets that slot. Recover evidence separately and never run a new copy.
-
-For each promotion use a fresh private release worktree. Preserve the previous
-review bundle separately. Supply the last verified record as
-`previous-production.json` and pin its canonical digest as
-`previous_production_sha256`. Keep the same production journal and backend.
-Use `seal`, both builds and `bind-images` for a new owner-accepted SHA after
-successful main CI and QA rollout. The API uses the tested digest and the
-web rebuild uses the production project and API. No QA database or Storage
-credentials are used. QA keeps its automatic deployment and rollback.
-
-1. Review the existing project, complete remote initialization identity and
-   proof, ready production pair, current schema, backup and compatibility.
-   Bind `promotion_ready` to the previous record for this candidate. Pin
-   `candidate_sha256`, `migration_approved_sha` and `migration_chain_sha256`
-   (the canonical digest of the candidate's ordered migration list).
-   Save the independently reviewed current production `public`, redacted
-   `managed` and `jwks` fields in `promotion-origins.json` with email login
-   enabled. Pin its canonical digest as `promotion_origins_sha256` and
-   refresh both management configuration digests as in runbook 16.
-   Derive `auth_config_sha256` with email disabled in memory and
-   `open_auth_config_sha256` with email enabled. Keep live email login on.
-   Each promotion operation rechecks live Auth and signing keys before
-   proceeding. Stop on drift and keep provider settings unchanged.
-2. Run a fresh `probe`, then `promote-migrate --engine ENGINE` from the
-   accepted source. The previous ledger must be an exact prefix, all
-   migrations finished. Never use empty-target evidence on this path.
-   Verify the resulting migration receipt and run fresh owner and runtime
-   checks. Pin both database proofs as for first opening.
-3. Use `inputs-open.json` with a new release ID, new source SHA and both
-   image digests. Keep the production configuration unchanged. Verify SMTP,
-   runtime, current access and `opening_verified`. Use `stage=open` in the
-   review. Run `promote-plan` and then `promote-apply` without a stage argument.
-   Set `approved_operation` to the exact command for each of the three
-   promotion operations. Require separate approval for each invocation.
-4. Verify the new production pair and preserve its new record. Stop on
-   stale receipts, ledger or production drift. This path neither opens Auth
-   nor reads the initial archive. There is no image rollback helper.
-   Use a forward fix or contain the incident in the console by restricting
-   ingress and turning off email login. Never reinitialise production or
-   replay QA.

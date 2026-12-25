@@ -36,7 +36,7 @@ Show red when:
 Show yellow when:
 - a data record exists but is still in `draft` or `rejected` status
 - or required evidence is missing
-- or a record carries an **anomaly flag** — this is what "flagged for review" means here: the automated variance check in [`validation_anomaly_rules.md`](validation_anomaly_rules.md), not the human review queue. The two were not distinguished in an earlier draft of this section, which read as a contradiction against the green rule below
+- or a record carries an **anomaly flag** — this is what "flagged for review" means here: the automated variance check in [`validation_anomaly_rules.md`](validation_anomaly_rules.md), not the human review queue
 - or any committed record in the cell is still **awaiting review** (`submitted` or `under_review`)
 
 #### Green: Complete
@@ -45,17 +45,9 @@ Show green when:
 - required evidence is attached where applicable
 - and **every** committed record in the cell has been accepted by a person — status `approved` or `locked`
 
-> **Amended 2026-08-21 (WP19).** Green previously included `submitted`, so a category
-> went green the moment it was *sent* for review and nobody had looked at it. Round-1
-> UAT raised that as **DE-2**; WP17 closed it for invoice-measured cells only, and this
-> amendment extends it to every cell, so "green" means one thing across the matrix.
->
-> Two consequences worth stating rather than discovering. The dashboard completion
-> percentage now answers *"how much has been accepted"*, not *"how much has been keyed
-> in"*, and will read lower for any organisation with reviews outstanding. And
-> `submitted` records still count towards the emissions **inventory** — data queued for
-> review must not vanish from the totals. Completeness and inventory are separate
-> claims, computed separately, and this rule changes only the first.
+The completion percentage therefore answers how much has been accepted, not how much
+has been keyed in. `submitted` records still count towards the emissions **inventory**:
+completeness and inventory are separate claims, computed separately.
 
 #### The invoice rule — an additional condition, not a different one
 A cell measured **by invoice** must also have every required monthly invoice in place
@@ -65,8 +57,7 @@ before it can be green. That measurement applies when all three of these hold:
 - the category is Electricity, Natural Gas or Water, **and**
 - the matrix is scoped to a single reporting year
 
-Required invoices = `locations × 12` per category (see §DASH-3 in the round-1 feedback
-for the worked example). A cell failing any one of the three is judged by the rules
+Required invoices = `locations × 12` per category. A cell failing any one of the three is judged by the rules
 above alone — which is most of the matrix rather than a rare edge, because a subsidiary
 measured as a whole has no per-site denominator to count against. Any statement of this
 rule as "the three utility categories are stricter" is wrong: the category is only one
@@ -143,40 +134,18 @@ One file can evidence several records of the same subsidiary — a quarterly inv
 - removing a file from one record leaves it on the others; a file is deleted only when its last record lets go of it, and deleting it outright requires every record it backs to be editable.
 
 ### 4.2 Period Locking
-Once a masterkey locks a reporting period (`period_lock.write`), all records for that reporting period must become locked.
-
-Locked records:
-- cannot be edited or deleted by anyone
-- must require a formal revision workflow for any change
+Once a masterkey locks a reporting period (`period_lock.write`), the period's approved records become `locked` and no record can be created, edited, deleted or submitted in it. A period holding records that await review or were rejected cannot be locked. Unlocking the period is the masterkey's own audited step.
 
 ### 4.3 Revision Rule
-Changes to locked records must create a revision entry with:
-- mandatory comment
-- user reference
-- timestamp
-- original value visibility
+An approved or locked figure is never edited. It is corrected by withdrawal and re-entry (decision D04): a masterkey unlocks the period where it is locked, voids the approved record (`record.void`), and the corrected figure is entered as a new record, which follows the normal review path. The voided record keeps:
+- the mandatory reason
+- who withdrew it
+- when
+- its original value and calculation snapshot, visible
+
 
 ### 4.4 Anomaly Detection
-Records with more than 50 percent variance from the rolling average of the
-previous **3** comparable periods for the same reporting entity must be flagged.
-With one or two priors carrying a figure the record is checked against their
-average and the surface must say that the verdict rests on **limited history**
-(since 2026-11-11, BUG-R2-07). With no prior, or with priors averaging zero,
-the record is checked against a fixed **typo ceiling** for its category and
-unit (Decisions 2026-11-12 and 2026-11-13) and flagged, with a variance reason
-required, only above it;
-otherwise it is **not evaluated** rather than clean, and the surface must say so.
-
-The normative rule — the full baseline key, the counted statuses that seed it,
-and why the key deviates from the original specification — is
-`validation_anomaly_rules.md` §4.1. This paragraph stated it a third and looser
-way until 2026-08-27 ("the previous comparable period average", with no count
-and no key), which is how three documents came to describe one rule differently.
-
-When anomaly is detected:
-- show warning
-- require a Reason for Variance comment before submission
-- store anomaly flag in record history
+A record whose figure deviates by more than 50 percent from its history, or that exceeds its typo ceiling where history cannot judge it, is flagged. A flagged record shows a warning, needs a Reason for Variance before submission, and stores the flag. A record the rule did not run on is **not evaluated** rather than clean, and the surface says so. The rule itself is `validation_anomaly_rules.md` §4.1.
 
 ---
 
@@ -196,20 +165,12 @@ The system must support generation of a branded executive summary report showing
 The system must support export of emissions history and related records in CSV and Excel format for review, audit, and third party assurance.
 
 ### 5.3 Filter Aware Export
-All export outputs must respect the filters currently applied in the UI, including:
-- reportingYear
-- reportingPeriod
-- organisationId
-- scope
-- categoryKey
-- status
+An export covers the reporting context the user selected and says which one it is ([`reporting-context.md`](../api/reporting-context.md)).
 
-### 5.4 Restatement Disclosure and Reporting Entity *(added WP20, 2026-08-23)*
+### 5.4 Restatement Disclosure and Reporting Entity
 Every generated artifact (PDF, Excel, CSV) must:
 - **Disclose withdrawn figures.** A record withdrawn from the inventory
-  (`voided` — the withdrawal path; note §6 below still documents only the six
-  pre-WP18 workflow states and does not yet describe `voided`) counts towards no
-  figure in a report, and the report must say so rather than omit it silently: the count, and per record the reporting entity,
+  (`voided`, §4.3) counts towards no figure in a report, and the report must say so rather than omit it silently: the count, and per record the reporting entity,
   category, period, the tCO2e that left, when it was withdrawn and the reason
   recorded at the time. A restatement a reader cannot see is not a restatement
   (ISO 14064-1 §9.3.1 traceability).
@@ -233,39 +194,32 @@ aggregates state the exclusion structurally instead (`statusesIncluded`) — but
 screen that starts printing record COUNTS beside its totals inherits this rule.
 
 **Export column contract.** Consumers must key on column NAMES: a new column may
-be appended at any time. Column order changed once, at WP20 (`reporting_entity`
-inserted as the second column of the CSV and of the Excel `Raw Activity Data`
-sheet, and `Withdrawn Records` inserted as the third worksheet), which moves
-every later column by one for anything reading by position. From WP20 onwards new
-columns are **appended, never inserted**.
+be appended at any time. New columns are **appended, never inserted**.
 
 ---
 
 ## 6. User Workflow States
 
 ### 6.1 Draft
-- record is saved in draft state
-- record is editable by its author
-- record is not included in final reporting outputs
+- the record is editable by its author
+- it is not included in final reporting outputs
 
 ### 6.2 Submitted
-- record has been submitted for review
-- record becomes read only for every role
-- record appears in review and audit workflows
+- the record is read only for every role and appears in the review queue
+- its author can recall it to draft until a reviewer takes it into review
 
 ### 6.3 Under Review
-- record is being reviewed
-- record may be flagged, commented on, or returned
+- a reviewer has taken the record; the reviewer approves it or returns it
 
 ### 6.4 Approved
-- record is accepted as final for the current open reporting cycle
-- record is included in high level KPIs and reporting outputs
+- the record is accepted as final for the open reporting cycle and included in reporting outputs
 
 ### 6.5 Rejected
-- record is returned for correction
-- rejection reason should be visible to the submitting user
+- the record is returned to its author for correction, with a mandatory reason the author can read
 
 ### 6.6 Locked
-- record belongs to a closed reporting period or has been explicitly locked
-- no standard editing allowed
-- changes require revision workflow
+- the record belongs to a closed reporting period and cannot change while the period is closed
+
+### 6.7 Voided
+- an approved record a masterkey withdrew (§4.3); it stays visible, counts towards nothing and frees its slot for the corrected record
+- the state is final
