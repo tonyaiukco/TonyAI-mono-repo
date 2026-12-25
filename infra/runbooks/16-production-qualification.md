@@ -13,13 +13,19 @@ There is no image rollback helper for production. To stop access while a fix is 
    verify the refusal on the generated and the custom hosts from another address.
 2. Turn off email login in production's Supabase project. Restricting the apps does not protect
    direct access to Supabase.
-3. Stop dispatch and retries, then inspect sessions, queued sends and production writes. Keep
+3. End the sessions of the affected accounts, or of everyone, in Supabase Auth. Turning off email
+   login stops new sign-ins only. An access token already issued keeps working against Supabase
+   for up to one hour. If a key or a secret leaked, rotate it ([runbook 05](05-rotation.md)).
+4. Stop dispatch and retries, then inspect sessions, queued sends and production writes. Keep
    secrets, receipts and logs intact.
-4. Fix forward. Never reinitialise production, replay or redirect to QA, or reuse QA's
-   credentials.
+5. Fix forward. Never reinitialise production, replay or redirect to QA, or reuse QA's
+   credentials. Do not run `supabase_setup.py --reconcile-auth-only` while access is stopped: its
+   policy turns email login on again.
 
 [Deploy Production](17-production-deploy.md#what-the-run-checks) refuses apps that are restricted by
-address, so the owner lifts the restriction to release the fix. Reopening is the owner's decision.
+address, and it checks this after the approval. To keep the faulty release closed for as long as
+possible: start the run, wait for the approval prompt, lift the restriction, approve at once, and
+verify the new release. Turn email login back on last. Reopening is the owner's decision.
 
 ## Scope and handling
 

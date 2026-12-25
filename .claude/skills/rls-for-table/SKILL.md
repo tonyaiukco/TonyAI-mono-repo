@@ -79,7 +79,7 @@ roles), client-role grants, and the runtime role's grants (step 2c).
                     WHERE usa.subsidiary_id = s.id
                       AND usa.user_id = (SELECT auth.uid())
                       AND p.organisation_id = s.organisation_id
-                      AND (   -- the company role; leave this clause out when rows carry no category
+                      AND (   -- the company role; no category or author column: see below the block
                         (usa.kind = 'assigned' AND usa.role = 'super_admin'::"UserRole")
                         OR ("<table>".category = ANY (usa.categories)
                             AND (usa.kind <> 'assigned'
@@ -98,6 +98,12 @@ roles), client-role grants, and the runtime role's grants (step 2c).
        USING (subsidiary_id IN (SELECT subsidiary_id FROM public.current_company_branches()));
    END $$;
    ```
+   **Rows without a category:** drop the category line. Leave the whole role clause out only if every standard
+   user and central reporter of the company may read the row (`targets`, `locations`); otherwise keep
+   `(usa.kind = 'assigned' AND usa.role = 'super_admin')` alone, as `network_gas_compositions_select_scoped`
+   does. Drop the `created_by` line when the table has no such column, or the policy does not compile. Where the
+   table has `organisation_id`, the branch policy compares `(organisation_id, subsidiary_id)`.
+
    Compare the scoped policy with the live one before copying it:
    `SELECT qual FROM pg_policies WHERE policyname = 'activity_records_select_scoped';`. A table only the API
    reads gets no grant to `authenticated` and no client policy (see "A table only the API reads" below).

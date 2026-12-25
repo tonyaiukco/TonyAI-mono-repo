@@ -86,9 +86,22 @@ its names equal to the Terraform module QA uses.
 `storage_cleanup_hold` is **still on** in production. While it is on, no file is removed from
 Storage: the eleven deletions that were due when QA's data was copied are waiting, and every later
 deletion joins them. Releasing the hold deletes those files for good, so it is the owner's
-decision. Before it, run the reconciliation report of
-[runbook 04](04-verify.md#44-rollback-and-recovery-boundaries-f11f12) and read the list. Then set
-the field to `false` as above; the summary shows a red box, which is expected this once.
+decision. Before it:
+
+1. List what is waiting, read-only, in production's Supabase SQL editor:
+
+   ```sql
+   SELECT kind, bucket, object_path, reason, organisation_id, attempts, created_at
+   FROM storage_intents ORDER BY created_at;
+   ```
+
+   Review every `delete` row. Review every `upload` row older than 15 minutes too: the first
+   sweep abandons such an upload and removes its file, so more than the eleven files can go.
+2. In the API container run `node dist/storage/reconcile.cli.js --verify --allow-remote` for missing or
+   changed files. Its orphan list does **not** contain the waiting deletions, only their number,
+   so an empty list does not mean that nothing will be deleted. Do not use `--sweep`, `--apply`
+   or `--forget-uploads` here.
+3. Set the field to `false` as above. The summary shows a red box, which is expected this once.
 
 ### Rotate a secret
 
@@ -185,6 +198,7 @@ The new policy applies at once, before the new release serves. The first use is 
 - **In migrate:** the apps still serve the previous release. Applied migrations stay.
   An ordinary (expand-only) migration is compatible with it. A forward-only one is
   not: the previous release may fail on the new schema, so fix and run again at once.
+  P3009 means that a migration failed earlier: [recover it](03-deploy.md#recover-a-failed-migration) first.
 - **Production's live settings differ from every version the summary compared with:** someone
   changed an app outside this workflow, and this run did not change the apps. If the
   **rollout** step says so, the migrations are already applied: after a forward-only one,

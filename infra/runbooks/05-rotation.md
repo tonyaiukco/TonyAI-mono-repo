@@ -638,10 +638,19 @@ the API reports failed sends; signed-in users notice nothing.
 
 1. In Entra add a second client secret to the same application, valid for at most 90 days. The
    first one keeps working.
-2. Store the new value at the hidden prompt, name the returned version in a new manifest and
-   release it: [runbook 03 §3.5](03-deploy.md#35-api-smtp-parameters-lp4-01).
-3. Send one password reset to a synthetic account and see it arrive from `no-reply@tonyai.io`.
-4. Delete the old client secret in Entra, disable the old vault version, and record the new
+2. Disable `QA deploy` and wait until no run is unfinished
+   ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge), "Owner Terraform releases"): a running
+   deploy would write the old setting back.
+3. Export the **live** release with `qa_autodeploy.py inputs`. Never start from an older manifest,
+   which would bring back its images and settings.
+4. Store the new value at the hidden prompt with `release_secrets.py store --name smtp-password`.
+   In the exported manifest change only `release_id` and `mail.password_secret_version`. The
+   foundation already grants the secret, so no foundation apply is needed.
+5. Run `release_secrets.py verify`, then the application plan and `deploy-apps.sh`
+   ([runbook 03 §3.5](03-deploy.md#35-api-smtp-parameters-lp4-01)).
+6. Send one password reset to a synthetic account and see it arrive from `no-reply@tonyai.io`.
+7. Enable `QA deploy` again.
+8. Delete the old client secret in Entra, disable the old vault version, and record the new
    expiry here.
 
 Production's credential is separate. Its expiry is in the owner's private credential register and

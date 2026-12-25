@@ -667,7 +667,7 @@ what remains.
 
 For another archive, verify independently before the retention deadline, bind `disposal_reviewed` to
 the capture receipt, run `dispose`, destroy the key and any backup separately, and confirm with
-`verify-disposal`. A late receipt is an incident. After disposal starts the helper refuses a first
+`verify-disposal`. A late receipt is an incident. After disposal starts or retention expires the helper refuses a first
 opening.
 
 If an apply loses its response, stop. Compare the reviewed resource ID,

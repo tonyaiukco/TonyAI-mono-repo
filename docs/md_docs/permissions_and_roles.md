@@ -207,7 +207,8 @@ by the containment probes in `scripts/rls-probes.mjs`).
   later means a projection change in `toDTO` — a partial DTO or a second
   serialiser, since `list()` and `get()` share it — not a policy change.
 - `audit_log` retention and the lawful basis for keeping these values
-  indefinitely are not recorded yet.
+  indefinitely are not recorded yet, and production is open: LP5-02 settles it
+  ([backlog](../plan/backlog.md)).
 
 ---
 
@@ -228,7 +229,7 @@ The mechanics are in [security, "Account lifecycle"](../architecture/security.md
 | Disable / enable | `masterkey` | Refused from the account's **next request** (401 `account_disabled`), banned in Supabase Auth with every session revoked; an open invitation is cancelled. A re-enabled person chooses a new password. Never one's own account, so the organisation keeps an active `masterkey` |
 | Offboard an organisation | Operator (`pnpm onboarding offboard`) | `offboarded_at` set (D21's 90-day clock), its members' memberships ended and an account with no other one disabled, audited. Nothing is deleted until the lawyer confirms D21/D24 |
 
-A person may belong to several organisations, one membership each. Known residual (K4): a disabled account's live access token can still read its own organisation through PostgREST until it expires (≤ 1 hour); the API refuses it at once.
+A person may belong to several organisations, one membership each. A disabled account is refused by the API at once and reads no tenant data through PostgREST either (`tenant_principal()` answers it no row); until its access token expires (≤ 1 hour) it can still read its own profile row and the factor tables.
 
 ---
 

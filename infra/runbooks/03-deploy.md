@@ -157,10 +157,8 @@ explicit SQL transaction can roll back only its own migration. Prisma can retain
 a failed row and may return no structured P-code after a transaction abort.
 Neither a generic failure nor a missing P-code proves that nothing ran. There is
 no automatic retry, `resolve`, manual DDL repair or schema reset in this helper.
-Never expose raw engine output while diagnosing hosted failures. The recovery
-examples below describe existing migration semantics; they do not authorize
-running an old CLI recovery command after this transport incident. Prepare and
-review a credential-safe, migration-specific recovery packet first.
+Never expose raw engine output while diagnosing hosted failures. The section below
+is a procedure for the owner, not an approval: each use needs its own.
 
 ### Recover a failed migration
 
@@ -182,14 +180,18 @@ that row. Never mark a failed migration as applied and never bypass its precondi
    path of the repository's CA. Keep strict TLS. Export the same value as `DATABASE_URL` and
    `DIRECT_URL`. Never print it or put it in an argument. On macOS use runbook 05's Linux
    container, because Prisma's macOS engine refuses the pooler's certificate.
-3. Resolve the row, then clear both variables:
+3. Resolve the row, then clear both variables. `cloud_ops.py` refuses the Prisma CLI for migrations
+   because it can expose the URL in a child process's arguments. Assume the same here: run this only
+   on a private machine with no other user, and rotate the owner password if someone else could have
+   read the process list.
 
    ```bash
    pnpm --filter @tonyai/db exec prisma migrate resolve --rolled-back <migration-name>
    ```
 
-4. After a separate approval, run `hosted_migrate.py migrate` again with the unchanged
-   application source. Record the migration name, the cause and the result, with no address or
+4. After a separate approval, migrate again with the unchanged application source. QA: rerun
+   `QA deploy`. Production: start a new **Deploy Production** run. An owner release:
+   `hosted_migrate.py migrate`. Record the migration name, the cause and the result, with no address or
    row content.
 
 A new, empty project has no tables, so it needs no data check before its first migration. It does

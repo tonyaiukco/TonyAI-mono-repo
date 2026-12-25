@@ -15,7 +15,8 @@ release, load a factor by hand or run the local seed in the cloud. Preserve audi
 An availability or API alert has fired? Start with the readiness checks below, then the
 [storage verification section](#scheduled-storage-verification-and-operator-delivery) for a
 `storage-verify` alert. On production follow the same reading, change nothing in the portal, and
-go to [runbook 17](17-production-deploy.md#when-a-run-fails).
+go to [runbook 17](17-production-deploy.md#when-a-run-fails). The one exception is an incident that
+needs access stopped: [contain it](16-production-qualification.md#contain-an-incident).
 
 ## Readiness and authenticated synthetic checks
 
@@ -161,7 +162,8 @@ migration credentials rotate separately.
 ## Migration compatibility and rollback
 
 **Every migration must work with the release before it.** During a rollout the old code keeps
-answering against the new schema for about a minute, then the API drains for two to three
+answering against the new schema for several minutes, because the owner check runs in between. If
+the deploy stops there, it does so until the next successful run. Then the API drains for two to three
 minutes, and the old revision may run briefly beside the new one. A change that the previous
 release cannot live with goes in two releases, or in a migration marked
 `-- tonyai:forward-only`, after which an image rollback is refused and recovery is a fixed

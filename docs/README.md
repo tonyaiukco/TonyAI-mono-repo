@@ -103,7 +103,7 @@ Removed on 2026-12-25 ([D-20261225-05](decisions/log/2026-12.md#d-20261225-05)).
 |---|---|
 | `uat/archive/uat_phase1.md`, `uat_round2.md`, `uat_round3.md`, `uat_round3_results.md` | The current checklist, [`uat/v4_qa_handover.md`](uat/v4_qa_handover.md), and QA's rounds in [`status/STATUS.md`](status/STATUS.md). [D-20261124-02](decisions/log/2026-11.md#d-20261124-02) cites §7.14 and §11 of round 3. |
 | `uat/archive/l10_hosted_acceptance.md` | G2's evidence in [runbook 11](../infra/runbooks/11-qa-hosted.md#g2-closure-2026-11-08). |
-| `plan/open-questions/`: the R004-A1, r004 rollout, L9 combined closure and QA round-1 groups | Closed; what was still open moved to [LP5-03](plan/backlog.md) and [known gaps](plan/open-questions/known-gaps.md). |
+| `plan/open-questions/`: the R004-A1, r004 rollout, L9 combined closure and QA round-1 groups | Closed; what was still open moved to the [backlog](plan/backlog.md) (LP5-03, and BUG-05 under Post-pilot) and [known gaps](plan/open-questions/known-gaps.md). |
 | `infra/staging-deployment.md` | [`development/testing.md`](development/testing.md) (CI's image rules) and the [runbooks](../infra/README.md). |
 | `infra/azure-deploy/SKILL.md` | The [runbooks](../infra/README.md). |
 

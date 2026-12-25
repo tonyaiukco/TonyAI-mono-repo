@@ -146,7 +146,8 @@ Three rules apply to any such identity:
 
 `infra/scripts/configure_oidc.py` and `github_environment.py` were written for a staging lane
 with just-in-time runners that was never used
-([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)). Do not run them.
+([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)). Do not run them, and do not
+delete `configure_oidc.py`: other scripts import its `az` helper.
 
 ## 1.4 ACS Email identity and domain preparation
 

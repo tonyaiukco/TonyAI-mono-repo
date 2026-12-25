@@ -6,7 +6,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 
 | Group | Filed | Package or pull request | Items | Launch-blocking |
 |---|---|---|---|---|
-| [LP2-04 hosted production follow-ups](2026-12-16-lp2-04-production-foundation.md) | 2026-12-16 | hosted production foundation, release, guards, the owner's foundation reconciliation, the cutover tooling and the Deploy Production workflow (#454–#477, D-20261216-01, D-20261223-01, D-20261225-01) | 15 | — |
+| [LP2-04 hosted production follow-ups](2026-12-16-lp2-04-production-foundation.md) | 2026-12-16 | hosted production foundation, release, guards, the owner's foundation reconciliation, the cutover tooling and the Deploy Production workflow (#454–#477, D-20261216-01, D-20261223-01, D-20261225-01) | 16 | — |
 | [O7 dashboard completeness follow-ups](2026-12-15-o7-dashboard-completeness.md) | 2026-12-15 | dashboard-completeness foundation, API and UI (#450–#452) | 16 | — |
 | [Phase 3 Round 7 PR 3 follow-ups](2026-12-10-phase3-round7-pr3.md) | 2026-12-10 | round7 organisation lifecycle (#442–#448) | 7 | — |
 | [Self-hosted route retirement follow-ups](2026-12-10-selfhost-retirement.md) | 2026-12-10 | chore/retire-selfhost-route (D-20261210-03) | 2 | — |

@@ -179,11 +179,13 @@ That release takes its digests and `source_sha` from the live `source` tag or th
 latest `qa-candidate-<run>-<attempt>` artifact (public digests and migration
 hashes only), uses a fresh `release_id`, and should find no migration pending.
 
-**Foundation input.** Start every foundation plan from the input applied last, on the owner's
-machine at `~/tonyai-evidence-backup/qa-autodeploy/foundation-deployer.json` (or the newer file a
-later apply left beside its receipts). Never use the older file in the `hosted-qa-preflight`
-worktree or any input whose readiness flags are all false: applying one takes away the grants the
-running apps and the deploy identity need. Stop on a plan that removes a role assignment.
+**Foundation input.** Start every foundation plan from the input of the **most recent** apply: the
+newest file beside its receipts in `~/tonyai-evidence-backup/` on the owner's machine.
+`qa-autodeploy/foundation-deployer.json` is only the first of them. The public hosts, the mail
+domain, the availability test and registration came later, and a plan from that file would remove
+them. Never use the file in the `hosted-qa-preflight` worktree or any input whose readiness flags
+are all false. Stop on **any** destroy, and on any change other than the intended one and the known
+`join_grant` spelling difference.
 
 **One-time owner setup — in this order.** It is done for QA; repeat it only for a new
 environment. The GitHub side needs a repository
@@ -273,7 +275,9 @@ secret is created.
 5. **First run.** Click **Run workflow** on `QA deploy` from `main` and watch every
    step. Three behaviours are proven only live: the PATCH body, `az acr login` and
    web readiness. If the vault or the Supabase project restricts network access,
-   the run fails at **migrate**; decide on the rule explicitly. The plan step reads
+   the run fails at **migrate**; decide on the rule explicitly. In any run, a P3009 in **migrate**
+   means a migration failed earlier: [recover it](03-deploy.md#recover-a-failed-migration). An owner
+   check that stops with `(P2028)` ran out of time: find the cause, then rerun the failed job. The plan step reads
    `main` anonymously, so making the repository private needs a token there first.
 
 ## On-demand rollback

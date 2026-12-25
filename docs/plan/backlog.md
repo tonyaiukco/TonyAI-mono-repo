@@ -39,7 +39,7 @@ One row per task card (states and columns defined in [execution rules § B3.4](e
 | LP4-06 | DONE (2026-11-23) | Claude Code | `26db565` → `e4637dfa` (#342) | — | — | — | #338, #340, #342 |
 | LP4-07 | DONE (2026-11-23) | Claude Code | `4d65e431` → `4e27fdb6` (#344); `a7d31812` → `b0fe9a92` (#346) | — | — | — | #344, #346 |
 | LP4-08 | IN_PROGRESS (QA open) | Claude Code; Codex for WP2, WP4 and WP10 PR A's first commit | #355–#374 | — | — | the v4 documents; Decisions 2026-11-24 (third), (fourth) | Packages 1–10 merged and live on QA (WP11 dropped). Left: QA's acceptance ([handover](../uat/v4_qa_handover.md)). The sprint's plan and package ledger: [`Pilot_launch_v4.md`](Pilot_launch_v4.md) (archive) |
-| LP4-09 | IN_PROGRESS (QA open) | Claude Code; Codex for Phase 3 Fixes v3 and Rounds 2–7, reviewed by Claude Code (owner, D-20261204-01) | #379, #381, #383, #388, #400–#407 | — | — | Bug Report v5; D-20261201-01 to -12; D-20261202-01, -02; D-20261204-01 to -03; D-20261214-01 | Everything is merged and live on QA. Left: QA's T1–T9 with the real files and the retests listed in [STATUS](../status/STATUS.md) |
+| LP4-09 | IN_PROGRESS (QA open) | Claude Code; Codex for Phase 3 Fixes v3, Round 2 PR 3 and Rounds 3–7, reviewed by Claude Code (owner, D-20261204-01) | #379, #381, #383, #388, #400–#452 | — | — | Bug Report v5; D-20261201-01 to -12; D-20261202-01, -02; D-20261204-01 to -03; D-20261214-01 | Everything is merged and live on QA. Left: QA's T1–T9 with the real files and the retests listed in [STATUS](../status/STATUS.md) |
 | LP5-01 | BACKLOG | Codex (independent QA) | — | — | — | G1, G2, G3, G4 | — |
 | LP5-02 | BACKLOG | External vendor; Codex prepares + fixes | — | — | — | G1–G4 for the final assessment | Out of G5; planned later, on the owner's word ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)) |
 | LP5-03 | BACKLOG | Claude Code with the owner | — | — | isolated load/restore environment | LP4-05, LP1-02, LP2-03 | — |
@@ -281,6 +281,6 @@ The order after G6; the items are the LP7 cards.
 3. Suppliers (LP7-03), after Scope 3
 4. Analytics, in the existing API first (LP7-04)
 5. Workflow notification emails (LP7-05)
-6. Dark mode; the two missing report templates (Subsidiary Comparison, Supplier ESG Scorecard); a revision of a locked record (today it is withdrawn and entered again); configurable boundary checks; bulk review (LP7-04)
+6. Dark mode; the two missing report templates (Subsidiary Comparison, Supplier ESG Scorecard); a revision of a locked record (today it is withdrawn and entered again); configurable boundary checks; bulk review; map-based address entry with coordinates (BUG-05, BUG-R2-10; deferred by the owner) (LP7-04)
 
 **Operations:** the yearly factor-library update. New versions only; history is never changed. Also a regular alert review, an incident process, a support channel, and dependency and security updates.
