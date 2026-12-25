@@ -29,7 +29,7 @@ describe('a record\'s invoice number and supplier (uat4-quick-fixes, BUG-16)', (
     it('reads an Electricity record\'s utility provider, and any other record\'s supplier', () => {
       expect(recordSupplier('Electricity', { utility_provider: 'Enerjisa' })).toBe('Enerjisa');
       expect(recordSupplier('Mobile Combustion', { supplier: 'Petrol Ofisi' })).toBe('Petrol Ofisi');
-      expect(recordSupplier('Natural Gas', { supplier: '  Enerya ' })).toBe('Enerya');
+      expect(recordSupplier('Natural Gas', { supplier: '  Ornega ' })).toBe('Ornega');
     });
 
     it('goes by the category, never by the keys present', () => {
@@ -47,7 +47,7 @@ describe('a record\'s invoice number and supplier (uat4-quick-fixes, BUG-16)', (
 
   describe('recordInvoiceNo', () => {
     it('reads the invoice number of any category, trimmed', () => {
-      expect(recordInvoiceNo({ invoice_no: 'OZK2025000011923' })).toBe('OZK2025000011923');
+      expect(recordInvoiceNo({ invoice_no: 'OZK2025000000123' })).toBe('OZK2025000000123');
       expect(recordInvoiceNo({ invoice_no: ' A-1 ' })).toBe('A-1');
     });
 

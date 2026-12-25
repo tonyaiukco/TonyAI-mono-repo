@@ -54,7 +54,7 @@ const one = (spec: PageSpec = {}) => {
 };
 
 describe('readInvoices: the two known series (requirement 2)', () => {
-  it('reads a Petrol Ofisi invoice of the OZK series and a Duman invoice of the DAU series', () => {
+  it('reads a Petrol Ofisi invoice of the OZK series and a dealer invoice of the DAU series', () => {
     expect(one({ no: 'OZK0000000000001' })).toMatchObject({ series: 'OZK', unreadReason: null });
     expect(one({ no: 'DAU0000000000244' })).toMatchObject({ series: 'DAU', unreadReason: null });
   });

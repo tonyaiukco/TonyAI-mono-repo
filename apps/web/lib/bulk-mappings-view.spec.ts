@@ -26,10 +26,10 @@ const mapping = (over: Partial<BulkMappingDTO>): BulkMappingDTO => ({
   category: 'Mobile Combustion',
   kind: 'entity',
   fieldKey: null,
-  key: 'ENERYA',
+  key: 'ORNEGA',
   value: null,
   target: { subsidiaryId: A, locationId: null },
-  targetName: 'Enerya Konya',
+  targetName: 'Ornega Kuzey',
   savedBy: 'u1',
   savedAt: '2026-12-01T09:00:00.000Z',
   updatedBy: null,
@@ -41,7 +41,7 @@ describe('the saved choices, grouped', () => {
   it('names first, column sets last, each group by key', () => {
     const groups = groupMappings([
       mapping({ id: 'c', kind: 'column_set', key: 'ffff', value: { quantity: 3 }, target: null }),
-      mapping({ id: 'u', kind: 'usage', key: '01006128', value: 'off_road', target: null }),
+      mapping({ id: 'u', kind: 'usage', key: '01000001', value: 'off_road', target: null }),
       mapping({ id: 'e2', key: 'ZETA' }),
       mapping({ id: 'e1', key: 'ALFA' }),
       mapping({ id: 'v', kind: 'value', fieldKey: 'fuel', key: 'V-POWER', value: 'diesel', target: null }),
@@ -79,7 +79,7 @@ describe('scenario "A wrong answer is corrected"', () => {
     expect(mappingAnswers(fuel)).toEqual(['diesel', 'petrol', 'lpg', 'not_fuel', 'skip']);
     expect(mappingUpdateFor(fuel, 'diesel')).toEqual({ value: 'diesel' });
     expect(mappingUpdateFor(fuel, 'off_road')).toBeNull();
-    const usage = mapping({ kind: 'usage', key: '01006128', value: 'off_road', target: null });
+    const usage = mapping({ kind: 'usage', key: '01000001', value: 'off_road', target: null });
     expect(mappingAnswers(usage)).toEqual(['on_road', 'off_road']);
     expect(mappingUpdateFor(usage, 'on_road')).toEqual({ value: 'on_road' });
     expect(mappingUpdateFor(usage, 'stationary')).toBeNull();
@@ -101,15 +101,15 @@ describe('the entities a saved name may point to', () => {
     const options = mappingEntityOptions(
       [
         { id: B, legalName: 'Zeta Anonim Şirketi', tradingName: null },
-        { id: A, legalName: 'Enerya Konya Gaz Dağıtım A.Ş.', tradingName: 'Enerya Konya' },
+        { id: A, legalName: 'Ornega Kuzey Gaz Dağıtım A.Ş.', tradingName: 'Ornega Kuzey' },
       ],
       [{ id: LOC, subsidiaryId: A, name: 'Merkez Ofis' }],
       null,
       'Mobile Combustion',
     );
     expect(options.map((o) => [o.key, o.label])).toEqual([
-      [A, 'Enerya Konya'],
-      [LOC, 'Enerya Konya / Merkez Ofis'],
+      [A, 'Ornega Kuzey'],
+      [LOC, 'Ornega Kuzey / Merkez Ofis'],
       [B, 'Zeta Anonim Şirketi'],
     ]);
   });

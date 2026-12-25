@@ -2879,9 +2879,9 @@ describe('ReportsService — the methodology text states the stored approach (in
 
   it('names an associate the reader may read as left outside Scope 1 and 2, escaped', async () => {
     approach('operational_control');
-    withAssociate('Dünya <b>Katılım</b>');
+    withAssociate('Örnek <b>Katılım</b>');
     const html = buildReportHtml(await service.assemble(admin, q));
-    expect(html).toContain('Left outside Scope 1 and 2 as associates (equity, not consolidated): Dünya &lt;b&gt;Katılım&lt;/b&gt;.');
+    expect(html).toContain('Left outside Scope 1 and 2 as associates (equity, not consolidated): Örnek &lt;b&gt;Katılım&lt;/b&gt;.');
     const read = prisma.subsidiary.findMany.mock.calls.find((c) => (c[0] as { where?: { control?: string } })?.where?.control === 'associate');
     expect((read![0] as { where: unknown }).where).toEqual({ id: { in: ['sub-1', 'sub-2'] }, organisationId: 'org-1', control: 'associate' });
   });

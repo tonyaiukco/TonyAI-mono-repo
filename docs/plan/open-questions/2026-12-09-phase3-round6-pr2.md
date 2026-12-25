@@ -2,10 +2,9 @@
 
 **Phase 3 Round 6 PR 2 follow-ups (2026-12-09; OpenSpec `phase3-round6-descendant-access-and-review-routing`, PRs #429, #431 and #432; implemented by Codex and reviewed by Claude Code; filed per the pre-pilot rule).** The reviews' material points were fixed before merge: #429 added branch reads for the remaining company inputs and inventory declarations (`c6012c28`, `bf139391`) and corrected the security text; #432 added the routing tests for task 4.2 (a reviewer author, a grandparent receiver past an unstaffed parent, a receiver that loses its last reviewer), documented `REVIEW_ANCESTOR_ROUTING`, gave the location rename refusal a stable code and the `access_changed` message a retry sentence. What follows was not a correctness, security or data-integrity defect.
 
-## Activation
+## Verification
 
-- **The routing switch is off on QA.** `ci165-2` serves the receiver-aware readers with `review_ancestor_routing` unset, so fresh attempts still go to the owner company. The owner turns it on with a fresh release ID after QA has checked a queue, a badge and a decision on a pending owner assignment ([runbook](../../../infra/runbooks/11-qa-hosted.md)). After that, every rollback image must read stored receivers, even with the switch off again. **Done (2026-12-09):** the owner turned it on; the active API revision `ci167-1` carries `REVIEW_ANCESTOR_ROUTING=true`.
-- **Browser flows outside CI.** The Chromium flows for the Ahlatcı fixture, the selected reviewer's approval, the API refusal of other deciders and the masterkey queue ran locally only (#432's description); `e2e.yml` is dispatched by hand and has not run on `4de1c048`.
+- **Browser flows outside CI.** The Chromium flows for the Example Holding fixture, the selected reviewer's approval, the API refusal of other deciders and the masterkey queue ran locally only (#432's description); `e2e.yml` is dispatched by hand and has not run on `4de1c048`.
 
 ## API
 
@@ -15,4 +14,4 @@
 
 ## Database
 
-- **Receiver index (carried from [PR 1](2026-12-09-phase3-round6-pr1.md)).** `review_assignments(receiving_subsidiary_id, organisation_id)` still has no index. Queue and badge filters now read the receiver, and a company delete scans the table for its `NO ACTION` key.
+- **Receiver index.** `review_assignments(receiving_subsidiary_id, organisation_id)` has no index. Queue and badge filters now read the receiver, and a company delete scans the table for its `NO ACTION` key.

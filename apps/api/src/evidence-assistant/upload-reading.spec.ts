@@ -122,7 +122,7 @@ describe('UploadReadingService.plan: split (D5)', () => {
     expect(plan.notAttached).toEqual([{ invoiceNo: 'OZK0000000000002', reason: 'unverified_part' }]);
   });
 
-  it('routes a Duman invoice only to the selected batch; the others are reported for a manual attach (C9)', async () => {
+  it('routes a dealer invoice only to the selected batch; the others are reported for a manual attach (C9)', async () => {
     const pages = [invoicePage('DAU0000000000001', '01.03.2025 - 15.03.2025'), invoicePage('DAU0000000000002', '16.03.2025 - 31.03.2025')];
     const { service, cut } = planner({ texts: [text(pages), text([pages[0]!])] });
     const plan = await service.plan(SHELL, pdf, bytes, 'f'.repeat(64));

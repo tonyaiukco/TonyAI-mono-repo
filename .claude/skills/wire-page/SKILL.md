@@ -24,12 +24,12 @@ Turning a mock-driven page/section into a live one (dashboard widgets, Reports, 
 
 ## Steps
 1. **API methods:** add any missing calls to `apps/web/lib/api.ts` (typed with shared-types DTOs). Keep the `apiFetch` wrapper — it attaches the Supabase bearer token and surfaces the API's `message` on error.
-2. **Current user:** on mount, `api.me()` → `useAuthStore().setUser`; show the user's name/role + a Sign-out button (mirror the subsidiaries page: `getSupabaseBrowserClient().auth.signOut()` then `router.push('/login')`).
-3. **Fetch + state:** load data in a `useEffect`; keep `loading`, empty, and error states. Surface every failure with `sonner` `toast.error` — branch on `ApiError.status` for friendly 401 (session expired) / 403 (no access) / 5xx (service unavailable) messages (see the `errMessage` helper in the emissions page).
+2. **Current user:** on mount, `api.me()` → `useAuthStore().setUser`; show the user's name/role + a Sign-out button (`useSignOut`, `apps/web/lib/use-sign-out.ts`).
+3. **Fetch + state:** load data in a `useEffect`; keep `loading`, empty, and error states. Surface every failure with `useErrorToast` (`apps/web/lib/i18n/hooks.ts`), which words an `ApiError` by its code and status (401 session expired, 403 no access, 5xx service unavailable).
 4. **Mutations:** call the `api.*` method, then refresh; `toast.success` on success; disable buttons while saving.
 5. **Honesty (compliance-critical):** if part of the screen has no backend yet, choose one of two labels and never imply mock data is live:
    - **"Demo data" badge** — when illustrative mock content stays visible (e.g. a dashboard section awaiting wiring).
-   - **"Not yet available" empty state** — preferred for emissions/target *numbers*: show an explicit placeholder card with no figures at all, so nothing can be mistaken for a real value (see the Targets tab + locked Intensity toggle on the emissions page).
+   - **"Not yet available" empty state** — preferred for emissions/target *numbers*: show an explicit placeholder card with no figures at all, so nothing can be mistaken for a real value.
 
 ## Skeleton
 ```tsx
@@ -37,22 +37,23 @@ Turning a mock-driven page/section into a live one (dashboard widgets, Reports, 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/lib/store";
-import { toast } from "sonner";
+import { useStableErrorToast } from "@/lib/i18n/hooks";
 import type { SomeDTO } from "@/lib/types";
 
 export default function Page() {
   const { setUser } = useAuthStore();
+  const showError = useStableErrorToast();
   const [rows, setRows] = useState<SomeDTO[]>([]);
   const [loading, setLoading] = useState(true);
 
   async function refresh() {
     setLoading(true);
     try { setRows(await api.listSomething()); }
-    catch (e) { toast.error((e as Error).message); }
+    catch (e) { showError(e); }
     finally { setLoading(false); }
   }
   useEffect(() => {
-    api.me().then(setUser).catch((e) => toast.error((e as Error).message));
+    api.me().then(setUser).catch(showError);
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

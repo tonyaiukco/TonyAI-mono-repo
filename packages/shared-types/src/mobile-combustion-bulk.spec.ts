@@ -14,10 +14,10 @@ import { MOBILE_COMBUSTION_BULK_FUELS } from './bulk-fields';
 import type { FuelUsage } from './fuel';
 
 describe('plates in one written form (item 14)', () => {
-  it('"019AH457" is the same vehicle as "19 AH 457" (the leading zero of the province code)', () => {
-    expect(normaliseBulkPlate('019AH457')).toBe('19AH457');
-    expect(normaliseBulkPlate('19 AH 457')).toBe('19AH457');
-    expect(sameBulkPlate('019AH457', '19 AH 457')).toBe(true);
+  it('"019ZZ001" is the same vehicle as "19 ZZ 001" (the leading zero of the province code)', () => {
+    expect(normaliseBulkPlate('019ZZ001')).toBe('19ZZ001');
+    expect(normaliseBulkPlate('19 ZZ 001')).toBe('19ZZ001');
+    expect(sameBulkPlate('019ZZ001', '19 ZZ 001')).toBe(true);
   });
 
   it('ignores spaces, dashes, dots and case', () => {
@@ -28,12 +28,12 @@ describe('plates in one written form (item 14)', () => {
   });
 
   it('folds Turkish letters in a unit number', () => {
-    expect(normaliseBulkPlate('DEPO-OTOMOTİV')).toBe('DEPOOTOMOTIV');
-    expect(sameBulkPlate('depo otomotiv', 'DEPO-OTOMOTİV')).toBe(true);
+    expect(normaliseBulkPlate('DEPO-SERVİS')).toBe('DEPOSERVIS');
+    expect(sameBulkPlate('depo servis', 'DEPO-SERVİS')).toBe(true);
   });
 
   it('keeps a unit number’s leading zeros, and tells different vehicles apart', () => {
-    expect(normaliseBulkPlate('01006128')).toBe('01006128');
+    expect(normaliseBulkPlate('01000001')).toBe('01000001');
     expect(normaliseBulkPlate('006ABC123')).toBe('06ABC123');
     expect(normaliseBulkPlate('099AB123')).toBe('099AB123');
     expect(sameBulkPlate('34 ABC 123', '34 ABC 124')).toBe(false);
@@ -46,13 +46,13 @@ describe('the road-plate test (item 14, usage)', () => {
   it('"34 ABC 123" and "06 ABC 123" are road plates: on-road without asking', () => {
     expect(isRoadPlate('34 ABC 123')).toBe(true);
     expect(isRoadPlate('06 ABC 123')).toBe(true);
-    expect(isRoadPlate('019AH457')).toBe(true);
+    expect(isRoadPlate('019ZZ001')).toBe(true);
     expect(isRoadPlate('81 A 12345')).toBe(true);
     expect(decideBulkUsage('34 ABC 123')).toEqual({ outcome: 'settled', usage: 'on_road', source: 'road_plate' });
   });
 
-  it('"01006128" and "FKN20087" are unit numbers, not road plates (T1)', () => {
-    for (const unit of ['01006128', 'FKN20087', '01000316', 'DEPO-OTOMOTİV']) {
+  it('"01000001" and "FKN10001" are unit numbers, not road plates (T1)', () => {
+    for (const unit of ['01000001', 'FKN10001', '01000003', 'DEPO-SERVİS']) {
       expect(isRoadPlate(unit), unit).toBe(false);
       expect(decideBulkUsage(unit), unit).toEqual({ outcome: 'ask' });
     }
@@ -65,16 +65,16 @@ describe('the road-plate test (item 14, usage)', () => {
   });
 
   it('takes a unit number’s saved usage, asked once and not again', () => {
-    const saved = new Map<string, FuelUsage>([['01006128', 'off_road']]);
+    const saved = new Map<string, FuelUsage>([['01000001', 'off_road']]);
     const lookup = (unit: string) => saved.get(unit);
-    expect(decideBulkUsage('01006128', { saved: lookup })).toEqual({ outcome: 'settled', usage: 'off_road', source: 'saved' });
+    expect(decideBulkUsage('01000001', { saved: lookup })).toEqual({ outcome: 'settled', usage: 'off_road', source: 'saved' });
     // Looked up by the normalised form.
-    expect(decideBulkUsage(' 0100-6128 ', { saved: lookup })).toMatchObject({ usage: 'off_road' });
-    expect(decideBulkUsage('01006129', { saved: lookup })).toEqual({ outcome: 'ask' });
+    expect(decideBulkUsage(' 0100-0001 ', { saved: lookup })).toMatchObject({ usage: 'off_road' });
+    expect(decideBulkUsage('01000002', { saved: lookup })).toEqual({ outcome: 'ask' });
   });
 
   it('ignores a saved usage the category does not take, and a road plate is never looked up', () => {
-    expect(decideBulkUsage('FKN20087', { saved: () => 'stationary' })).toEqual({ outcome: 'ask' });
+    expect(decideBulkUsage('FKN10001', { saved: () => 'stationary' })).toEqual({ outcome: 'ask' });
     let asked = false;
     decideBulkUsage('34 ABC 123', { saved: () => ((asked = true), 'off_road') });
     expect(asked).toBe(false);

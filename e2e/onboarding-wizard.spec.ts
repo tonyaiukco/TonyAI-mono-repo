@@ -146,7 +146,7 @@ test('a registered masterkey sets up its organisation in the wizard, and is held
   await expect(step(page)).toHaveText(enOnboarding.steps.companies);
   await expect(page.getByTestId('onboarding-company-form')).toHaveCount(0);
   await expect(page.getByTestId('onboarding-company-card')).toHaveCount(1);
-  await addLocation(page.getByTestId('onboarding-company-card').first(), 'Merkez Ofis', 'office', 'Çorum');
+  await addLocation(page.getByTestId('onboarding-company-card').first(), 'Merkez Ofis', 'office', 'Çankırı');
   await next(page);
   // 4. One entity, one boundary row; going on shows the summary, then goes on.
   await expect(step(page)).toHaveText(enOnboarding.steps.boundaries);

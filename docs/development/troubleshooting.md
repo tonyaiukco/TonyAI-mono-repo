@@ -1,7 +1,5 @@
 # TonyAI: Troubleshooting guide
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
-
 ## Troubleshooting
 
 | Symptom | Fix |

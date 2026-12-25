@@ -19,8 +19,8 @@ For an endpoint that ingests MANY rows from an uploaded file into an existing re
 
 ## Rules (must hold)
 - **Tenant scope every read.** The owning subsidiary id must be in `RequestUser.accessibleSubsidiaryIds`
-  (set by `SupabaseAuthGuard`: the whole organisation for a `masterkey` and an `auditor`, the granted
-  companies for a `super_admin` and a `standard_user`). For the subsidiary itself that's its own id; for a
+  (set by `SupabaseAuthGuard`: the whole organisation for a `masterkey` and an `auditor`, the selected
+  company and its current descendants for a `super_admin`, the granted companies for a `standard_user`). For the subsidiary itself that's its own id; for a
   child entity use `where: { subsidiaryId: { in: user.accessibleSubsidiaryIds } }`. Ids outside the set →
   `NotFoundException`. A resource that reads **activity records, or figures built from them**, takes its
   filter from `recordScopeWhere(user)` (`apps/api/src/activity-records/record-scope.ts`; `recordScopeSql`

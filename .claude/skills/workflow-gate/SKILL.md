@@ -46,7 +46,7 @@ Enforce an invariant on the activity-record lifecycle. The **canonical exemplars
    - For each hooked path: mock the blocking state, assert the throw (`/actionable message/i`) AND that
      no write happened (`create/update/delete not called`).
    - Assert the gate's query `where` clause once, so a regression can't silently widen/narrow its scope.
-4. **Client mirror** — Data Entry already surfaces API errors via `toast.error(saveErrorMessage(e))`;
+4. **Client mirror** — Data Entry already surfaces API errors through `useErrorToast` (`apps/web/lib/i18n/hooks.ts`);
    add a proactive UI state only when the user can fix it in place (e.g. the anomaly banner + mandatory
    variance field). Status badges live in the `statusBadge`/STATUS maps.
 5. **Docs** — behaviour note in the API contract it changes under `docs/api/` + the decision in `docs/decisions/` (by identifier) and the planning homes updated by the orchestrator (`docs/status/STATUS.md`, the backlog row); verification evidence in the PR description.

@@ -29,7 +29,7 @@ const ROAD_PLATE = /^(0[1-9]|[1-7]\d|8[01])([A-Z]{1,3})(\d{2,5})$/;
  * form): spaces, dashes and dots removed, upper case with the Turkish letters
  * folded (ı/i/İ → I, ş → S, ğ → G, ü → U, ö → O, ç → C), and a leading zero
  * dropped from a three-digit province code when what remains is a road plate:
- * "019AH457" and "19 AH 457" are both "19AH457". Empty for a blank value.
+ * "019ZZ001" and "19 ZZ 001" are both "19ZZ001". Empty for a blank value.
  */
 export function normaliseBulkPlate(raw: string): string {
   const compact = foldBulkText(raw).replace(PLATE_SEPARATORS, '').toUpperCase();

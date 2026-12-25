@@ -8,7 +8,7 @@ import {
   FIXTURE_PRODUCER,
   FIXTURE_TITLE,
   buildInvoiceFixtures,
-  dumanInvoices,
+  dealerInvoices,
   sharedInvoice,
   trNumber,
 } from './generate';
@@ -60,11 +60,11 @@ describe('the synthetic invoice PDFs (D11)', () => {
     const lines = sharedInvoice().lines.map((l) => Number(l.litres));
     expect(lines).toEqual([312.8, 456.21]);
     expect(Math.round((lines[0]! + lines[1]!) * 100)).toBe(76901);
-    // 23 Duman invoices, one per half-month, INC-2.9 §5's example among them.
-    const duman = dumanInvoices();
-    expect(duman).toHaveLength(23);
-    expect(new Set(duman.map((d) => d.period)).size).toBe(23);
-    expect(duman.find((d) => d.period === '01.02.2025 - 15.02.2025')?.lines).toEqual([
+    // 23 dealer invoices, one per half-month, INC-2.9 §5's example among them.
+    const dealer = dealerInvoices();
+    expect(dealer).toHaveLength(23);
+    expect(new Set(dealer.map((d) => d.period)).size).toBe(23);
+    expect(dealer.find((d) => d.period === '01.02.2025 - 15.02.2025')?.lines).toEqual([
       { product: 'Motorin Med', litres: '7502.66' },
     ]);
     expect(trNumber('7502.66')).toBe('7.502,66');

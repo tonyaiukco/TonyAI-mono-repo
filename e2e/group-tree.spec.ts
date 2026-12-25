@@ -292,10 +292,10 @@ test("a location states a type and a city; in Turkish the register names the ass
     await typeField.click();
     await page.getByRole('option', { name: enSubsidiaries.locations.types.station, exact: true }).click();
     await expect(page.getByRole('combobox', { name: enSubsidiaries.locations.type })).toHaveText(enSubsidiaries.locations.types.station);
-    await page.getByLabel(enSubsidiaries.locations.city, { exact: true }).fill('Konya');
+    await page.getByLabel(enSubsidiaries.locations.city, { exact: true }).fill('Ankara');
     await page.getByRole('button', { name: enSubsidiaries.locations.add }).click();
     await expect(page.getByText(enSubsidiaries.locations.added)).toBeVisible();
-    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' })).toContainText(`${enSubsidiaries.locations.types.station} · Konya`);
+    await expect(page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' })).toContainText(`${enSubsidiaries.locations.types.station} · Ankara`);
     const menuTrigger = page.getByTestId('location-row').filter({ hasText: 'E2E Tree Station' }).locator('[aria-haspopup=menu]');
     await expect(menuTrigger).toHaveCount(1);
     await menuTrigger.click();
@@ -303,7 +303,7 @@ test("a location states a type and a city; in Turkish the register names the ass
     await page.keyboard.press('Escape');
     await expect(menuTrigger).toBeFocused();
     const [site] = (await api<{ id: string; locationType: string | null; city: string | null; geographyCode: string }[]>(request, admin, 'get', `/locations?subsidiaryId=${company.id}`)).json;
-    expect(site).toMatchObject({ locationType: 'station', city: 'Konya', geographyCode: 'TR' });
+    expect(site).toMatchObject({ locationType: 'station', city: 'Ankara', geographyCode: 'TR' });
     // A new location states a type: refused without one.
     const typeless = await api<{ code: string }>(request, admin, 'post', '/locations', { subsidiaryId: company.id, name: 'E2E Tree Typeless' });
     expect(typeless.status).toBe(400);
@@ -456,14 +456,14 @@ test('the gas reviewer follows companies and locations into and out of the selec
     return created.id;
   };
   try {
-    const gas = await child('Ahlatcı Doğal Gaz', SUB.gas);
-    const enerya = await child('Enerya', gas);
-    const cedas = await child('ÇEDAŞ', gas);
-    const denizli = await child('Enerya Denizli', enerya);
-    const konya = await child('Enerya Konya', enerya);
-    const kargaz = await child('Kargaz', cedas);
-    const surmeli = await child('Sürmeligaz', cedas);
-    const corum = await child('Çorumgaz', cedas);
+    const gas = await child('Sınamacı Doğal Gaz', SUB.gas);
+    const ornega = await child('Ornega', gas);
+    const cagdas = await child('ÇAĞDAŞ', gas);
+    const guney = await child('Ornega Güney', ornega);
+    const kuzey = await child('Ornega Kuzey', ornega);
+    const kurgugaz = await child('Kurgugaz', cagdas);
+    const suslu = await child('Süslügaz', cagdas);
+    const corak = await child('Çorakgaz', cagdas);
     const moving = await child('E2E movable gas company', SUB.mfg);
     const reviewer = (await listAllPages<UserSummaryDTO>(request, admin, '/users')).find(user => user.email === APPROVER_EMAIL)!;
     const assigned = await api(request, admin, 'put', '/users/' + reviewer.id + '/access', {
@@ -473,44 +473,44 @@ test('the gas reviewer follows companies and locations into and out of the selec
     const get = (path: string) => api(request, token, 'get', path, undefined, gas);
     await login(page, APPROVER_EMAIL, { membership: gas });
     await page.goto('/subsidiaries');
-    for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
+    for (const id of [gas, ornega, cagdas, guney, kuzey, kurgugaz, suslu, corak]) {
       await expect(page.getByTestId('tree-node-' + id)).toBeVisible();
     }
-    const hiddenBranch = page.getByRole('button', { name: `Hide what is under Ahlatcı Doğal Gaz ${run}` });
+    const hiddenBranch = page.getByRole('button', { name: `Hide what is under Sınamacı Doğal Gaz ${run}` });
     await hiddenBranch.click();
-    await expect(page.getByTestId('tree-node-' + denizli)).toHaveCount(0);
+    await expect(page.getByTestId('tree-node-' + guney)).toHaveCount(0);
     const search = page.getByRole('searchbox');
     await search.fill('E2E movable gas company');
     await expect(page.getByText(enSubsidiaries.chart.noResults)).toBeVisible();
-    await search.fill('Enerya Denizli');
-    await page.getByRole('button', { name: new RegExp(`Enerya Denizli ${run}`) }).click();
-    await expect(page.getByTestId('tree-panel-name')).toHaveText(`Enerya Denizli ${run}`);
+    await search.fill('Ornega Güney');
+    await page.getByRole('button', { name: new RegExp(`Ornega Güney ${run}`) }).click();
+    await expect(page.getByTestId('tree-panel-name')).toHaveText(`Ornega Güney ${run}`);
     await page.goto('/users');
     await page.getByTestId('users-view-tree').click();
-    await expect(page.getByTestId('tree-node-' + kargaz)).toBeVisible();
+    await expect(page.getByTestId('tree-node-' + kurgugaz)).toBeVisible();
     await expect(page.getByTestId('tree-node-' + moving)).toHaveCount(0);
     await page.goto(COMPANY_REGISTER_PATH);
-    for (const id of [gas, enerya, cedas, denizli, konya, kargaz, surmeli, corum]) {
+    for (const id of [gas, ornega, cagdas, guney, kuzey, kurgugaz, suslu, corak]) {
       await expect(page.getByTestId('register-row-' + id)).toBeVisible();
     }
     const location = await api<{ id: string }>(request, admin, 'post', '/locations', {
       subsidiaryId: moving, name: 'E2E movable station', locationType: 'station',
     });
     expect(location.status).toBe(201);
-    const kargazSite = await api<{ id: string }>(request, admin, 'post', '/locations', {
-      subsidiaryId: kargaz, name: 'Kargaz station', locationType: 'station',
+    const kurgugazSite = await api<{ id: string }>(request, admin, 'post', '/locations', {
+      subsidiaryId: kurgugaz, name: 'Kurgugaz station', locationType: 'station',
     });
-    expect(kargazSite.status).toBe(201);
-    await page.goto('/data-entry?subsidiaryId=' + kargaz + '&category=Electricity&year=2026');
+    expect(kurgugazSite.status).toBe(201);
+    await page.goto('/data-entry?subsidiaryId=' + kurgugaz + '&category=Electricity&year=2026');
     const companyPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Subsidiary', { exact: true }) }).last().getByRole('combobox');
     await companyPicker.click();
-    for (const name of ['Enerya', 'ÇEDAŞ', 'Enerya Konya', 'Enerya Denizli', 'Kargaz', 'Sürmeligaz', 'Çorumgaz']) {
+    for (const name of ['Ornega', 'ÇAĞDAŞ', 'Ornega Kuzey', 'Ornega Güney', 'Kurgugaz', 'Süslügaz', 'Çorakgaz']) {
       await expect(page.getByRole('option', { name: `${name} ${run} (TR)`, exact: true })).toBeVisible();
     }
     await page.keyboard.press('Escape');
     const locationPicker = page.locator('div.space-y-2').filter({ has: page.getByText('Location', { exact: true }) }).last().getByRole('combobox');
     await locationPicker.click();
-    await expect(page.getByRole('option', { name: /Kargaz station/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /Kurgugaz station/ })).toBeVisible();
     await page.goto(COMPANY_REGISTER_PATH);
     const move = async (parent: string) => {
       const res = await api(request, admin, 'post', '/company-tree/move', { target: { kind: 'company', id: moving }, newParentId: parent });
@@ -518,10 +518,10 @@ test('the gas reviewer follows companies and locations into and out of the selec
       await page.reload();
     };
     expect((await get('/locations/' + location.json.id)).status).toBe(404);
-    await move(kargaz);
+    await move(kurgugaz);
     await expect(page.getByTestId('register-row-' + moving)).toBeVisible();
     expect((await get('/locations/' + location.json.id)).status).toBe(200);
-    expect((await get('/locations/' + kargazSite.json.id)).status).toBe(200);
+    expect((await get('/locations/' + kurgugazSite.json.id)).status).toBe(200);
     await move(SUB.mfg);
     await expect(page.getByTestId('register-row-' + moving)).toHaveCount(0);
     expect((await get('/locations/' + location.json.id)).status).toBe(404);

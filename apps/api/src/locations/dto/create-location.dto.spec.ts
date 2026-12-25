@@ -18,7 +18,7 @@ describe('a new facility states a type; its geography and city are optional (Pha
     for (const locationType of ['office', 'retail_shop', 'plant', 'factory', 'warehouse', 'refinery', 'mall', 'building', 'station', 'other']) {
       expect(create({ locationType }), locationType).toHaveLength(0);
     }
-    expect(create({ locationType: 'office', city: 'Çorum' })).toHaveLength(0);
+    expect(create({ locationType: 'office', city: 'Çankırı' })).toHaveLength(0);
   });
 
   it('never offers the two earlier types to a new facility or an edit', () => {

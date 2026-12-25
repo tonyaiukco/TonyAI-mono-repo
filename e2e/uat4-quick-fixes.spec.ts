@@ -40,7 +40,7 @@ test.describe.configure({ mode: 'serial' });
 
 const LOGISTICS_OPTION = 'TonyAI Logistics (TR)';
 const LOGISTICS = 'TonyAI Logistics';
-const INVOICE_NO = 'OZK2025000011923';
+const INVOICE_NO = 'OZK2025000000123';
 const SUPPLIER = 'Petrol Ofisi';
 
 test('the default icon path answers with the mark for a client with no session (BUG-10)', async ({ request }) => {

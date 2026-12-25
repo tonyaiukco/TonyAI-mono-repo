@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildManyPagePdf, dumanInvoiceNo } from '../../test/fixtures/invoices/generate';
+import { buildManyPagePdf, dealerInvoiceNo } from '../../test/fixtures/invoices/generate';
 import { PdfReaderService, READER_WORKER_PATH, type ReaderPage, type TextOutcome } from './pdf-reader.service';
 
 /**
@@ -75,13 +75,13 @@ describe('PdfReaderService (the real worker)', () => {
     const quick = new PdfReaderService({ limits: { jobMs: 1 }, onSpawn: (pid) => pids.push(pid) });
     expect(await quick.start()).toBe('available');
     const before = pids.length;
-    const full = await quick.withSession(20_000, (s) => s.text(fixture('duman-23.pdf')));
+    const full = await quick.withSession(20_000, (s) => s.text(fixture('dealer-23.pdf')));
     expect(full).toEqual({ kind: 'unread', status: 'timed_out', pageCount: 0 });
     const spawned = pids.slice(before);
     expect(spawned).toHaveLength(1);
     expect(alive(spawned[0]!)).toBe(false);
     // The request's budget, not the file, cut this one short: tried again later.
-    const shortened = await reader.withSession(1, (s) => s.text(fixture('duman-23.pdf')));
+    const shortened = await reader.withSession(1, (s) => s.text(fixture('dealer-23.pdf')));
     expect(shortened).toEqual({ kind: 'transient', reason: 'timed_out' });
   }, 30_000);
 
@@ -96,8 +96,8 @@ describe('PdfReaderService (the real worker)', () => {
   }, 20_000);
 
   it("cuts one invoice's pages: its text holds only that invoice, and the same cut twice is the same bytes", async () => {
-    const source = fixture('duman-23.pdf');
-    // Duman: invoice 11 (June, first half) is pages 11-12.
+    const source = fixture('dealer-23.pdf');
+    // The dealer PDF: invoice 11 (June, first half) is pages 11-12.
     const [a, b] = await reader.withSession(20_000, async (s) => [await s.cut(source, [[11, 12], [3, 3]]), await s.cut(source, [[11, 12], [3, 3]])]) as [
       Awaited<ReturnType<Parameters<Parameters<PdfReaderService['withSession']>[1]>[0]['cut']>>,
       Awaited<ReturnType<Parameters<Parameters<PdfReaderService['withSession']>[1]>[0]['cut']>>,
@@ -108,9 +108,9 @@ describe('PdfReaderService (the real worker)', () => {
     const back = await reader.withSession(20_000, async (s) => [await s.text(a.parts[0]!.bytes!), await s.text(a.parts[1]!.bytes!)]);
     const [june, feb] = (back as TextOutcome[]).map((o) => textOf(o));
     expect(june.pageCount).toBe(2);
-    expect(joined(june.pages).match(/DAU\d{13}/g)).toEqual([dumanInvoiceNo(10), dumanInvoiceNo(10)]);
+    expect(joined(june.pages).match(/DAU\d{13}/g)).toEqual([dealerInvoiceNo(10), dealerInvoiceNo(10)]);
     expect(feb.pageCount).toBe(1);
-    expect(joined(feb.pages).match(/DAU\d{13}/g)).toEqual([dumanInvoiceNo(2)]);
+    expect(joined(feb.pages).match(/DAU\d{13}/g)).toEqual([dealerInvoiceNo(2)]);
     expect(a.parts[0]!.bytes!.length).toBeLessThan(source.length);
   }, 30_000);
 });

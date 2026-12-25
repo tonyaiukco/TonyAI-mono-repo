@@ -73,7 +73,19 @@ A change to an environment variable, secret, replica count or size in the applic
 module also needs a change in `infra/scripts/production_settings.py`; the test fails until
 both agree.
 
-## Manual production stages
+## Changing production's foundation
+
+**No ordinary command does this today.** `terraform_run.py` accepts only the initial creates for
+production, and the owner's release command (`production_release.py`) recorded its foundation stages
+once and refuses to repeat them. A change to production's vault, registry, identities, monitoring,
+mail or certificates therefore needs a reviewed procedure first. Never create a permit file by hand
+or weaken the check to get a plan through.
+
+## The stages of the first release
+
+**Completed.** Production was built in these stages by the owner's release command
+([runbook 14](../runbooks/14-production-release.md)). They describe a new production environment,
+not today's. The application stages must not run against today's production.
 
 The owner release command uses the same Terraform roots and independent
 production backend as bootstrap. It snapshots the reviewed source files,

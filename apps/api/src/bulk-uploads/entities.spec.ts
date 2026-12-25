@@ -34,10 +34,10 @@ function location(id: string, subsidiaryId: string, name: string, companyLabel: 
 }
 
 const entities = [
-  company(A, 'Enerya Konya Gaz Dağıtım Anonim Şirketi', 'Konya Gaz'),
+  company(A, 'Ornega Kuzey Gaz Dağıtım Anonim Şirketi', 'Kuzey Gaz'),
   company(B, 'Beta Lojistik A.Ş.', 'Beta'),
   company(C, 'Gamma Gıda San. ve Tic. A.Ş.', 'Gamma'),
-  location(A_OFFICE, A, 'Merkez Ofis', 'Konya Gaz'),
+  location(A_OFFICE, A, 'Merkez Ofis', 'Kuzey Gaz'),
   location(B_OFFICE, B, 'Merkez Ofis', 'Beta'),
 ];
 const register: EntityRegister = { entities, byKey: new Map(entities.map((e) => [e.key, e])) };
@@ -48,13 +48,13 @@ const decide = (name: string, authorised: ReadonlySet<string> = all, saved?: Par
 
 describe('decideEntityName — equality within the authority', () => {
   it('assigns an exact match written in other letters and abbreviations, without a question', () => {
-    expect(decide('ENERYA KONYA GAZ DAĞ. A.Ş.')).toEqual({ mark: 'recognised', target: { subsidiaryId: A, locationId: null } });
+    expect(decide('ORNEGA KUZEY GAZ DAĞ. A.Ş.')).toEqual({ mark: 'recognised', target: { subsidiaryId: A, locationId: null } });
     // The short name counts as well.
-    expect(decide('konya gaz')).toEqual({ mark: 'recognised', target: { subsidiaryId: A, locationId: null } });
+    expect(decide('kuzey gaz')).toEqual({ mark: 'recognised', target: { subsidiaryId: A, locationId: null } });
   });
 
   it('asks a near match and assigns nothing by resemblance', () => {
-    expect(decide('Enerya Konya')).toEqual({ mark: 'unknown', reason: 'no_match' });
+    expect(decide('Ornega Kuzey')).toEqual({ mark: 'unknown', reason: 'no_match' });
   });
 
   it('asks a name two entities share', () => {
@@ -69,8 +69,8 @@ describe('decideEntityName — equality within the authority', () => {
 
   it('prefers a unique authorised exact match over a saved target or exclusion', () => {
     const exact = { mark: 'recognised', target: { subsidiaryId: A, locationId: null } };
-    expect(decide('Konya Gaz', all, { entityKey: B_OFFICE })).toEqual(exact);
-    expect(decide('Konya Gaz', all, BULK_OUT_OF_SCOPE)).toEqual(exact);
+    expect(decide('Kuzey Gaz', all, { entityKey: B_OFFICE })).toEqual(exact);
+    expect(decide('Kuzey Gaz', all, BULK_OUT_OF_SCOPE)).toEqual(exact);
   });
 
   it('uses a saved answer when an exact match cannot settle the name', () => {
@@ -88,7 +88,7 @@ describe('decideEntityName — equality within the authority', () => {
 describe('suggestEntities — a display order over the authorised list only', () => {
   it('puts the three most similar first and never an entity outside the authority', () => {
     const mine = authorisedEntities(register, new Set([A, B]));
-    const top = suggestEntities(foldCompanyName('Enerya Konya'), mine);
+    const top = suggestEntities(foldCompanyName('Ornega Kuzey'), mine);
     expect(top[0]).toBe(A);
     expect(top.length).toBeLessThanOrEqual(3);
     expect(top).not.toContain(C);

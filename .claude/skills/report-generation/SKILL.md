@@ -62,7 +62,7 @@ Produce audit-ready file artifacts from live data. The **canonical exemplar** is
   (`approved | draft | contains_incomplete_data`) computed from real record
   counts; the >15% incomplete data-warning banner renders in the artifact too.
 - **Streaming:** controller uses `@Res()` + `Content-Disposition: attachment`
-  (and `Content-Length` for buffers). Client side, `api.downloadReport` fetches
+  (and `Content-Length` for buffers). Client side, `api.downloadReportingReport` fetches
   with the Bearer header → blob → anchor click (no window.open, keeps auth).
 
 ## Recipe
@@ -74,7 +74,7 @@ Produce audit-ready file artifacts from live data. The **canonical exemplar** is
    badge. Then one `generateX` per format + the shared `audit()`.
 3. Controller: `GET /reports/{meta,pdf,excel,csv}` with a validated query DTO.
 4. Frontend: rewire the page to live endpoints (`wire-page` skill); downloads via
-   `api.downloadReport`; loading/empty/error states; provenance banner.
+   `api.downloadReportingReport`; loading/empty/error states; provenance banner.
 5. Tests: unit-test **assembly + builders with fixtures** (meta status math,
    tenant scoping, factor dedupe, CSV quoting, HTML escaping — including free
    text a user wrote, e.g. a withdrawal reason). Mock `findMany` **by status**

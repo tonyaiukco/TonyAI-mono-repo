@@ -1,15 +1,14 @@
 # 4. Acceptance evidence, recreation and recovery
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
 
-First [restore the session](00-session.md). The owner records each actual result in the PR's B9 handoff, including integrated
+First [restore the session](00-session.md). The owner records each actual result privately, with integrated
 SHA, timestamp, environment/project ref, command/scenario, result and a sanitized
 evidence location. A blank checklist is not a successful cloud execution.
 
@@ -80,7 +79,10 @@ Expected/evidence: the rejected tenant request is observable as a structured
 warning/status without bearer tokens or secret values. Inspect system logs for
 secret-resolution/image-pull failures privately; do not publish raw logs.
 
-## 4.3 Acceptance matrix and remaining live proof
+## 4.3 Acceptance matrix
+
+QA met this matrix as part of G2 on 2026-11-08
+([evidence](11-qa-hosted.md#g2-closure-2026-11-08)). Use it again for a recreated environment.
 
 | Requirement | Owner action and evidence |
 |---|---|
@@ -91,8 +93,8 @@ secret-resolution/image-pull failures privately; do not publish raw logs.
 | Storage works privately | All four bucket probes pass; SQL confirms default-deny policies. Also test authenticated browser direct read/write denial with a controlled user when onboarding exists. |
 | No exposed service keys | Compare deployment secret references and RBAC scopes; in private DevTools confirm web requests use only public browser credentials. No service key in assets/build settings/GitHub. |
 | Web environment binding | Browser login contacts the exact staging Supabase host and API URL; record public hosts and image digest. |
-| Federation | Subject/audience/issuer plus protected environment settings now; successful and denied OIDC exchanges from LP2-02 workflow later. |
-| Runtime privilege/RLS | Coordinate LP1-03/LP2-03 cloud-safe fixtures and full containment suite with random unique credentials. Existing `scripts/rls-probes.mjs` assumes local demo accounts and mutates fixtures; **do not run it against staging**. No empty-database containment claim. |
+| Federation | Subject, audience, issuer and environment settings as in runbook 11's one-time owner setup, checked with `qa_autodeploy.py check-github`. |
+| Runtime privilege/RLS | Runbook 05's identity and privilege evidence, and `hosted_smoke.py`'s two-tenant isolation. Existing `scripts/rls-probes.mjs` assumes local demo accounts and mutates fixtures; **do not run it against staging**. No empty-database containment claim. |
 
 To repeat bucket reconciliation, select the backend version from the reviewed
 release manifest (or completed initial setup journal):
@@ -103,14 +105,9 @@ python3 infra/scripts/cloud_ops.py buckets --vault "$VAULT_NAME" --project-ref "
 
 Run [rotation/recovery](05-rotation.md) when credentials change or a vault is recovered.
 
-See [LP2-03 operational acceptance](06-operations.md) for bounded dependency loss,
-synthetic flows, named-operator alerts, rotation and rollback rehearsal.
-
-Only mark LP2-01 DONE after its actual foundation/recreation evidence closes.
-The pending cloud containment work, exact-image startup/login/export smoke
-(LP2-02), authenticated flow, DB-loss readiness and rollback rehearsal (LP2-03)
-remain G2 gates; a 200 health route closes none of those. The B9 handoff must
-name any unexecuted scenario, including steps delegated to the owner.
+See [runbook 06](06-operations.md) for bounded dependency loss, synthetic flows,
+named-operator alerts, rotation and rollback. A 200 health route closes none of those.
+Name every scenario that was not run.
 
 ## 4.4 Rollback and recovery boundaries (F11/F12)
 
@@ -121,7 +118,7 @@ the application Terraform root with previous digests is an image rollback only; 
 schema compatibility review. No automatic down migrations. For incompatible
 schema changes, stop traffic and use a separately verified DB/file restoration
 or forward fix. The evidence relationship migration cannot be undone by reverting
-a container. LP2-03 rehearses that decision with a known candidate.
+a container.
 
 Use the versioned manifest procedure in [runbook 05](05-rotation.md) for rollback.
 It retains compatible image digests and enabled secret versions, assigns a new
@@ -139,7 +136,7 @@ secure secret recovery/rotation procedures. Use this order for backup/restore; t
    Verify `STORAGE_CLEANUP_HOLD=1` on **every API process/active revision** and any
    manually running sweeper. A new revision alone is insufficient while old replicas
    are draining: wait until no old unheld process remains. Set the hold before backup
-   begins and keep it throughout DB and all-three-bucket restoration.
+   begins and keep it throughout the restoration of the database and all four buckets.
 2. In the private shell running the matching API image/tool, also run
    `export STORAGE_CLEANUP_HOLD=1`. After the DB (through the
    [restore procedure below](#database-restore-procedure-and-lp5-03-drill)) and
@@ -167,7 +164,7 @@ objects and never replaces the private post-restore report review.
 
 A logical restore never goes into a database that already holds data. The target
 is a newly created, isolated Supabase project in the source's region, prepared through runbook 02
-(including all three buckets from its reconciliation) and migrated through runbook 03
+(including all four buckets from its reconciliation) and migrated through runbook 03
 §3.2 **at the dump's own migration head**, using the source SHA recorded when the
 dump was taken, not today's latest schema. Its schema comes only from that
 committed migration chain, never from a dump. Nothing else may write to it before
@@ -182,8 +179,8 @@ own schema head, then apply `20261011120000_lp4_02_loader` in order: it seals
 existing releases without back-filled `sealed` events. A B1-or-later dump must
 restore its original seals and `factor_release_events` together, through the
 owner in the **same replica-mode transaction** below. Do not run the loader CLI
-for a restore, load events separately or reseal restored releases. All hosted
-restore steps in this handoff are **NOT RUN**.
+for a restore, load events separately or reseal restored releases. This restore has
+**not been run** against a hosted project.
 
 Use one PostgreSQL 17 client installation, 17.6 or newer, for `pg_dump`,
 `pg_restore` and `psql`: an older `psql` cannot read the `\restrict` lines that a
@@ -288,7 +285,7 @@ psql -X -At -f row-counts.sql | diff source-counts.txt -
 Then run the [owner reconciliation check](05-rotation.md#owner-reconciliation-check)
 on the target from the dump's matching source SHA. It must exit 0 with no problem
 line and no "not reconciled" line. Migrate forward through runbook 03 to the
-selected candidate (B1 requires B2 or the owner's explicit gap acceptance), then
+selected candidate, then
 repeat the check from that candidate's SHA. After B1, require zero from
 `SELECT count(*) FROM factor_releases WHERE sealed_at IS NULL` and final line:
 
@@ -316,7 +313,7 @@ against the live database.
 
 **LP5-03 drill.** The owner sets RPO/RTO and backup retention. LP5-03 proves
 restoration into an isolated environment by running this procedure end to end, and
-records in B9:
+records:
 
 - source and target project refs, the deployed SHA, dump time and recovered-data
   age;
@@ -332,10 +329,10 @@ The procedure was rehearsed on a scratch database in the local Supabase cluster,
 with the owner's privileges on `auth` and `storage` matched to the source's (the
 owner holds only SELECT on Storage's vector tables). The hosted owner's
 permissions for the `auth` and `storage` loads are proven only by this drill. No backup schedule, PITR guarantee or successful restore is claimed
-by this foundation. Production backup/PITR selection belongs to LP2-04. Do not
+by this foundation. The point-in-time-recovery add-on is decided with LP5-03. Do not
 destroy the original project or rehearsal evidence before owner review. The drill
 target is a full copy of production data: delete it, and the dump files, once the
-owner has signed off the B9 record.
+owner has signed off the record.
 
 Sources: [Key Vault references](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets),
 [Supabase backup limits](https://supabase.com/docs/guides/platform/backups).
@@ -360,7 +357,7 @@ configuration-reviewed offline; this live check closes that separate evidence ga
 
 ## 4.6 LP4-01 hosted Auth and first organisation (owner-run)
 
-These are **unexecuted acceptance steps**, not results from local GoTrue or mock
+These are the acceptance steps for a new or recreated environment, not results from local GoTrue or mock
 CI. Record each result against the deployed source SHA, image digests, project ref,
 UTC time and named operator in the private release evidence. No JWT, refresh token,
 password, API key, action link, address list or raw Auth response belongs in that
@@ -573,7 +570,7 @@ invitations; it **does not delete** the organisation or Auth identities and does
 not free addresses for reuse (D17/D21). No synthetic active administrator may be
 left behind. Clear the loaded owner URL and other credential variables after use.
 
-| Evidence item | Result to record (initially NOT RUN) |
+| Evidence item | Result to record |
 |---|---|
 | Exact Auth policy and repeated reconciliation | PASS/FAIL, same origin/providers and 3600 s JWT lifetime; second run explicitly reports `unchanged (no PATCH)` |
 | Effective hosted collation | Provider, locale/version, boolean probes, schema-owner qualification if needed |

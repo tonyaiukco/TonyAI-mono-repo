@@ -1,15 +1,13 @@
 # 1. Backend and Azure foundation
 
-> **The QA and pilot deployment route (owner decision 2026-10-28).** The hosted phase
-> builds this path **from scratch**: Supabase Cloud (Pro) in **North EU — Stockholm
-> (`eu-north-1`)** and Azure Container Apps in **Sweden Central (`swedencentral`)**, in the
-> reviewed subscription, in its own resource groups (`tonyai-qatmp-*`),
-> prefix (`tonyaiqt`) and Terraform backend. Order and approvals:
-> [`docs/plan/hosted-roadmap.md`](../../docs/plan/hosted-roadmap.md)
-> section 5. WP-2 merged as #253; WP-3 merged as #254. Each live
-> operation still needs its own owner approval. WP-6 CI deployment is deferred.
-> **Section 1.1 covers the existing QA backend.** Use section 1.1.1 for the
-> separate production backend. Sections 1.2 onward describe QA.
+> **QA's environment.** These are the procedures that built hosted QA (Supabase Cloud in
+> Stockholm, Azure Container Apps in Sweden Central, groups `tonyai-qatmp-*`, prefix
+> `tonyaiqt`, environment `staging`). They stay for operating it and for building such an
+> environment again. QA's ordinary releases deploy themselves
+> ([runbook 11](11-qa-hosted.md#automatic-deploy-on-merge)); production has its own runbooks,
+> 12 to 17. Each live operation needs the owner's approval. The route and the labels L1 to
+> L10 are explained in the [hosted roadmap](../../docs/plan/hosted-roadmap.md).
+> Section 1.1.1 is the one part written for production.
 
 The owner approves subscription, Sweden capacity, budget/alerts and billing
 before provisioning. No budget ceiling or provisioning approval is implied.
@@ -130,61 +128,26 @@ Measured 2026-11-04 on hosted QA over 26 hours: the field still reads `null`, bo
 dedicated tables hold rows and `AzureDiagnostics` holds none (`monitoring_readback.py`
 prints these; receipts in runbook 11).
 
-## 1.3 GitHub/Entra federation (deferred to WP-6)
+## 1.3 GitHub/Entra federation
 
-Do not execute this section during WP-3 or the initial owner-run L1–L10.
-The current JIT-only workflow contract remains enforced until WP-6 changes and
-qualifies it; it is not a prerequisite for owner-run deployment.
+QA's deploy identity is `tonyai-qa-github-deploy`, trusted by the GitHub environment `qa`:
+[runbook 11, one-time owner setup](11-qa-hosted.md#automatic-deploy-on-merge). Production's is
+`tonyai-production-github-deploy`: [runbook 17](17-production-deploy.md#one-time-setup-owner).
+Neither has a client secret.
 
-Complete [runbook 03’s one-time GitHub/main/JIT setup](03-deploy.md#one-time-owner-setup)
-before this step. Before federation: verify the GitHub plan actually enforces `staging` environment
-required reviewers, no self-approval/bypass, deployment branches limited to main,
-and protected workflow/source review. A displayed setting without enforcement
-is insufficient. If unavailable, keep owner-only deployment and stop before
-federation. The environment subject does not itself restrict branches. A deployer
-can replace API code and obtain its runtime credential despite having no direct
-vault role. It must never reach the owner credential; keep that secret outside
-workloads and remove historical owner-backed runtime versions via runbook 05.
+Three rules apply to any such identity:
 
-```bash
-python3 infra/scripts/configure_oidc.py --subscription "$AZURE_SUBSCRIPTION_ID" --group "$RESOURCE_GROUP" --repo '<owner/repo>' --environment-protection-verified
-```
+- The environment subject does not itself restrict branches. The GitHub environment must admit
+  `main` only, and it must exist before the federated credential does.
+- A deployer can replace API code and so use the API's runtime credentials, even without a
+  vault role of its own. Keep the owner credential out of every workload and disable historical
+  owner-backed runtime versions (runbook 05).
+- Grant it no foundation state, no role-assignment writer and no group-wide role.
 
-The helper first requires `--repo` to equal the foundation `githubRepository`
-tag. With an owner-authorized `gh` session on github.com, it reads the existing
-staging environment and its branch policies: required reviewers, prevented
-self-review, `can_admins_bypass: false` and exactly one `main` branch rule are
-mandatory. It also checks the active no-bypass main ruleset, GitHub Actions
-required checks, JIT runner mode and approval of all outside collaborators.
-Missing/unreadable settings stop before Graph mutations; it never creates an
-environment or changes repository policy. The flag attests actual plan enforcement
-and independently reviewed fresh-host JIT isolation, which API configuration
-readback alone cannot prove. Retain sanitized configuration and
-actual denied/approved deployment evidence.
-
-Expected: dedicated app/SP IDs, trusted owner lists, no passwords/certificates,
-exact issuer `https://token.actions.githubusercontent.com`, audience
-`api://AzureADTokenExchange`, subject `repo:<owner/repo>:environment:staging`.
-The helper refuses an unrecorded same-name app, duplicate identities, foreign
-owners/credentials or unexpected federation. If app creation succeeded but its
-RG marker write failed, it refuses adoption on retry: inspect the new app/SP,
-credential metadata and ownership in Entra, and reconcile that marker only after
-owner review. Do not rerun with a new name to hide an ambiguous outcome.
-
-Put the returned SP object ID in `foundation.json.config.deployer_object_id` and
-`backend.json.application_object_id`; the client ID is for GitHub OIDC login only.
-Rerun backend bootstrap and foundation plan/apply. This grants application-state
-Blob Data Contributor, ACR push, identity operator and environment read/join.
-After runbook 03 creates both apps **as owner**, set `apps_ready=true` and reapply
-foundation to grant Container Apps Contributor at the two app IDs only. No RG-wide
-app contributor, ARM deployment role, secret read, foundation-state access or
-role-assignment writer is granted to the deployer.
-
-The `infra.yml` workflow is validation-only. LP2-02 wires deployment with
-`environment: staging`, `id-token: write`, enforced branch/reviewer checks and
-serialized deployment. Backend firewall must admit the approved runner's fixed
-egress (or an owner-managed private runner); never open all addresses for a hosted
-runner. Do not grant the workflow foundation permissions to bypass bootstrap.
+`infra/scripts/configure_oidc.py` and `github_environment.py` were written for a staging lane
+with just-in-time runners that was never used
+([D-20261130-05](../../docs/decisions/log/2026-11.md#d-20261130-05)). Do not run them, and do not
+delete `configure_oidc.py`: other scripts import its `az` helper.
 
 ## 1.4 ACS Email identity and domain preparation
 
@@ -197,8 +160,8 @@ identity creations** for L1b; approval does not include any other cloud operatio
 Use a clean reviewed checkout, no tracing/debug/transcript, and preserve only
 public IDs, operation time and nonsecret readback in the private owner record.
 
-The L1 prepared hosted-QA packet (2026-10-28) has these public inputs; they are
-not an approval or evidence that the identities exist:
+Hosted QA was built with these public inputs (2026-10-28). They approve nothing by
+themselves:
 
 | Input | Exact value |
 |---|---|

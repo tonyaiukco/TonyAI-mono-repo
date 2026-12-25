@@ -1733,7 +1733,7 @@ describe('a role added to a registered address is told by email (phase3 design D
 
   const addTo = async (transport: MailTransport) => {
     const company = await owner.subsidiary.create({
-      data: { organisationId: A.organisationId, legalName: `Int-test Enerya ${tag} ${randomUUID().slice(0, 6)} A.Ş.`, tradingName: `Enerya ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' },
+      data: { organisationId: A.organisationId, legalName: `Int-test Ornega ${tag} ${randomUUID().slice(0, 6)} A.Ş.`, tradingName: `Ornega ${randomUUID().slice(0, 6)}`, geographyCode: 'UK' },
     });
     const s = services(transport);
     const target = await addMember(owner, A, UserRole.standard_user, { grants: [A.subsidiaryId], categories: ['Electricity'] });

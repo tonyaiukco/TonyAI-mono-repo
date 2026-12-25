@@ -1,6 +1,6 @@
 ---
 name: transactional-email
-description: Send one of TonyAI's emails from the NestJS API — TR/EN copy in a server catalogue rendered with intl-messageformat, escaped HTML beside plain text, links built on APP_URL (never a request's Host), the outcome recorded on durable state instead of thrown, the database written before any external step, and an in-memory transport in tests. Use when a feature must email someone (today the invitation and the password reset, LP4-01). Not for on-screen copy (localise-ui) or downloadable documents (report-generation).
+description: Send one of TonyAI's emails from the NestJS API — TR/EN copy in a server catalogue rendered with intl-messageformat, escaped HTML beside plain text, links built on APP_URL (never a request's Host), the outcome recorded on durable state instead of thrown, the database written before any external step, and an in-memory transport in tests. Use when a feature must email someone (today the invitation, the password reset and the added-role notice). Not for on-screen copy (localise-ui) or downloadable documents (report-generation).
 ---
 
 # transactional-email
@@ -14,7 +14,7 @@ see it.** The **canonical reference** is LP4-01's invitation and reset:
 
 ## When to use
 A feature must send an email — a new kind of notification, a new auth email. The
-pilot sends exactly two (invitation, password reset; decision 2026-09-27); a third
+product sends three (`invitation`, `password_reset`, `membership_added`); a further
 kind is a product decision first (workflow notifications are LP7-05).
 
 ## Rules (must hold)
@@ -29,13 +29,16 @@ kind is a product decision first (workflow notifications are LP7-05).
 - **Escape what people typed.** Names and organisation names go through
   `escapeHtml` in the HTML part only; the text part is plain; the subject is one
   line (`oneLine`). Never interpolate caller text into a URL.
-- **Links on `APP_URL` alone** (`MailService.confirmLink`) — the web origin from
+- **Links on `APP_URL` alone** — the web origin from
   the environment, never a request's Host (host-header injection would mail an
-  attacker's domain). Auth links go straight to `/auth/confirm?token_hash=…&type=…`
-  (K5); the token comes from `auth.admin.generateLink` and is never stored.
+  attacker's domain). An invitation links to `/invitation#token=…`
+  (`MailService.invitationLink`): the secret rides in the fragment and only its
+  SHA-256 is stored. A reset links to `/auth/confirm?token_hash=…&type=recovery`
+  (`MailService.confirmLink`, K5); its token comes from `auth.admin.generateLink`
+  and is never stored.
 - **The database before the email.** Commit the state change (and its audit
   row) first; then mint the link and send. Record the outcome on a durable row
-  (an invitation's `last_error_step` / `last_error_code`, a cooldown column) —
+  (an invitation generation's `last_error_step` / `last_error_code`, a cooldown column) —
   `MailService.send` never throws for a delivery failure, it answers
   `{ ok: false, code: 'smtp_failed' | 'mail_not_configured' }`. A short machine
   code only: a provider's message can echo the address.
@@ -92,12 +95,13 @@ kind is a product decision first (workflow notifications are LP7-05).
 ## Skeleton
 ```ts
 // after the transaction that changed the state committed:
-const token = this.mail.config ? await this.authAdmin.inviteToken(profileId, email) : null;
-const link = token ? this.mail.confirmLink(token, 'invite') : null;
-if (!link) return this.fail(db, profileId, 'email', 'mail_not_configured');
-const sent = await this.mail.send(email, { kind: 'invitation', language, name, organisation, inviter, link });
-if (!sent.ok) return this.fail(db, profileId, 'email', sent.code);
-await db.invitation.updateMany({ where: { profileId, status: 'pending' }, data: { status: 'sent', sentAt: new Date() } });
+const { secret, digest } = newInvitationSecret();
+const link = this.mail.invitationLink(secret);   // null when mail is not configured
+if (!link) return this.fail(db, generationId, 'email', 'mail_not_configured');
+const sent = await this.mail.send(recipientEmail, { kind: 'invitation', language, name, organisation, inviter, selfRegistered, link });
+if (!sent.ok) return this.fail(db, generationId, 'email', sent.code);
+// only while the generation is still open: a cancellation meanwhile stands
+await db.invitationIssuance.updateMany({ where: { id: generationId, openKey: { not: null } }, data: { verifierDigest: digest, sentAt: new Date() } });
 ```
 
 ## Verify

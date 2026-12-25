@@ -293,8 +293,8 @@ describe.each(DTOS)('%s — bounded free text', (_name, Dto) => {
 
 describe.each(DTOS)('%s — input\'s invoice number and supplier (uat4-quick-fixes, BUG-16)', (_name, Dto) => {
   it('accepts both, either, and neither', () => {
-    expect(parse(Dto, { input: { invoice_no: 'OZK2025000011923', supplier: 'Petrol Ofisi' } }).errors).toHaveLength(0);
-    expect(parse(Dto, { input: { invoice_no: 'OZK2025000011923' } }).errors).toHaveLength(0);
+    expect(parse(Dto, { input: { invoice_no: 'OZK2025000000123', supplier: 'Petrol Ofisi' } }).errors).toHaveLength(0);
+    expect(parse(Dto, { input: { invoice_no: 'OZK2025000000123' } }).errors).toHaveLength(0);
     expect(parse(Dto, { input: { supplier: 'Petrol Ofisi' } }).errors).toHaveLength(0);
     expect(parse(Dto, { input: {} }).errors).toHaveLength(0);
     expect(parse(Dto, { input: null }).errors).toHaveLength(0);

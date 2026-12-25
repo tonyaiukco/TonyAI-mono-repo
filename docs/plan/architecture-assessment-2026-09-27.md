@@ -393,9 +393,9 @@ All 24 pre-existing files under `docs/` were included. No new document is counte
 | `tech_stack_ve_mimari_anlatimi.md` (removed 2026-11-30) | Stack/deployment rationale; intent separated from current cloud evidence. |
 | `carbon_dashboard_design_explanation.md` (removed 2026-11-30) | Detailed original frontend architecture; legacy mock/global-context assumptions reconciled. |
 | `yapay_zeka_takim_yapisi.md` (removed 2026-11-30) | Engineering responsibility model; automation/review roles do not replace domain and operational sign-off. |
-| [uat_phase1.md](../uat/archive/uat_phase1.md) | Original MVP scenarios and acceptance baseline; not proof of current candidate acceptance. |
-| [uat_phase1_feedback_round1.md](../uat/uat_phase1_feedback_round1.md) | Sixteen feedback items; refrigerants/mobile combustion remain pilot work, other items trace into delivered work or explicit limits. |
-| [uat_round2.md](../uat/archive/uat_round2.md) | Most detailed acceptance catalogue; stale bulk/viewer exclusions and old measurements require refresh. |
+| `uat_phase1.md` (removed 2026-12-25) | Original MVP scenarios and acceptance baseline; not proof of current candidate acceptance. |
+| `uat_phase1_feedback_round1.md` (removed 2026-12-25) | Sixteen feedback items; refrigerants/mobile combustion remain pilot work, other items trace into delivered work or explicit limits. |
+| `uat_round2.md` (removed 2026-12-25) | Most detailed acceptance catalogue; stale bulk/viewer exclusions and old measurements require refresh. |
 | `project-status.md` (now Part D of this file) | Current accepted launch decisions and extensive delivery history; historical/superseded entries separated from live blockers. |
 
 ## Appendix B — Key implementation references

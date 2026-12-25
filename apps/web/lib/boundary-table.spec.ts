@@ -57,8 +57,8 @@ describe('the inventory boundary table (Phase 3, Bug Report v5 item 17)', () => 
     let ticks = ticksOf(null, ten);
     for (const category of ['Electricity', 'Natural Gas', 'Fuel', 'Mobile Combustion'] as const) ticks = toggleColumn(ticks, category, ten, coverage, 2026);
     expect(tableSummary(ticks, ten)).toEqual({ entities: 10, categories: 4, withoutData: [] });
-    const konya = company('Enerya Konya');
-    expect(tableSummary(ticksOf(null, [konya]), [konya])).toEqual({ entities: 0, categories: 0, withoutData: ['Enerya Konya'] });
+    const kuzey = company('Ornega Kuzey');
+    expect(tableSummary(ticksOf(null, [kuzey]), [kuzey])).toEqual({ entities: 0, categories: 0, withoutData: ['Ornega Kuzey'] });
   });
 
   it("after a partial save, a row the save wrote and then changed back is written again (review P1)", () => {

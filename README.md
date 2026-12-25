@@ -107,7 +107,7 @@ How a request travels from sign-in to the database:
   with central reporter grants records the disable and each company grant withdrawn.
 - **Immutable calculations:** emission factors are versioned and cite their source;
   a historic result never changes.
-- **EU data residency:** QA and the pilot run the database in Stockholm (`eu-north-1`)
+- **EU data residency:** QA and production run the database in Stockholm (`eu-north-1`)
   and the application in Sweden Central.
 
 Full model: [`docs/architecture/security.md`](docs/architecture/security.md).
@@ -118,7 +118,7 @@ Full model: [`docs/architecture/security.md`](docs/architecture/security.md).
 | --- | --- | --- | --- |
 | Local | Supabase CLI stack (Docker) | `pnpm dev` | — |
 | QA | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | Automatically when changes since the deployed revision affect an image and CI passes for the current `main` commit ([runbook](infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) |
-| Production | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | By hand: the **Deploy Production** workflow serves a QA-tested release after the owner's approval ([runbook](infra/runbooks/17-production-deploy.md)) |
+| Production (`app.tonyai.io`) | Supabase Cloud Pro, `eu-north-1` | Azure Container Apps, `swedencentral` | By hand: the **Deploy Production** workflow serves a QA-tested release after the owner's approval ([runbook](infra/runbooks/17-production-deploy.md)) |
 
 Infrastructure and runbooks: [`infra/README.md`](infra/README.md).
 
@@ -206,7 +206,7 @@ Each package has a `.env.example`; `pnpm setup` writes the real files. Never com
 The root `.env.example` is a cloud reference for Key Vault bindings only; local setup
 does not use it. Limits and tuning keys are documented in `apps/api/.env.example`.
 
-The API setting `REVIEW_ANCESTOR_ROUTING` defaults to `false`. Set it to `true` only after all active QA readers honor stored destinations. It applies to new submissions. Existing attempts keep their assigned receiver. For hosted QA, use the release setting `review_ancestor_routing` as described in the [hosted QA runbook](infra/runbooks/11-qa-hosted.md).
+The API setting `REVIEW_ANCESTOR_ROUTING` defaults to `false`. Set it to `true` only after all active readers honor stored destinations. It applies to new submissions. Existing attempts keep their assigned receiver. In QA and production it is on, through the setting `review_ancestor_routing` ([QA](infra/runbooks/11-qa-hosted.md), [production](infra/runbooks/17-production-deploy.md)).
 
 ### Testing
 
@@ -283,7 +283,7 @@ Module by module: [`docs/development/repository-layout.md`](docs/development/rep
 | Launch plan, backlog, open questions | [`docs/plan/`](docs/plan/launch-plan.md) |
 | Decisions | [`docs/decisions/README.md`](docs/decisions/README.md) |
 | Every document, with its purpose | [`docs/README.md`](docs/README.md) |
-| Deployment and operations | [`infra/README.md`](infra/README.md), [`infra/staging-deployment.md`](infra/staging-deployment.md) |
+| Deployment and operations | [`infra/README.md`](infra/README.md), [`infra/runbooks/`](infra/runbooks/) |
 
 ## License
 

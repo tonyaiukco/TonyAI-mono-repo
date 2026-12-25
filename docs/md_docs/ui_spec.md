@@ -28,46 +28,14 @@ The interface must convey trust, precision, and control. It is designed for data
 - Scope 3: `Indigo 500`
 
 ## 3. Layout Architecture
-
-### Sidebar
-- Position: left
-- Width: `280px`
-- Behaviour: fixed on desktop
-- Contents: primary navigation with Lucide icons
-
-### Header
-- Position: top
-- Height: `64px`
-- Behaviour: sticky
-- Contents: breadcrumbs, global filters, notifications, and profile menu
-
-### Main Canvas
-- Default padding: `p-6`
-- Max width: `1600px`
-- Behaviour: responsive and centered on ultra wide screens
-
-### Right Side Drawer
-- Width: `450px`
-- Behaviour: overlay panel for quick view, record detail, or matrix triggered data entry
+- **Sidebar:** left, `280px`, collapsible to icons; primary navigation with Lucide icons.
+- **Page header:** the page title and the page's own controls. The dashboard's is `64px` high and sticky.
+- **Right side drawer:** an overlay panel for quick view and record detail.
 
 ## 4. Responsive Behaviour
+- Desktop: multi column layouts, data dense tables and cards shown fully.
+- Narrow screens: cards stack, filters wrap, and tables and the matrix scroll horizontally.
 
-### Desktop
-- Sidebar always visible
-- Multi column layouts enabled
-- Data dense tables and cards displayed fully
-
-### Tablet
-- Sidebar collapsible
-- Grids reduce to fewer columns
-- Filters may wrap onto multiple lines
-
-### Mobile
-- Sidebar hidden behind menu icon
-- Cards stack vertically
-- Tables scroll horizontally
-- Matrix becomes horizontally scrollable
-- Drawers use full height slide over pattern
 
 ## 5. Component Standards
 
@@ -156,14 +124,15 @@ Use for:
 
 ## 9. Iconography
 - Use `Lucide React` exclusively
-- Sidebar icon size: `18px`
+- Sidebar icon size: `20px` (`h-5 w-5`)
 - Inline action icon size: `16px`
 - Status icons should be simple and recognisable
 
 ## 10. UI Tone
 The platform should feel credible, calm, structured, and professional. It should look like enterprise reporting software rather than a consumer dashboard.
+
 ## 11. Terminology
-Every screen, report, issuance and the bulk template names the three tiers of a tenant's data the same way. The requirement is the organisation-hierarchy spec. Until the `uat2-team-decisions-copy` change is archived, that spec is the delta at `uat2-team-decisions-copy`. Only the copy follows this table: message keys, API fields, error codes and identifiers (`wholeCompany`, `locations.*`, `location_not_found`, `locationId`) keep their names.
+Every screen, report, issuance and the bulk template names the three tiers of a tenant's data the same way. Only the copy follows this table: message keys, API fields, error codes and identifiers (`wholeCompany`, `locations.*`, `location_not_found`, `locationId`) keep their names.
 
 | Tier | TR heading, column or label | TR running text | EN |
 |---|---|---|---|

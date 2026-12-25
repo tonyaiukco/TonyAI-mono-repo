@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DUMAN_REFS, DUMAN_TWO_PAGE_INDEX, dumanInvoiceNo } from '../../test/fixtures/invoices/generate';
+import { DEALER_REFS, DEALER_TWO_PAGE_INDEX, dealerInvoiceNo } from '../../test/fixtures/invoices/generate';
 import { PdfReaderService, type TextOutcome } from './pdf-reader.service';
 import { readInvoices, type ReadInvoicesResult } from './read-invoices';
 
@@ -41,19 +41,19 @@ describe('the synthetic invoices, read end to end', () => {
     }]);
   }, 20_000);
 
-  it('the Duman PDF: 23 invoices with their page ranges, one of two pages', async () => {
-    const { invoices, routable, pageOwner } = await read('duman-23.pdf');
+  it('the dealer PDF: 23 invoices with their page ranges, one of two pages', async () => {
+    const { invoices, routable, pageOwner } = await read('dealer-23.pdf');
     expect(routable).toBe(true);
     expect(pageOwner).toHaveLength(24);
     expect(invoices).toHaveLength(23);
     invoices.forEach((inv, i) => {
-      const firstPage = i < DUMAN_TWO_PAGE_INDEX ? i + 1 : i + 2;
-      const lastPage = i + 1 === DUMAN_TWO_PAGE_INDEX ? firstPage + 1 : firstPage;
-      expect([inv.invoiceNo, inv.series, inv.pageFrom, inv.pageTo, inv.unreadReason]).toEqual([dumanInvoiceNo(i), 'DAU', firstPage, lastPage, null]);
-      const [, month, half] = DUMAN_REFS[i]!.split('-');
+      const firstPage = i < DEALER_TWO_PAGE_INDEX ? i + 1 : i + 2;
+      const lastPage = i + 1 === DEALER_TWO_PAGE_INDEX ? firstPage + 1 : firstPage;
+      expect([inv.invoiceNo, inv.series, inv.pageFrom, inv.pageTo, inv.unreadReason]).toEqual([dealerInvoiceNo(i), 'DAU', firstPage, lastPage, null]);
+      const [, month, half] = DEALER_REFS[i]!.split('-');
       expect(inv.periodFrom).toBe(`2025-${month}-${half === '1' ? '01' : '16'}`);
     });
-    const byRef = (ref: string) => invoices[DUMAN_REFS.indexOf(ref)]!;
+    const byRef = (ref: string) => invoices[DEALER_REFS.indexOf(ref)]!;
     expect(byRef('2025-02-1').lines).toEqual([{ product: 'Motorin Med', fuel: 'diesel', litres: '7502.66' }]);
     expect(byRef('2025-03-1').lines).toEqual([{ product: 'Motorin Med', fuel: 'diesel', litres: '80.00' }]);
     expect(byRef('2025-03-2').lines).toEqual([{ product: 'Motorin Med', fuel: 'diesel', litres: '119.22' }]);

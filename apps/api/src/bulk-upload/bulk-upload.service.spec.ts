@@ -367,9 +367,9 @@ describe('BulkUploadService — the invoice number and the supplier (inc28-fuel-
 
   it('stores both in input as the form does; the rest of the record is the same as without them', async () => {
     const { records, service } = build();
-    await service.import(standardUser(), refFile([refRow(DIESEL, ' OZK2025000011923 ', 'Petrol Ofisi'), refRow({ ...DIESEL, periodValue: 'February' }, '', '')]), NOTHING);
+    await service.import(standardUser(), refFile([refRow(DIESEL, ' OZK2025000000123 ', 'Petrol Ofisi'), refRow({ ...DIESEL, periodValue: 'February' }, '', '')]), NOTHING);
     const [[, withRefs], [, without]] = records.create.mock.calls;
-    expect(withRefs.input).toEqual({ invoice_no: 'OZK2025000011923', supplier: 'Petrol Ofisi' });
+    expect(withRefs.input).toEqual({ invoice_no: 'OZK2025000000123', supplier: 'Petrol Ofisi' });
     expect(without.input).toBeUndefined();
     const { input: _a, periodValue: _p1, ...restWith } = withRefs;
     const { input: _b, periodValue: _p2, ...restWithout } = without;

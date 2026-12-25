@@ -627,7 +627,7 @@ describe('columns and values (9.3)', () => {
   });
 
   it('lists the values with their marks and an entity outside the authority skipped', async () => {
-    const draft = await service.create(reporter, csv([JAN, 'Gamma Gıda A.Ş.;34 ABC 104;Motorin;5;16.01.2025', 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const draft = await service.create(reporter, csv([JAN, 'Gamma Gıda A.Ş.;34 ABC 104;Motorin;5;16.01.2025', 'Delta;01000001;V-Power;9;17.01.2025']), { category: MC });
     const values = await service.values(reporter, draft.id, { columns: COLUMNS } as never);
     expect(values.entities.map((e) => e.key).sort()).toEqual([A, B].sort());
     const marks = Object.fromEntries(values.entityValues.map((v) => [v.name, v.mark]));
@@ -637,7 +637,7 @@ describe('columns and values (9.3)', () => {
       ['Motorin', 'recognised', 'diesel'],
       ['V-Power', 'unknown', null],
     ]);
-    expect(values.usageValues.find((v) => v.key === '01006128')).toMatchObject({ roadPlate: false, mark: 'unknown' });
+    expect(values.usageValues.find((v) => v.key === '01000001')).toMatchObject({ roadPlate: false, mark: 'unknown' });
   });
 
   it('refuses a column the file does not have, or one column for two fields', async () => {
@@ -690,7 +690,7 @@ describe('preview and send (9.4)', () => {
 
   it('sends in one transaction: staged rows with keyed digests, the upload sent, the choices saved, one audit row without a plate', async () => {
     // No header row is named: the header is found by the category's known names.
-    const draft = await service.create(masterkey, csv([JAN, 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const draft = await service.create(masterkey, csv([JAN, 'Delta;01000001;V-Power;9;17.01.2025']), { category: MC });
     const sent = await sendReviewed(
       masterkey,
       draft.id,
@@ -698,7 +698,7 @@ describe('preview and send (9.4)', () => {
         answers: {
           entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }],
           fuels: [{ key: 'vpower', answer: 'diesel' }],
-          usages: [{ key: '01006128', usage: 'off_road' }],
+          usages: [{ key: '01000001', usage: 'off_road' }],
         },
       } as never),
     );
@@ -707,9 +707,9 @@ describe('preview and send (9.4)', () => {
     expect(sent.groups.map((g) => g.subsidiaryId).sort()).toEqual([A, B].sort());
     expect(db.importBatches[0]!.state).toBe('sent');
     expect(db.bulkRows.every((r) => r.state === 'staged' && /^[0-9a-f]{64}$/.test(r.dedupeDigest))).toBe(true);
-    expect(db.bulkRows.map((r) => r.fields.plate).sort()).toEqual(['01006128', '34ABC101']);
+    expect(db.bulkRows.map((r) => r.fields.plate).sort()).toEqual(['01000001', '34ABC101']);
     const sendAudit = audit.record.mock.calls.find(([, e]) => e.action === 'bulk_import')!;
-    expect(JSON.stringify(sendAudit)).not.toMatch(/34ABC101|01006128|Delta|Alpha/);
+    expect(JSON.stringify(sendAudit)).not.toMatch(/34ABC101|01000001|Delta|Alpha/);
     expect(db.bulkMappings.map((m) => m.kind).sort()).toEqual(['column_set', 'entity', 'usage', 'value']);
     // Packages are formed right after the rows' transaction, by the sender.
     expect(formation.formPackages).toHaveBeenCalledWith(masterkey, draft.id);
@@ -1087,7 +1087,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
 
   // One name assigned to a company, one out of scope; one product a fuel, one skipped, one not fuel; one unit number's usage.
   const FILE = [
-    'Delta Filo;01006128;V-Power;9;17.01.2025',
+    'Delta Filo;01000001;V-Power;9;17.01.2025',
     'Epsilon;34 ABC 105;Motorin;7;18.01.2025',
     'Alpha;34 ABC 107;Ultimate Pro;9;17.01.2025',
     'Alpha;34 ABC 108;Kahve Makinesi;3;17.01.2025',
@@ -1111,7 +1111,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
             { key: fuel('Ultimate Pro'), answer: 'skip' },
             { key: fuel('Kahve Makinesi'), answer: 'not_fuel' },
           ],
-          usages: [{ key: '01006128', usage: 'off_road' }],
+          usages: [{ key: '01000001', usage: 'off_road' }],
         },
       } as never),
     );
@@ -1137,7 +1137,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
       expect(savedOf()).toEqual(
         [
           ['entity', foldCompanyName('Delta Filo'), A],
-          ['usage', '01006128', 'off_road'],
+          ['usage', '01000001', 'off_road'],
           ['value', keys.vpower, 'diesel'],
         ].sort(),
       );
@@ -1166,7 +1166,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
         [
           ['entity', foldCompanyName('Delta Filo'), A],
           ['entity', foldCompanyName('Epsilon'), 'out_of_scope'],
-          ['usage', '01006128', 'off_road'],
+          ['usage', '01000001', 'off_road'],
           ['value', keys.kahve, 'not_fuel'],
           ['value', keys.ultimate, 'skip'],
           ['value', keys.vpower, 'diesel'],
@@ -1204,11 +1204,11 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
 
 describe('the count of saved choices is what was stored (group B, design D1)', () => {
   it('counts no column set, and no answer, that an earlier send already saved — in the answer and the audit row alike', async () => {
-    const first = await service.create(masterkey, csv([JAN, 'Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const first = await service.create(masterkey, csv([JAN, 'Delta;01000001;V-Power;9;17.01.2025']), { category: MC });
     const answers = {
       entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }],
       fuels: [{ key: 'vpower', answer: 'diesel' }],
-      usages: [{ key: '01006128', usage: 'off_road' }],
+      usages: [{ key: '01000001', usage: 'off_road' }],
     };
     expect((await sendReviewed(masterkey, first.id, choices({ answers } as never))).savedChoices).toEqual({ columnSet: true, entities: 1, values: 1, usages: 1 });
 
@@ -1223,7 +1223,7 @@ describe('the count of saved choices is what was stored (group B, design D1)', (
   });
 
   it('counts only the answers the insert stored when another send saved the same key meanwhile', async () => {
-    const draft = await service.create(masterkey, csv(['Delta;01006128;V-Power;9;17.01.2025']), { category: MC });
+    const draft = await service.create(masterkey, csv(['Delta;01000001;V-Power;9;17.01.2025']), { category: MC });
     // Another send stored the fuel answer between this send's plan and its insert.
     prisma.bulkMapping.createManyAndReturn.mockImplementationOnce(async ({ data }: Row) => {
       const rows = (data as Row[]).filter((d) => d.kind !== 'value');
@@ -1233,7 +1233,7 @@ describe('the count of saved choices is what was stored (group B, design D1)', (
     const sent = await sendReviewed(
       masterkey,
       draft.id,
-      choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'vpower', answer: 'diesel' }], usages: [{ key: '01006128', usage: 'off_road' }] } } as never),
+      choices({ answers: { entities: [{ key: foldCompanyName('Delta'), answer: 'entity', entityKey: B }], fuels: [{ key: 'vpower', answer: 'diesel' }], usages: [{ key: '01000001', usage: 'off_road' }] } } as never),
     );
     expect(sent.savedChoices).toEqual({ columnSet: true, entities: 1, values: 0, usages: 1 });
   });
@@ -1257,7 +1257,7 @@ describe("a central reporter's saved mappings list (item 19)", () => {
       answer('m-loc-c', 'depoc', { subsidiaryId: C, locationId: LOC_C }),
       answer('m-out', 'epsilon', { value: 'out_of_scope' }),
       answer('m-fuel', 'vpower', { kind: 'value', fieldKey: 'fuel', value: 'diesel' }),
-      answer('m-usage', '01006128', { kind: 'usage', value: 'off_road' }),
+      answer('m-usage', '01000001', { kind: 'usage', value: 'off_road' }),
     );
   });
 

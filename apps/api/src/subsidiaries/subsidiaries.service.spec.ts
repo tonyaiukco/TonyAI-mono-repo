@@ -402,7 +402,7 @@ describe('SubsidiariesService', () => {
 
   describe('a company name is registered once in an organisation (Phase 3, item 06)', () => {
     const stored = [
-      { id: 'sub-1', legalName: 'Ahlatcı Metal Rafineri A.Ş.', tradingName: 'Metal' },
+      { id: 'sub-1', legalName: 'Sınamacı Metal Rafineri A.Ş.', tradingName: 'Metal' },
       { id: 'sub-x', legalName: 'Gizli Holding A.Ş.', tradingName: null },
     ];
     const lockOrder = () => Math.min(
@@ -411,11 +411,11 @@ describe('SubsidiariesService', () => {
 
     it('refuses the legal name of another company, in its long form, naming the stored company — after the lock, nothing created', async () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
-      const e = await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', tradingName: 'Example', geographyCode: 'TR' as const })
+      const e = await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'SINAMACI METAL RAFİNERİ ANONİM ŞİRKETİ', tradingName: 'Example', geographyCode: 'TR' as const })
         .catch((err: unknown) => err);
       expect(e).toBeInstanceOf(ConflictException);
       expect((e as ConflictException).getResponse()).toMatchObject({
-        code: 'company_already_registered', params: { name: 'Ahlatcı Metal Rafineri A.Ş.' },
+        code: 'company_already_registered', params: { name: 'Sınamacı Metal Rafineri A.Ş.' },
       });
       expect(prisma.txClient.subsidiary.create).not.toHaveBeenCalled();
       // Read in the organisation only, sector groups aside, under the administrative lock.
@@ -436,7 +436,7 @@ describe('SubsidiariesService', () => {
     it('creates a company whose name only contains another\'s, and one holding a legal and a short name', async () => {
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
       prisma.txClient.subsidiary.create.mockResolvedValue(makeSubsidiary({ id: 'sub-new' }));
-      await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'Ahlatcı Metal A.Ş.', tradingName: 'Metal Kimya', geographyCode: 'TR' as const });
+      await service.create(makeMasterkey(), { sector: 'Energy', legalName: 'Sınamacı Metal A.Ş.', tradingName: 'Metal Kimya', geographyCode: 'TR' as const });
       expect(prisma.txClient.subsidiary.create).toHaveBeenCalledTimes(1);
     });
 
@@ -451,9 +451,9 @@ describe('SubsidiariesService', () => {
     });
 
     it('refuses a rename to another company\'s name; the company itself is never compared with itself', async () => {
-      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-2', legalName: 'Enerya Konya', tradingName: null }));
+      prisma.subsidiary.findUnique.mockResolvedValue(makeSubsidiary({ id: 'sub-2', legalName: 'Ornega Kuzey', tradingName: null }));
       prisma.txClient.subsidiary.findMany.mockResolvedValue(stored);
-      const e = await service.update(makeMasterkey(), 'sub-2', { legalName: 'Ahlatcı Metal Rafineri AŞ' }).catch((err: unknown) => err);
+      const e = await service.update(makeMasterkey(), 'sub-2', { legalName: 'Sınamacı Metal Rafineri AŞ' }).catch((err: unknown) => err);
       expect((e as ConflictException).getResponse()).toMatchObject({ code: 'company_already_registered' });
       expect(prisma.txClient.subsidiary.update).not.toHaveBeenCalled();
       expect(prisma.txClient.subsidiary.findMany).toHaveBeenCalledWith(expect.objectContaining({

@@ -46,4 +46,4 @@ Triaged out of the open questions; everything not named here is post-pilot or an
 
 ## Working rule
 
-Until the pilot ships, a review finding on a shipped feature is fixed when it is a correctness, security or data-integrity defect; otherwise it is filed in the [open questions](open-questions/README.md) of its package and the critical path continues. Review the [backlog](backlog.md) ledger at each gate. Do not compress security, recovery or UAT gates to keep to a schedule; model output speed does not remove review, integration, human decisions or external dependencies.
+Until G6 (the pilot is validated), a review finding on a shipped feature is fixed when it is a correctness, security or data-integrity defect; otherwise it is filed in the [open questions](open-questions/README.md) of its package and the critical path continues. Review the [backlog](backlog.md) ledger at each gate. Do not compress security, recovery or UAT gates to keep to a schedule; model output speed does not remove review, integration, human decisions or external dependencies.

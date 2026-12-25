@@ -1,11 +1,9 @@
 # TonyAI: Testing guide
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged.
-
 ## Testing
 
-- **Unit (Vitest, DB‑free):** **4,301 tests across 146 files** — **2,937 across 107 files** in `apps/api`, **349** in `packages/shared-types`, **163** in `packages/db` and **852 across 28 files** in `apps/web`, measured with `turbo --force` on 2026-10-22 (`isCalculated()` is the predicate every total, export cell and screen branches on, and mutating it used to stay green across the whole API suite; the completeness view module is the other, since the sentences it builds are the whole of what a data-entry user is told about whether their year is finished), covering the calculation engine, tenant scoping, RBAC, lifecycle gates, delete guards, targets/intensity math, report assembly, DTO validation, request logging and JWT verification (both signing schemes, incl. algorithm‑confusion and `alg: none` forgeries) with a mocked Prisma client. The mock hands `$transaction` callbacks a **separate client with its own spies**, so "this write happened inside the transaction" is an assertion that can actually fail. Run `pnpm test`.
-- **E2E (Playwright):** **194 tests across 45 specs** (`playwright test --list`, 2026-11-11) against the real UI + API + Supabase — self-service registration (`registration.spec.ts`: the form in English and Turkish, a wrong code, the invitation link — PR2: the `/invitation#token=…` link read from mailpit where the stack runs it (`registrationInvitePath`, which takes only a link whose digest names a generation still open); in CI, which runs no mail catcher, delivery stops at its email step and the helper writes the digest of a fresh secret onto the open generation as the owner (a local-database test seam, `{ from: 'minted' }`) — the chosen password and the first sign-in as `masterkey` of the new organisation; a Turkish submission making a Turkish account; the switched-off, unreachable and out-of-date page states), bounded reads (each page route's cursor walk and refusals, target progress by ids, the review queue's and History's whole-set counts, Load more, and the review queue under delayed and failing answers), the full demo lifecycle (enter → live preview → evidence → submit → approve → visible), the three submit gates (evidence / anomaly / locked-period), RBAC + tenant isolation, the review queue and audit trail, locations + the subsidiary control panel + the nested create, evidence retention (including one file shared by two records surviving the first and going with its last link), Turkish filenames, grid regions, targets, the two canonical-on-write rules (a period is one period whatever the caller capitalises; the stored unit is the vocabulary's spelling while the calculation snapshot keeps the entered one), the bulk importer's server-side 2 MiB cap (a 413 the browser's own preflight can never produce), reports (including a figure withdrawn through the API coming back out of the export with its reason), and analytics/dashboard smoke. Every write lives in the unseeded `quarterly` space; `globalSetup`/`globalTeardown` wipe it so runs are idempotent and the seed is preserved. The fuel and bulk upload specs' data is wiped by `cleanupFuelData`, which takes only the bulk uploads the specs recorded (`trackBulkUploads`, appended to the git-ignored `e2e/.fuel-e2e-ledger`, so a killed run's are removed by the next) and what they made — their staged rows, packages and records and the stored source file; saved mappings are removed by `deleteBulkMappingsSince` — never a developer's own upload. The specs sign in under a named membership (`login(page, email, { membership })`, `bearer(token, membership)`; each seed user has a default in `DEFAULT_MEMBERSHIP`). Auto‑starts the api + web servers; Supabase must be running. Run `pnpm e2e`. A stack started on other ports than the default (an isolated `supabase start --workdir …`) names its mail catcher with `E2E_MAILPIT_URL` (for example `http://127.0.0.1:54424`). (Shared helpers, safe-period conventions and the API-token flow are captured in the `e2e-flow` skill.) PR2's flows: `round2-organisations`, `round2-users`, `round2-tree` and `round2-reporter-entry`; a tile opens its own destination (`TILE_DESTINATIONS`), Companies opens on the tree (`COMPANY_REGISTER_PATH` for the register), and `acceptInvitationAsNewAccount` takes a new account from the link to its password.
+- **Unit (Vitest, DB‑free):** the `*.spec.ts` files beside the code in `apps/api`, `apps/web`, `packages/shared-types` and `packages/db`, covering the calculation engine, tenant scoping, RBAC, lifecycle gates, delete guards, targets/intensity math, report assembly, DTO validation, request logging and JWT verification (both signing schemes, incl. algorithm‑confusion and `alg: none` forgeries) with a mocked Prisma client. The mock hands `$transaction` callbacks a **separate client with its own spies**, so "this write happened inside the transaction" is an assertion that can actually fail. Run `pnpm test`.
+- **E2E (Playwright):** the specs in `e2e/` (`playwright test --list` counts them) against the real UI + API + Supabase — self-service registration (`registration.spec.ts`: the form in English and Turkish, a wrong code, the invitation link — PR2: the `/invitation#token=…` link read from mailpit where the stack runs it (`registrationInvitePath`, which takes only a link whose digest names a generation still open); in CI, which runs no mail catcher, delivery stops at its email step and the helper writes the digest of a fresh secret onto the open generation as the owner (a local-database test seam, `{ from: 'minted' }`) — the chosen password and the first sign-in as `masterkey` of the new organisation; a Turkish submission making a Turkish account; the switched-off, unreachable and out-of-date page states), bounded reads (each page route's cursor walk and refusals, target progress by ids, the review queue's and History's whole-set counts, Load more, and the review queue under delayed and failing answers), the full demo lifecycle (enter → live preview → evidence → submit → approve → visible), the three submit gates (evidence / anomaly / locked-period), RBAC + tenant isolation, the review queue and audit trail, locations + the subsidiary control panel + the nested create, evidence retention (including one file shared by two records surviving the first and going with its last link), Turkish filenames, grid regions, targets, the two canonical-on-write rules (a period is one period whatever the caller capitalises; the stored unit is the vocabulary's spelling while the calculation snapshot keeps the entered one), the bulk importer's server-side 2 MiB cap (a 413 the browser's own preflight can never produce), reports (including a figure withdrawn through the API coming back out of the export with its reason), and analytics/dashboard smoke. Every write lives in the unseeded `quarterly` space; `globalSetup`/`globalTeardown` wipe it so runs are idempotent and the seed is preserved. The fuel and bulk upload specs' data is wiped by `cleanupFuelData`, which takes only the bulk uploads the specs recorded (`trackBulkUploads`, appended to the git-ignored `e2e/.fuel-e2e-ledger`, so a killed run's are removed by the next) and what they made — their staged rows, packages and records and the stored source file; saved mappings are removed by `deleteBulkMappingsSince` — never a developer's own upload. The specs sign in under a named membership (`login(page, email, { membership })`, `bearer(token, membership)`; each seed user has a default in `DEFAULT_MEMBERSHIP`). Auto‑starts the api + web servers; Supabase must be running. Run `pnpm e2e`. A stack started on other ports than the default (an isolated `supabase start --workdir …`) names its mail catcher with `E2E_MAILPIT_URL` (for example `http://127.0.0.1:54424`). (Shared helpers, safe-period conventions and the API-token flow are captured in the `e2e-flow` skill.) PR2's flows: `round2-organisations`, `round2-users`, `round2-tree` and `round2-reporter-entry`; a tile opens its own destination (`TILE_DESTINATIONS`), Companies opens on the tree (`COMPANY_REGISTER_PATH` for the register), and `acceptInvitationAsNewAccount` takes a new account from the link to its password.
 
   The template import HTTP specs exercise multipart field names, Turkish filenames in the import report and audit log, bulk submit DTO validation, per-record audit rows, database isolation and per-user throttling. The current Mobile Combustion upload wizard is exercised in `bulk-upload.spec.ts`. On Entered records, `drafts-bulk-submit.spec.ts` follows checkbox selection through submission and refusal. `drafts-bulk-submit-evidence.spec.ts` attaches an invoice to an evidence-required draft and checks that only that row becomes selectable before submitting it. `bulk-upload-xlsx.spec.ts` puts an XLSX through the whole stack, which no other spec did: a workbook saved by a spreadsheet writer dry-runs row for row; a workbook built to kill the old exceljs loader (a dropdown over the whole sheet, a merge to its last cell, a defined name over all of it and a column span past XFD) is answered, and the API is still there to answer the next request; and a merged import cell and a zip bomb are refused in words.
 
@@ -22,15 +20,19 @@ Run `python3 infra/tests/check_mutations.py` for the infrastructure regression m
 
 CI (`.github/workflows/ci.yml`, Node 22) runs install → **targeted Turbo build of shared types and the database client** (the lint resolver follows `@tonyai/*` through build output) → lint → typecheck → build → unit tests on every push/PR, loads and starts both Docker images for browser login/download and PDF/XLSX/CSV smoke against an isolated CI Supabase stack, and — since 2026-08-31 — runs the **RLS containment probes** in their own job. That job brings up the real local Supabase stack (`supabase start`, CLI pinned), migrates, seeds and runs every probe in `scripts/rls-probes.mjs` in ~6 min (42 at the last count, three per tenant table plus the import-batch, contact-PII, cross-org, `audit_log`, auditor-read and category-grant cases — the script prints the total, which is the number to trust) — plus a coverage sweep that fails if any table in `public` ships with RLS off, with **no GitHub secrets**: the local keys are published demo values and are derived at job time from `supabase status -o env` rather than stored, because their exact bytes change per CLI version. A fourth job, **`migration-diff`**, replays every migration on a disposable Postgres 17 and fails on schema drift (`infra/scripts/check_migration_diff.py`), then proves the raw `NULLS NOT DISTINCT` index guard against rolled-back shadow mutations (`infra/tests/check_migration_index.py`). `main` is protected by the ruleset `protect-main`: `build`, `docker-build`, `rls-probe` and `migration-diff` must pass before a pull request merges.
 
+**The database image is pinned and checked.** The CI stack runs Supabase CLI 2.121.0 and the Postgres 17.11.0.004 image with supautils 3.4.4, as [`database-image-policy.json`](../../infra/config/database-image-policy.json) records. The floor is supautils 3.4.2 ([GHSA-5pqj-rc76-r669](https://github.com/supabase/supautils/security/advisories/GHSA-5pqj-rc76-r669), [GHSA-v9vh-54vv-7vfg](https://github.com/supabase/supautils/security/advisories/GHSA-v9vh-54vv-7vfg), [GHSA-vxh6-6m4g-c39q](https://github.com/supabase/supautils/security/advisories/GHSA-vxh6-6m4g-c39q), [GHSA-xj9m-rx42-rfc7](https://github.com/supabase/supautils/security/advisories/GHSA-xj9m-rx42-rfc7)). CI pulls the reviewed digest, refuses repository SQL during CLI startup, and checks the running database before it applies the migrations. It passes `TONYAI_TEST_PASSWORD` to the disposable seed, E2E, RLS probes and image smoke; that never enables a cloud seed. The shared local stack is upgraded only by its owner. Every job that starts this stack stays on `ubuntu-24.04`: the image digest check fails on 26.04.
+
+**Registries.** Supabase images come from GHCR with the job's own `GITHUB_TOKEN` (`packages: read`). Only the database image is cached between jobs, and it is still accepted only by its reviewed config digest. A refused pull names the limit it met: `registry data-transfer limit` or `registry request-rate limit`. The Node build images and the migration-diff PostgreSQL service come from Docker Hub with the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, a public-read-only access token. Fork and Dependabot pull requests get no secrets, so they pull anonymously and can meet a rate limit; in a repository run `migration-diff` fails when either secret is missing. CI builds both apps with `NODE_IMAGE=docker.io/library/node:22-bookworm-slim`; the Dockerfiles default to ECR Public.
+
 The Docker smoke job installs Chromium and its system dependencies from the lockfile-selected Playwright version. Its ephemeral Ubuntu host uses the primary Ubuntu archive for apt packages, preserving signed repository metadata and security suites; apt connection timeouts/retries and a six-minute install limit bound mirror failures. Both image builds and the actual-image smoke remain mandatory.
 
-The root lint config ignores nested `.claude/worktrees`, `.codex/worktrees`, `.worktrees` copies and root `worktrees/` copies while retaining application paths named `worktrees`. Candidate contract tests exercise this boundary. Staging workflows are manual/main-only and gated by protected environment approval; they require successful CI, full E2E (D22) and real-PostgreSQL Integration at the exact source SHA, fetch the successful candidate workflow's immutable artifact, and deploy through the application Terraform root only. See the [release sequence](../../infra/runbooks/03-deploy.md#34-lp2-02-release-sequence-d22d23) for owner migration/secret checks, main/environment/JIT runner setup, the public pre-approval manifest/hash summary and cloud smoke evidence. Deployment validation fails if JIT runner mode is missing or incorrect; owner cleanup validates the exact Supabase host and synthetic tenant identifiers before reading credentials. Public workflow logs expose resource identifiers and secret version IDs; secret values remain prohibited.
+The root lint config ignores nested `.claude/worktrees`, `.codex/worktrees`, `.worktrees` copies and root `worktrees/` copies while retaining application paths named `worktrees`.
 
 **QA deploys on every merge.** `.github/workflows/deploy-qa.yml` starts on each push to `main` and builds both images while CI runs; nothing touches the database or the apps until `ci.yml` (`build`, `docker-build`, `rls-probe`, `migration-diff`) has passed for that exact commit. There is no approval step: it applies the pending migrations, then rolls out the API and the web app, and rolls back when the post-rollout smoke fails. See [runbook 11](../../infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge).
 
 **Production deploys by hand.** `.github/workflows/deploy-production.yml` takes a release QA has served, waits for the owner's approval, and applies the same migration, rollout, smoke and restore code to production. Its offline tests are `infra/tests/test_production_deploy.py` and the production cases of `test_workflow_security.py`. See [runbook 17](../../infra/runbooks/17-production-deploy.md).
 
-**The full E2E suite runs nightly** (`.github/workflows/e2e.yml`, 03:00 UTC) and on demand — `gh workflow run e2e.yml` — not per PR. The suite is serial by construction (`workers: 1`, one shared database, cross-spec tuple reservations), so it cannot be sharded without a database per shard. The public repository retains the owner-selected nightly/manual cadence (D22). Measured on the last green run (2026-09-20, #131): **116 tests**, which Playwright reports as 9.8 min inside a 10.1 min step, in a **16.4 min job** — the difference is mostly the Supabase stack coming up (~4.9 min). The job re-runs `pnpm rls:probe` *after* the suite, so the RLS layer is re-checked once the whole suite has written and deleted rows — and a manual run supersedes an in-flight nightly (`concurrency: e2e`). Under CI the web app is served from a production build rather than `next dev` — `next dev` compiles each route on first hit, and on a 2-vCPU runner that cold compile outran the first assertion; the production build removes the class and tests the artifact that ships. Reports and traces are uploaded as an artifact on every run. The API Playwright starts raises the registration and reset quota (`AUTH_EMAIL_PER_IP_PER_MINUTE`, five in production) to thirty: `registration.spec.ts` and `onboarding-wizard.spec.ts` post six registrations from one loopback address within a minute; an API started by hand for a local run needs the same value beside CI's five `RATE_*` values.
+**The full E2E suite runs nightly** (`.github/workflows/e2e.yml`, 03:00 UTC) and on demand — `gh workflow run e2e.yml` — not per PR. The suite is serial by construction (`workers: 1`, one shared database, cross-spec tuple reservations), so it cannot be sharded without a database per shard. The owner keeps the nightly/manual cadence (D22) and the serial, single-worker workflow ([D-20261202-03](../decisions/log/2026-12.md#d-20261202-03)); a full run takes roughly 25 minutes. The job re-runs `pnpm rls:probe` *after* the suite, so the RLS layer is re-checked once the whole suite has written and deleted rows — and a manual run supersedes an in-flight nightly (`concurrency: e2e`). Under CI the web app is served from a production build rather than `next dev` — `next dev` compiles each route on first hit, and on a 2-vCPU runner that cold compile outran the first assertion; the production build removes the class and tests the artifact that ships. Reports and traces are uploaded as an artifact on every run. The API Playwright starts raises the registration and reset quota (`AUTH_EMAIL_PER_IP_PER_MINUTE`, five in production) to thirty: `registration.spec.ts` and `onboarding-wizard.spec.ts` post six registrations from one loopback address within a minute; an API started by hand for a local run needs the same value beside CI's five `RATE_*` values.
 
 What that leaves: the E2E-only behaviour (locations, the subsidiary control panel, the nested create, evidence retention) is now gated within 24 hours rather than not at all, and the database-layer isolation is gated on every PR. A PR that changes a user flow should still trigger the suite by hand before merging — the PR template says so.
 
@@ -72,13 +74,13 @@ and the proxy redirect when Auth rejects a saved session.
 2. **Links.** Every relative link in the Markdown under `docs/`, `infra/`, `.claude/`, `.github/` and the root resolves; a link into `docs/README.md`, `docs/status/`, `docs/plan/` or `docs/decisions/`, or to a decision anchor, must name a fragment the target defines.
 3. **Index.** Every document under `docs/` has a row in `docs/README.md` (or in a README it delegates to), and every row has a class (living, source record, archive) and a purpose.
 4. **Decision chain.** Every identifier in `docs/decisions/README.md` links the log of its month at its own anchor, the entry there starts with its date, and every anchor in a log has exactly one index row.
-5. **Sources.** The frozen source paths that sealed releases, seed rows or tests cite (`FROZEN_PATHS`) stay where they are, and the two reviewer-signed sources keep their approved SHA-256 (`SIGNED_DIGESTS`).
+5. **Sources.** The frozen source paths that sealed releases, seed rows or tests cite (`FROZEN_PATHS`) stay where they are, and the redacted copy of the reviewer-signed TR package source keeps its approved SHA-256 (`SIGNED_DIGESTS`) and names its signed original's (`ORIGINAL_DIGESTS`).
 6. **Instruction surfaces.** `CLAUDE.md`, `AGENTS.md`, `README.md`, the status snapshot, the launch plan, the execution rules, `.claude/agents/`, `.claude/skills/`, `.github/` and `docs/development/` name only `docs/` paths that exist and never the retired planning file; the rule files also never name a retired role.
 7. **Retired file.** The retired planning file stays absent; its content lives in `docs/status/`, `docs/plan/` and `docs/decisions/`, its history in the tag `planning-file-final`.
 
 Run it with `node --test infra/tests/docs_knowledge.test.mjs`. CI runs it in the `build` job's existing `node --test infra/tests/*.test.mjs` step, so it gates every pull request.
 
-**A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change.
+**A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change. The one exception was the owner's redaction of the customer's names on 2026-12-25 ([D-20261225-09](../decisions/log/2026-12.md#d-20261225-09)).
 
 ## Production release tests
 
@@ -103,83 +105,11 @@ stack, a hosted URL or a customer export. Keep both flags unset in CI.
 TONYAI_LOCAL_PG_REHEARSAL=1 TONYAI_LOCAL_GOTRUE_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_*.py' -v
 ```
 
-The release evidence comes from the [candidate-bound rehearsal](../../infra/runbooks/14-production-release.md#evidence-and-independent-review).
+The release evidence comes from the candidate-bound rehearsal in [runbook 14](../../infra/runbooks/14-production-release.md).
 Use the owner command `rehearse` from the reviewed clean helper checkout.
 It checks the source, helper, image IDs and exact suite transcripts.
 A successful local test run cannot clear the hosted mail stop or grant
 permission to copy data or open the service.
-
-## Test feedback measurements
-
-### Baseline
-
-On 2026-12-02, before the baseline measurement, the orchestrator aligned the eight local seed user passwords with the CI seed default. The measurement uses the default with `TONYAI_TEST_PASSWORD` unset.
-
-At `14eb987d`, Playwright discovery under Node 22.23.5 listed 360 cases in 64 files for the serial Chromium project. Vitest listed 181 API, 84 web, 9 database and 18 shared-types unit test files. The API integration configuration is a separate gate.
-
-On the owner's macOS machine, after a frozen install in a fresh worktree, `pnpm --filter @tonyai/web exec vitest run lib/report-coverage-view.spec.ts` passed all 11 tests in 2.41 s wall time on the first invocation and 0.69 s on the immediate repeat. Vitest attributed 4 ms and 3 ms respectively to test execution.
-
-### Hosted reference runs
-
-Wall time spans the first job start through the last job completion. Runner minutes sum elapsed time across jobs before billing adjustments. The runs cover different revisions.
-
-| Run | SHA | Workflow | Job wall time | Runner minutes |
-| --- | --- | --- | ---: | ---: |
-| 45012482422 | 26db565b | E2E | 14m52s | 14.87 |
-| 46419648625 | eb20a2b6 | E2E | 21m41s | 21.68 |
-| 46758345186 | b8adacbf | E2E | 27m29s | 27.48 |
-| 46772450977 | df2432b0 | CI | 8m06s | 16.38 |
-| 46772451157 | df2432b0 | Integration | 7m54s | 7.90 |
-| 46854270447 | 14eb987d | CI | 4m34s | 14.60 |
-
-In E2E run 46758345186 the Supabase step took 1m53s, Chromium installation took 23s, the E2E step took 24m26s and post-write RLS probes took 9s. The E2E step includes server preparation, hooks, test execution and teardown.
-
-### Full local baseline
-
-On the prepared local Supabase stack, the full command used a single worker, fresh API and production web processes, zero retries, a timing-only reporter and tracing disabled. Build caches were present. All 360 listed IDs appeared exactly once. Of those, 359 passed and one was skipped because the evidence assistant was disabled. The independent RLS probe passed after teardown.
-
-| Measured interval | Elapsed |
-| --- | ---: |
-| Command start to first case start (build, server readiness and global setup) | 29.1 s |
-| Before hooks, summed across cases | 259.4 s |
-| After hooks, summed across cases | 26.1 s |
-| Playwright reported test durations, summed across cases | 650.1 s |
-| Last case start plus its reported duration to reporter end | 0.4 s |
-| Full command wall time | 15m31s |
-| Hosted runner minutes for this local run | 0 |
-
-Playwright's test durations include some fixture and hook time and exclude the four file-level quota waits. The four before-hook intervals containing those waits measured 61.0 s each. The rows are overlapping observations. The last interval also depends on Playwright's duration accounting and is not an isolated measurement of global teardown.
-
-The selected reporting flow ran both files in one invocation at the same SHA. All 13 reporting-context cases and all three report cases passed. This reporter also recorded hook start times, isolating time in the test bodies.
-
-| Selected run | Startup and global setup | Before hooks | Test bodies between hooks | After hooks | Last hook end to reporter end | Wall time | Hosted runner minutes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reporting context and reports | 25.273 s | 0.910 s | 21.306 s | 0.699 s | 0.221 s | 48 s | 0 |
-
-### Post-merge target evaluation
-
-The owner selected a single manual run of the full serial E2E workflow on merged `main` at `6a195647`. This sample supports the tuning decision for `optimize-test-feedback`. A ten-night median and long-term failure rate were not measured.
-
-On the prepared macOS machine with Node 22.23.5, one invocation of `pnpm exec playwright test e2e/reporting-context.spec.ts e2e/reports.spec.ts` launched the runtime-role API and production web server against the local seeded stack. Timing started immediately before the command. A timing-only reporter recorded the first completed case, and command exit included teardown. All 16 selected cases passed.
-
-| Local measurement | Observed | Target |
-| --- | ---: | ---: |
-| First completed case | 30.484 s | 2 min |
-| Both selected flows complete | 53.040 s | 5 min |
-
-The Ubuntu 24.04 job used Node 22, one Chromium worker and a newly provisioned local Supabase stack. Its report contained the same 360 case IDs across 64 files as the baseline. There were 359 passes, one expected skip and zero retries. The post-write RLS probes passed. The owner-selected sample contains one successful workflow, zero failures and zero cancellations. [Full E2E run 46900884964](https://github.com/tonyaiukco/TonyAI-mono-repo/actions/runs/46900884964)
-
-| Hosted measurement | Observed |
-| --- | ---: |
-| Job start to first E2E step, including 1m32s Supabase setup and 4m58s Chromium installation | 7m23s |
-| Full E2E command, including managed server startup | 14m54s |
-| Post-write RLS probes | 6s |
-| Reporting and job cleanup after RLS | 9s |
-| Elapsed critical path, first job start to last job completion | 22m32s |
-| Total runner time, one job, before billing rounding | 22.53 min |
-| Workflow creation to job completion, including queue | 22m38s |
-
-The job exceeded the 20-minute target by 2m32s in this observation. The owner accepted this result and chose to retain the serial, single-worker CI workflow. This closes the shard evaluation by owner decision. Shard performance was not measured.
 
 ## Choosing a local check
 
@@ -206,13 +136,11 @@ Both `pnpm e2e` and `pnpm exec playwright test` build the API at managed server 
 
 ### Bulk fixtures and API build cost
 
-The four import-quota files ran 24 cases in both the original and reversed order. At the baseline their combined first-to-last case interval was 249.867 s. With disposable principals the same interval was 8.310 s, including fixture costs. The real 429 and the second user's independent file validation both passed. A separate source-edit control counted one API compilation for both E2E entry points, and zero compilations when either refused an occupied API port.
+The import-quota specs use disposable principals, so they never wait for a seed user's quota to refill. Both E2E entry points compile the API once, and not at all when they refuse an occupied API port.
 
 ### Electricity authentication pilot
 
 The self-generation browser cases prepare the seed masterkey's whole-organisation membership once per worker. Each test restores the signed-in cookies, original activity timestamp and tab selection into a fresh context and validates both the API profile and the Auth session. The state stays in memory; the pilot disables traces and video. Login, switching, language, idle-session and tab-isolation specs continue to perform their own sign-ins.
-
-At 29 cases, the original pilot file took 82.0 s from reporter start to end; with prepared authentication it took 70.9 s on the same machine. All 290 assertions issued from the spec file ran in both. Total Playwright expect steps changed from 519 to 384 because form sign-in and membership selection were no longer repeated.
 
 ### HTTP-only API coverage
 
@@ -230,19 +158,6 @@ With the loopback Supabase stack migrated and seeded, run `pnpm e2e:http`. The H
 | subsidiary-contact | 5 |
 
 The regular `pnpm e2e` command includes these cases alongside the cases in the remaining files. Use the full command when the change crosses authentication, calculations, record lifecycle or unclear dependencies. The HTTP profile exercises actual multipart/XLSX ingestion, database-backed audit and isolation, including the independent principal quota.
-
-### Browser matrix review
-
-The electricity, gas and Turkish input review retained all 56 cases in their existing files. No case was moved, so the placement change accounts for zero tests and zero seconds of savings.
-
-| File | Cases | Coverage that requires the existing path |
-| --- | ---: | --- |
-| electricity-self-generation | 29 | Form state through edit, copy, undo, partial uploads, delayed responses, preview and review. The version-refusal case already uses HTTP directly. |
-| natural-gas-energy-bill | 12 | Displayed units, net/gross selection and persisted quantity across imported drafts, copies, corrections and period changes. |
-| data-entry-tr-inputs | 14 | Equipment refill defaults versus explicit choices, language and unit labels, preview-to-save agreement, fuel switches and evidence refusals on author and reviewer screens. |
-| data-entry-turkish | 1 | Locale-specific text entry, language switching and the value actually saved. |
-
-A calculation assertion alone cannot observe a stale selection, a discarded raw input, a mislabeled option or a response applied to the wrong form. No equivalent replacement covering those observations was demonstrated.
 
 ### Annual dashboard and location checks
 

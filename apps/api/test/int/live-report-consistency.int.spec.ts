@@ -137,13 +137,13 @@ async function openVersion(): Promise<string> {
 it('reconciles the gas branch dashboard, emissions and CSV with the masterkey owner selection', async () => {
   const make = async (legalName: string, parentId: string, nodeType: 'company' | 'child_company' | 'sub_holding') =>
     (await owner.subsidiary.create({ data: { legalName, parentId, nodeType, organisationId: t.organisationId, geographyCode: 'UK' } })).id;
-  const gas = await make('Ahlatcı Doğal Gaz', S, 'sub_holding');
-  const enerya = await make('Enerya', gas, 'company');
-  const cedas = await make('ÇEDAŞ', gas, 'company');
-  const denizli = await make('Enerya Denizli', enerya, 'child_company');
-  const kargaz = await make('Kargaz', cedas, 'child_company');
+  const gas = await make('Sınamacı Doğal Gaz', S, 'sub_holding');
+  const ornega = await make('Ornega', gas, 'company');
+  const cagdas = await make('ÇAĞDAŞ', gas, 'company');
+  const guney = await make('Ornega Güney', ornega, 'child_company');
+  const kurgugaz = await make('Kurgugaz', cagdas, 'child_company');
   const viewer = await addMember(owner, t, 'super_admin', { grants: [gas] });
-  const owners = [denizli, kargaz, t.otherSubsidiaryId];
+  const owners = [guney, kurgugaz, t.otherSubsidiaryId];
   await declareReporterBoundary(runtime, await withAccess(admin()), owners.map(subsidiaryId => ({ subsidiaryId, categories: ['Electricity'] })), YEAR);
   for (const [index, id] of owners.entries()) {
     await record('January', ActivityRecordStatus.approved, [10, 20, 70][index]!, { subsidiaryId: id, locationId: null });
@@ -160,7 +160,7 @@ it('reconciles the gas branch dashboard, emissions and CSV with the masterkey ow
       return (data.summary ?? data).totals.total as number;
     };
     expect(await total(viewer)).toBe(30);
-    expect(await total(admin(), denizli) + await total(admin(), kargaz)).toBe(30);
+    expect(await total(admin(), guney) + await total(admin(), kurgugaz)).toBe(30);
     expect(await total(admin())).toBe(100);
   }
 }, 30_000);

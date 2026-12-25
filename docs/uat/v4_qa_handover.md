@@ -1,55 +1,65 @@
-# UAT v4 sprint: QA handover (2026-11-29)
+# QA acceptance checklist
 
-The v4 sprint ([`Pilot_launch_v4.md`](../plan/Pilot_launch_v4.md)) is built and merged: work packages 1–10
-(WP11 was dropped), the fix after WP10 (#371) and a fuel batch's history (#372). This note lists what QA retests
-and accepts on hosted QA, package by package, for the full acceptance test of Mon 11-30. The sources are the v4
-documents in [`docs/uat/v4/`](v4/); the bug numbers are
-[`TonyAI_BUG_Report_v4.md`](v4/TonyAI_BUG_Report_v4.md)'s.
+What QA still has to check by hand on hosted QA for the v4 sprint and the general bulk upload. No result is recorded
+yet. The later rounds (Phase 3 Rounds 3–7, O7) have their own checklists, listed in [`STATUS.md`](../status/STATUS.md).
 
-**Release.** Run every row on the release the owner announces for the handover: the QA deploy of the merge that
-carries this note (the revision after `ci108-1`, which carries #372). A row run on another release is rerun or
-carries an owner-accepted note.
+**This repository is public.** The real files, company names, unit numbers, litres and emission results stay with the
+owner, in QA's list `16_Bulk_Acceptance_Tests.md` (T1–T9) and its addition `16b_Ek_Testler_T10_T11.md`. Never copy them here.
 
-**Before QA starts, measured on `main`:** the whole e2e suite on built servers (see the planning file's entry for
-this handover), CI and Integration green on every merge, and the QA deploy green.
+## How to record a result
 
-## Rules for every row
+- Test the release hosted QA serves ([`STATUS.md`](../status/STATUS.md)) and note its revision.
+- Give every line PASS, FAIL (with a defect report) or N/A (with a reason the owner accepts).
+- Keep screenshots in the owner's private store and write only their reference. Never record a password, token, link or
+  personal data.
+- A difference comes back as a fix; nothing is corrected in the database by hand.
 
-- Fill in **every** row: PASS, FAIL (with a defect report) or N/A (with a reason the owner accepts).
-- A difference QA finds comes back to Claude Code as a fix (v4 §7); it is never patched in the database.
-- **Evidence:** a screenshot or the request's correlation ID, kept in the owner's private store; write only its
-  reference here. Never record passwords, tokens, links, signed URLs or real personal data, here or in a
-  screenshot.
-- The real fuel files and invoices stay **outside the repository** (they carry real company data).
+<a id="row-9-the-real-file-tests"></a>
 
-## What is expected, not a defect
+## 1. The real-file tests (required)
 
-- **UK categories are not calculated:** no UK factor release is loaded, so UK sites show "Not calculated". Never
-  ask for placeholder factors.
-- **Older fuel batches' histories:** a batch submit written before 2026-11-28 (the WP9 and WP10 batches already on
-  QA) shows no variance reason, and its submits are numbered by their order.
-- **The evidence assistant is on** from its first deploy (INC-2.9 §5); approval never waits for it. Switching it
-  off goes through a release only ([runbook 11](../../infra/runbooks/11-qa-hosted.md)).
-- **Self-generation stays as it is** (WP11 dropped, owner 2026-11-24).
+Automated tests use made-up files, so only this round shows that the customer's own files are read correctly. Two later
+changes also wait for it: removing the old template import, and dropping the old fuel tables
+([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)).
 
-## Checklist
+Before the round: every group company exists under Subsidiaries, companies outside the group's control are not in the
+tree, and each package gets at least one evidence file. "As listed" means the exact figure in the owner's list.
 
-| # | Package | What QA checks | Expected | Release | Result | Evidence |
-|---|---|---|---|---|---|---|
-| 1 | WP1 `uat4-quick-fixes` (#355) | BUG-09 (show/hide password), BUG-10 (TonyAI tab title and favicon), BUG-11 (gas basis: gross preselected, its wording), BUG-15 screen part (the entries list anchor), BUG-16 (invoice number and supplier on the form and the review sheet) | Each as its bug describes the fix | | | |
-| 2 | WP2 `uat4-refill-rule` (#356, #358) | BUG-17: a refrigerant or fire-suppression refill above the leak estimate | The engine, the preview and the refill ceiling agree. Specification v2.1 (§2.5 A, GV-9; calc-engine-v2-1-conformance) restored the sum, so the reference vector is 129.60 t again (50 × 0.02 + 35 = 36 kg), not the 126.00 t the BUG report's §5 lists. Retest passed on `ci93-1`; rerun on the handover release | | | |
-| 3 | WP3 `uat4-fire-suppression-entry` (#360) | BUG-12: fire suppression as its own Scope 1 entry; device and gas dropdowns; "dry powder / foam — no greenhouse gas"; g/kg selector defaulting to grams | Priced from the loaded `tr-fire-2026-11` edition. QA also decides Fire Suppression in a new boundary version | | | |
-| 4 | WP4 `uat4-idle-session` (#362) | BUG-13: one hour idle in the web | Signed out after 1 h idle in the web, with no silent resume of the saved session; the hosted Auth inactivity setting (2 h) is the server's backstop | | | |
-| 5 | WP5 `uat4-review-resubmit` (#363) | BUG-15 workflow: open a submitted record as its approver; recall it as its author; resubmit after a change; return with a note | Opening takes it into review and closes recall; "Revised" on a resubmission; the History shows each step and the field's value before → after; the return's wording | | | |
-| 6 | WP6 `inc26-roles-approval-chain` (#364) | INC-2.6 §1, §6 and BUG-14: the four roles; a super_admin over several companies; a standard user limited by category; who approves whose record | The record's approver follows its author's role, with the masterkey as the fallback; a masterkey's own approval is audited `self_approve`; auditors read and never decide | | | |
-| 7 | WP7 `inc26-group-tree` (#365) | INC-2.6 §2, §3, §5: the group tree, node types, controlled and associate companies, consolidation and roll-up | One root per organisation; associates closed to data entry; a super_admin creates child companies under its own and writes its companies' boundary | | | |
-| 8 | WP8 `inc26-central-reporter-onboarding` (#366) | INC-2.6 §4, §7: owning and reporting entity, a central reporter grant, single entry, the masterkey's eight-step wizard | A company user and a central reporter cannot both enter the same company, category and period, overlapping periods included (#371); the wizard completes. **Owner step:** readback 2 (which of the three carried-over accounts become central reporters) | | | |
-| 9 | WP9 `inc28-fuel-bulk` (#367, #368) | INC-2.8: **A1–A15 with the real files** (the 8 Shell exports, the Petrol Ofisi `SatisListesi`, the tanker file) | Each acceptance test of the handoff index §4 passes; header rows, sheet names, cell types and figures read as the files hold them | | | |
-| 10 | WP10 `inc29-evidence-assistant` (#369, #370) | INC-2.9 §4–§5, INC-2.8 §7: **the reader's gate with the real invoices** (4 OZK and 23 Duman invoices, and a shared invoice such as `OZK2025000011923`) | The panel beside the batch shows the invoice's reading and one of the three soft states; the period-shift and shared-invoice rules; a multi-invoice PDF splits. Approval never waits for it | | | |
-| 11 | #372 fuel batch history | Open a batch from the review queue as its approver and as its author; press History | Every step of the batch, the return's reason, a declaration's change before → after, a file by its name; a standard user reads only a batch they formed | | | |
-| 12 | #371 single entry over overlapping periods | A company user's month and a central reporter's quarter or year of the same company and category | The second entry is refused ("…or a period overlapping it"). The pre-pilot read answered `"pairs": 0` on `ci107-1` (owner, 2026-11-28) | | | |
+| # | File | Expected | Result |
+|---|---|---|---|
+| T1 | The Petrol Ofisi sales list | The six columns are suggested; no row is refused; the product names become diesel and petrol; units without a plate are asked for their usage once; the companies outside the group are out of scope; one package per company. Rows and litres as listed | |
+| T2 | The first Shell export | One package, all on-road. Rows and litres per fuel as listed | |
+| T3 | The other Shell exports | The column choices are remembered and nothing is asked again. Totals as listed | |
+| T4 | The Petrol Ofisi tanker purchases | A unit number is entered for the file, then its usage, fuel and year once. The last row, the total, is not taken. One package, rows and litres as listed | |
+| T5 | T1's file again | Refused with "This file was uploaded before and adds no new row" | |
+| T6 | A hand-made file with other column names, another order and extra columns | Columns are chosen from the lists; a second file with the same headers asks nothing | |
+| T7 | A file with AdBlue and motor oil rows | Those rows are "Not fuel", count for nothing and are shown apart in the preview | |
+| T8 | A package without evidence | It cannot be sent. One PDF attached to two packages opens for both approvers | |
+| T9 | The Electricity page | No bulk upload | |
+| T10 | The emissions of T1 and T2 | As listed | |
+| T11 | T4's file before the fuel, usage and year are answered | No figure is shown and nothing can be sent | |
+
+## 2. One walk through the screens (short)
+
+Automated browser or API tests cover these. One pass by a person on hosted QA is enough.
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| S1 | Sign-in | Registration and sign-in are separate screens; the password can be shown; after one idle hour the person signs in again | |
+| S2 | Natural gas in kWh, Türkiye | The invoice's gross kWh is preselected and the net figure is shown; 1,000 kWh gross gives 0.1822 t | |
+| S3 | Fire suppression | Device and gas are separate lists; dry powder or foam gives 0; the amount starts in grams | |
+| S4 | Data Entry | A control at the top goes to the entries list; the invoice number and supplier are optional and reach the review sheet | |
+| S5 | Submit, recall, return, submit again | Opening a record for review closes recall; a second submission reads "Revised"; History shows each step with the value before and after | |
+| S6 | Who approves | A standard user's record goes to the company's super_admin, or to the nearest company above that has one, or else to the masterkey; a super_admin's record goes to the masterkey; an auditor only reads | |
+| S7 | A central reporter and a company user, same company, category and overlapping period | The second entry is refused | |
+| S8 | A package's History, as its approver and as its author | Every step, the reason of a return and the file names are shown | |
+
+## 3. Waiting: the invoice reader
+
+The evidence assistant is off ([D-20261201-08](../decisions/log/2026-12.md#d-20261201-08)). When a release switches it on
+([runbook 11](../../infra/runbooks/11-qa-hosted.md)), QA first runs it on the owner's 27 real invoices and one shared
+invoice. The expected figures are restated before that, because the old ones were per provider package, which is no longer formed.
 
 ## Sign-off
 
-QA's approval of the full acceptance test is recorded in the planning file by Claude Code, with the release, the
-date and the rows that failed or were accepted as N/A.
+Claude Code records QA's result in [`releases.md`](../status/releases.md): the release, the date, and the lines that failed or were N/A.

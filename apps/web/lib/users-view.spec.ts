@@ -122,8 +122,8 @@ describe('canResend', () => {
 
 describe('The users list states each account\'s access', () => {
   const names = new Map([
-    ['den', 'Denizli Dağıtım'],
-    ['cor', 'Çorum Dağıtım'],
+    ['den', 'Güney Dağıtım'],
+    ['cor', 'Çankırı Dağıtım'],
     ['ank', 'Ankara Dağıtım'],
     ['izm', 'İzmir Dağıtım'],
     ['bur', 'Bursa Dağıtım'],
@@ -133,9 +133,9 @@ describe('The users list states each account\'s access', () => {
     const row = member({ role: 'super_admin', access: ['izm', 'den', 'cor', 'bur', 'ank'].map((id) => grant(id)) });
     expect(accessSummary(row, names, 'tr-TR')).toEqual({
       key: 'named',
-      names: ['Ankara Dağıtım', 'Bursa Dağıtım', 'Çorum Dağıtım'],
+      names: ['Ankara Dağıtım', 'Bursa Dağıtım', 'Çankırı Dağıtım'],
       overflow: 2,
-      all: ['Ankara Dağıtım', 'Bursa Dağıtım', 'Çorum Dağıtım', 'Denizli Dağıtım', 'İzmir Dağıtım'],
+      all: ['Ankara Dağıtım', 'Bursa Dağıtım', 'Çankırı Dağıtım', 'Güney Dağıtım', 'İzmir Dağıtım'],
       grant: null,
     });
     expect(en('accessMore', { count: '2' })).toBe('+2 more');
@@ -164,7 +164,7 @@ describe('The users list states each account\'s access', () => {
 
   it('counts a grant whose subsidiary is not loaded instead of showing its id', () => {
     const summary = accessSummary(member({ access: [grant('den'), grant('unknown-id')] }), names, 'tr-TR');
-    expect(summary).toEqual({ key: 'named', names: ['Denizli Dağıtım'], overflow: 1, all: ['Denizli Dağıtım'], grant: null });
+    expect(summary).toEqual({ key: 'named', names: ['Güney Dağıtım'], overflow: 1, all: ['Güney Dağıtım'], grant: null });
     expect(JSON.stringify(summary)).not.toContain('unknown-id');
   });
 });

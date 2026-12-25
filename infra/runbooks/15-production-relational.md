@@ -1,5 +1,11 @@
 # Production relational transfer
 
+**Completed.** The one copy of QA's data into production is done and accepted; QA is never copied
+again. This stays as the contract of that transfer and the reference for the owner history
+migration, whose tests read it. **The hold is still on.** `infra/config/production-settings.json` has `"storage_cleanup_hold": true`. The
+eleven due deletions below are still waiting for the owner:
+[runbook 17](17-production-deploy.md#the-storage-cleanup-hold).
+
 ## First-copy exceptions
 
 The [approved first copy](14-production-release.md#first-copy-of-the-accepted-qa-release)
@@ -394,7 +400,6 @@ or audit events. Never split the statement into batches.
 | `public.user_subsidiary_access` | `guard_archived_tenant_write` | Archived tenant with deferred timestamp | Proven safe in rehearsal | `test_migrated_restore` |
 | `public.user_subsidiary_access` | `user_subsidiary_access_assignable` | Ineligible company grant | `user_subsidiary_access_assignable` | `test_unassignable_grant_refusal` |
 | `public.user_subsidiary_access` | `user_subsidiary_access_role_holder` | Role conflict or missing masterkey | `user_subsidiary_access_role_holder` | `test_additional_insert_guards` |
-
 
 ## Local rehearsal
 

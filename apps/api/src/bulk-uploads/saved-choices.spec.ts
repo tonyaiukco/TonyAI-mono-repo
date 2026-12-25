@@ -25,7 +25,7 @@ const plan = {
       ['ultimate', BULK_SKIP_ANSWER],
       ['kahve', BULK_NOT_FUEL],
     ]),
-    usages: new Map<string, unknown>([['01006128', 'off_road']]),
+    usages: new Map<string, unknown>([['01000001', 'off_road']]),
   },
 } as unknown as Plan;
 
@@ -49,13 +49,13 @@ const keysOf = (rows: ReturnType<typeof choicesToSave>) => rows.map((r) => `${r.
 describe('choicesToSave', () => {
   it("saves a manager's every answer", () => {
     expect(keysOf(choicesToSave(plan, input(true)))).toEqual(
-      ['column_set:hash', 'entity:delta', 'entity:depo', 'entity:epsilon', 'usage:01006128', 'value:kahve', 'value:ultimate', 'value:vpower'].sort(),
+      ['column_set:hash', 'entity:delta', 'entity:depo', 'entity:epsilon', 'usage:01000001', 'value:kahve', 'value:ultimate', 'value:vpower'].sort(),
     );
   });
 
   it("saves another uploader's assignments only: never out of scope, skip or not fuel", () => {
     const rows = choicesToSave(plan, input(false));
-    expect(keysOf(rows)).toEqual(['column_set:hash', 'entity:delta', 'entity:depo', 'usage:01006128', 'value:vpower'].sort());
+    expect(keysOf(rows)).toEqual(['column_set:hash', 'entity:delta', 'entity:depo', 'usage:01000001', 'value:vpower'].sort());
     expect(rows.find((r) => r.foldedKey === 'depo')).toMatchObject({ subsidiaryId: A, locationId: LOC });
     expect(rows.some((r) => r.value === BULK_OUT_OF_SCOPE || r.value === BULK_SKIP_ANSWER || r.value === BULK_NOT_FUEL)).toBe(false);
   });

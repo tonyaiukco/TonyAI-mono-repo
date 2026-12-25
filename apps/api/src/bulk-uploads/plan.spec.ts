@@ -139,28 +139,28 @@ describe('planRows — reasons per skipped row', () => {
 
   it('asks a unit number\'s usage once, takes a saved one, and lets the preview change a road plate\'s', () => {
     const table = [
-      ['Alpha', '01006128', 'Motorin', '10', '01.01.2025', '1'],
-      ['Alpha', '01006128', 'Motorin', '11', '02.01.2025', '2'],
+      ['Alpha', '01000001', 'Motorin', '10', '01.01.2025', '1'],
+      ['Alpha', '01000001', 'Motorin', '11', '02.01.2025', '2'],
       ['Alpha', '06 ABC 123', 'Motorin', '12', '03.01.2025', '3'],
     ];
     const asked = plan(table);
     expect(reasons(asked.plan)).toEqual(['ask', 'ask', 'send']);
     expect(asked.summary.unanswered.usages).toBe(1);
-    const saved = plan(table, { saved: { entities: new Map(), fuels: new Map(), usages: new Map([['01006128', 'off_road']]) } });
+    const saved = plan(table, { saved: { entities: new Map(), fuels: new Map(), usages: new Map([['01000001', 'off_road']]) } });
     expect(saved.plan.rows.map((r) => r.fields.usage)).toEqual(['off_road', 'off_road', 'on_road']);
     const changed = plan(table, {
-      answers: { ...NO_ANSWERS, usages: new Map<string, 'on_road' | 'off_road'>([['01006128', 'off_road'], ['06ABC123', 'off_road']]) },
+      answers: { ...NO_ANSWERS, usages: new Map<string, 'on_road' | 'off_road'>([['01000001', 'off_road'], ['06ABC123', 'off_road']]) },
     });
     expect(changed.plan.rows.map((r) => r.fields.usage)).toEqual(['off_road', 'off_road', 'off_road']);
     // Only the unit number's answer is saved; the plate's change is this upload's.
-    expect([...changed.plan.applied.usages]).toEqual([['01006128', 'off_road']]);
+    expect([...changed.plan.applied.usages]).toEqual([['01000001', 'off_road']]);
   });
 
   it('keeps a saved usage over an answer given now: a saved unit number changes only on the saved mappings screen (qa review F5, L1)', () => {
-    const table = [['Alpha', '01006128', 'Motorin', '10', '01.01.2025', '1']];
+    const table = [['Alpha', '01000001', 'Motorin', '10', '01.01.2025', '1']];
     const p = plan(table, {
-      saved: { entities: new Map(), fuels: new Map(), usages: new Map([['01006128', 'off_road']]) },
-      answers: { ...NO_ANSWERS, usages: new Map<string, 'on_road' | 'off_road'>([['01006128', 'on_road']]) },
+      saved: { entities: new Map(), fuels: new Map(), usages: new Map([['01000001', 'off_road']]) },
+      answers: { ...NO_ANSWERS, usages: new Map<string, 'on_road' | 'off_road'>([['01000001', 'on_road']]) },
     });
     expect(p.plan.rows[0]!.fields.usage).toBe('off_road');
     expect([...p.plan.applied.usages]).toEqual([]);
@@ -193,17 +193,17 @@ describe('planRows — reasons per skipped row', () => {
       ],
       {
         columns: { entity: 1, fuel: 2, quantity: 3 },
-        fileValues: { plate: 'DEPO-OTOMOTİV', period: { kind: 'annual', year: 2025 } },
-        answers: { ...NO_ANSWERS, usages: new Map([['DEPOOTOMOTIV', 'off_road']]) },
+        fileValues: { plate: 'DEPO-SERVİS', period: { kind: 'annual', year: 2025 } },
+        answers: { ...NO_ANSWERS, usages: new Map([['DEPOSERVIS', 'off_road']]) },
       },
     );
     expect(reasons(p)).toEqual(['send', 'send']);
-    expect(p.rows[0]).toMatchObject({ period: { kind: 'annual', year: 2025 }, fields: { plate: 'DEPOOTOMOTIV', usage: 'off_road' } });
+    expect(p.rows[0]).toMatchObject({ period: { kind: 'annual', year: 2025 }, fields: { plate: 'DEPOSERVIS', usage: 'off_road' } });
   });
 
   it('refuses LPG off-road as not valid for the category', () => {
-    const { plan: p } = plan([['Alpha', '01006128', 'LPG', '10', '01.01.2025', '1']], {
-      answers: { ...NO_ANSWERS, usages: new Map([['01006128', 'off_road']]) },
+    const { plan: p } = plan([['Alpha', '01000001', 'LPG', '10', '01.01.2025', '1']], {
+      answers: { ...NO_ANSWERS, usages: new Map([['01000001', 'off_road']]) },
     });
     expect(reasons(p)).toEqual(['not_valid_for_category']);
   });

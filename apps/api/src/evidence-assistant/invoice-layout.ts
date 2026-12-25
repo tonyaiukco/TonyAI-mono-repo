@@ -27,7 +27,7 @@ export function isInvoiceSeries(value: string): value is EvidenceInvoiceSeries {
 
 /**
  * An e-invoice number as GİB numbers it: three characters (the series), the
- * year and nine digits — `OZK2025000011923`, INC-2.9 §7's example.
+ * year and nine digits — `OZK2025000000123`, INC-2.9 §7's example.
  */
 export const INVOICE_NUMBER = /^([A-Z0-9]{3})(\d{13})$/;
 

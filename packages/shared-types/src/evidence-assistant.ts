@@ -25,7 +25,7 @@ export type EvidenceAssistantLineState = (typeof EVIDENCE_ASSISTANT_LINE_STATES)
 
 /**
  * The two invoice series the reader knows (C10): `OZK…` Petrol Ofisi card
- * invoices and `DAU…` Duman invoices for Shell — decision 5's "two known
+ * invoices and `DAU…` dealer invoices for Shell — decision 5's "two known
  * layouts". The API's `invoice-layout.ts` reads by this list; anything else is
  * `unknown_series`.
  */

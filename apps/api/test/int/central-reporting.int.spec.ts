@@ -1174,7 +1174,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
     it('selects a grandparent and falls back when its last reviewer becomes disabled', async () => {
       const leaf = await owner.subsidiary.create({ data: {
         organisationId: tenant.organisationId, parentId: T(), nodeType: 'child_company',
-        legalName: 'Enerya Denizli', geographyCode: 'TR',
+        legalName: 'Ornega Güney', geographyCode: 'TR',
       } });
       const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [leaf.id], categories: ['Electricity'] });
       await addMember(owner, tenant, UserRole.super_admin, { grants: [T()], invitation: 'pending' });

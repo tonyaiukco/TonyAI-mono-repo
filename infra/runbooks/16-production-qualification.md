@@ -1,5 +1,34 @@
 # Qualify a restricted production release
 
+**Completed** for production's opening. The checks stay for building a new production environment.
+Two parts serve today's production: [containing an incident](#contain-an-incident) and the
+[containment probes](#production-only-containment-checks), which were waived for the opening and
+have not been run there.
+
+## Contain an incident
+
+There is no image rollback helper for production. To stop access while a fix is prepared:
+
+1. Restrict ingress of both production apps to the operator's address in the Azure portal, and
+   verify the refusal on the generated and the custom hosts from another address.
+2. Turn off email login in production's Supabase project. Restricting the apps does not protect
+   direct access to Supabase.
+3. End the sessions of the affected accounts, or of everyone, in Supabase Auth. Turning off email
+   login stops new sign-ins only. An access token already issued keeps working against Supabase
+   for up to one hour. If a key or a secret leaked, rotate it ([runbook 05](05-rotation.md)).
+4. Stop dispatch and retries, then inspect sessions, queued sends and production writes. Keep
+   secrets, receipts and logs intact.
+5. Fix forward. Never reinitialise production, replay or redirect to QA, or reuse QA's
+   credentials. Do not run `supabase_setup.py --reconcile-auth-only` while access is stopped: its
+   policy turns email login on again.
+
+[Deploy Production](17-production-deploy.md#what-the-run-checks) refuses apps that are restricted by
+address, and it checks this after the approval. To keep the faulty release closed for as long as
+possible: start the run, wait for the approval prompt, lift the restriction, approve at once, and
+verify the new release. Turn email login back on last. Reopening is the owner's decision.
+
+## Scope and handling
+
 For the [approved first copy](14-production-release.md#first-copy-of-the-accepted-qa-release),
 use the bound DNS and Auth checks below. The owner waived the rehearsals,
 synthetic production probes, restore drill, monitoring and general
@@ -21,18 +50,10 @@ By owner decision, all QA accounts with their existing passwords and all
 
 ## Disposable provider check
 
-`test_restricted_provider` runs GoTrue v2.197.0 with signup disabled, no
-Send Email Hook and an isolated SMTP sink. With the target email provider
-disabled, direct password, signup, OTP, magic link, recovery and resend
-requests failed. The test observed no session, refresh token, one-time token,
-flow state or SMTP connection. With email enabled on the same synthetic
-database and signup still disabled, password login succeeded and an explicit
-recovery reached the sink once. The source kept its normal email setting.
-
-This test uses separate processes. It cannot prove managed settings, an
-in-place hosted transition, propagation to every instance or revocation of
-existing sessions. Verify the actual provider version, clean destination,
-managed and public policy and restricted access before any copy.
+`test_restricted_provider` runs the pinned GoTrue version with signup disabled against an isolated
+SMTP sink. It proves that a disabled email provider refuses every sign-in and mail flow, and that
+enabling it restores password login and one explicit recovery. It cannot prove managed settings,
+propagation or revocation of existing sessions: verify those on the live project.
 
 ## DNS, managed certificates and origins
 
@@ -337,8 +358,5 @@ attempt, missing evidence, failed delivery control or change to QA.
   disposition of every QA test account. A failed check keeps access closed.
   `require_qualification` also requires a separate customer opening decision.
   Passing this local check makes no cloud change.
-- On the first failed release keep both origins restricted and retain evidence.
-  There is no image rollback helper. Use a forward fix or contain the
-  incident in the console by restricting ingress and turning off email
-  login. Never reinitialise production, replay QA, redirect to QA or reuse
-  QA credentials.
+- On the first failed release keep both origins restricted, retain evidence and
+  [contain the incident](#contain-an-incident).

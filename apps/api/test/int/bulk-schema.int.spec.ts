@@ -125,7 +125,7 @@ async function fuelImport(organisationId = tenant.organisationId, source = 'petr
 async function batch(
   subsidiaryId: string,
   fuelAccountId: string,
-  invoiceRef = 'OZK2025000011923',
+  invoiceRef = 'OZK2025000000123',
   sequence = 1,
   organisationId = tenant.organisationId,
 ) {
@@ -163,7 +163,7 @@ function rowData(
     transactionAt: new Date('2025-03-14T10:00:00Z'),
     year: 2025,
     month: 3,
-    invoiceRef: 'OZK2025000011923',
+    invoiceRef: 'OZK2025000000123',
     fileRow: 2,
     state: 'ready',
     subsidiaryId: tenant.subsidiaryId,
@@ -477,9 +477,9 @@ describe('the CHECKs and keys of each table (D1, D4, D8)', () => {
   });
 
   it('keeps one account per code: a later name replaces the shown one, the mapping stays', async () => {
-    const acc = await account(tenant.subsidiaryId, '120.01.1675');
+    const acc = await account(tenant.subsidiaryId, '120.01.0001');
     expect(
-      await refused(runtime.fuelAccount.create({ data: accountData({ code: '120.01.1675', name: 'Another fleet name' }) })),
+      await refused(runtime.fuelAccount.create({ data: accountData({ code: '120.01.0001', name: 'Another fleet name' }) })),
     ).toMatchObject({ state: '23505' });
     const renamed = await runtime.fuelAccount.update({ where: { id: acc.id }, data: { name: 'Another fleet name' } });
     expect(renamed).toMatchObject({
@@ -490,7 +490,7 @@ describe('the CHECKs and keys of each table (D1, D4, D8)', () => {
     });
     expect(renamed.confirmedAt).toEqual(acc.confirmedAt);
     // Its source and code never change.
-    expect(await refused(runtime.fuelAccount.update({ where: { id: acc.id }, data: { code: '120.01.1676' } }))).toMatchObject({
+    expect(await refused(runtime.fuelAccount.update({ where: { id: acc.id }, data: { code: '120.01.0002' } }))).toMatchObject({
       state: '42501',
     });
   });

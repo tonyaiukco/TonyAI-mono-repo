@@ -1,7 +1,5 @@
 # TonyAI: API reporting context
 
-> Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`); the text is unchanged except where a later change says so (the year pickers, 2026-11-06).
-
 ## Reporting context contract (LP3-02)
 
 **PR A published the shared contract; the context summary, tracking-matrix,
@@ -99,9 +97,7 @@ selection on screen when it completes, not the one it started in; and the
 dashboard's subsidiary drawer closes on a new selection, its row always read
 from the matrix on screen. Data Entry deep links read their year by the same rule; an invalid one
 refuses the whole link with a visible message and applies none of it (the form
-keeps its own defaults). The legacy annual clients (`reportMeta`,
-`downloadReport`, `trackingMatrix`, `intensity`) are `@deprecated`; no screen
-calls them.
+keeps its own defaults). Screens export through `downloadReportingReport` alone.
 
 **Bounds (follow-ups (19), (15)).** The context DTO's `subsidiaryId` must have the
 id shape (`UUID_SHAPE`, not lowercased: the acknowledgement echoes it verbatim,

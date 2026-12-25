@@ -5,7 +5,7 @@
 ## Hosted QA
 
 - **No personnel on QA.** `platform_staff` is empty after the migration, writable by the database owner only, and no seed, CLI or runbook adds a row. Until the owner adds one, the staff organisation screen is unreachable on QA and QA cannot retest item 45's staff half. A runbook step (owner-run, read back after) would make this repeatable for the pilot.
-- **The test organisation (item 45.6).** "AHLATCİ HOLDİNG AS" stays on QA until the owner deletes it: through the staff screen once a personnel row exists, with its verified UUID and a fresh deletion preview; the deletion is written to the platform history.
+- **The test organisation (item 45.6).** The test organisation that carries the customer's group name (written here as "EXAMPLE HOLDING") stays on QA until the owner deletes it: through the staff screen once a personnel row exists, with its verified UUID and a fresh deletion preview; the deletion is written to the platform history.
 
 ## Deferred in #448's description
 

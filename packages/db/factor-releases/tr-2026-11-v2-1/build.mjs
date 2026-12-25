@@ -1,7 +1,8 @@
 // calc-engine-v2-1-conformance, task 1.4 (design decision 2): the IPCC erratum
 // of the TR factor package, from the reviewer's calculation specification v2.1
-// (TONY-CALC-ENGINE-SPEC-V2.1, 26 November 2026), committed unchanged in
-// Turkish at docs/uat/v4/ as the original these rows cite (owner, 2026-11-29).
+// (TONY-CALC-ENGINE-SPEC-V2.1, 26 November 2026), the source these
+// rows cite (owner, 2026-11-29). The document left the repository on 2026-12-25
+// (D-20261225-10); docs/README.md, "Removed documents", says what holds it now.
 //
 // It supersedes the TR package's IPCC release (edition
 // TONYAI-EF-TR-UK-2026.11-AR6-SEALED, ordinal 1) and is IPCC ordinal 4: the
@@ -38,6 +39,7 @@ const REVIEWED_ON = '2026-11-29';
 const REVIEWED_BY = 'TonyAI Sustainability Team';
 const YEARS = [2024, 2025, 2026];
 
+/** Stored in sealed rows, so it stays as written although the file is gone. */
 export const SPEC_PATH = 'docs/uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md';
 export const SPEC = `specification TONY-CALC-ENGINE-SPEC-V2.1 (${SPEC_PATH})`;
 
@@ -54,7 +56,7 @@ export const ADDED = [
   { type: 'R-123', gwp: 77.0, label: 'R-123 (HCFC-123)', written: 'R-123' },
 ];
 
-/** §1 row 4 and §2.4: the default profile, Aksaray's values in the earlier package. */
+/** §1 row 4 and §2.4: the default profile, one company's values in the earlier package. */
 export const DEFAULT_COMPOSITION = { density: 0.7409, methaneShare: 0.92 };
 
 const fmt = (n) => String(n);

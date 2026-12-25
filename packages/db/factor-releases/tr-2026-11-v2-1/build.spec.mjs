@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -122,12 +122,11 @@ describe('the TR package erratum of specification v2.1 (task 1.4)', () => {
     expect(total(erratum, 'Mobile Combustion', 'on_road_diesel').source).not.toContain('V2.1');
   });
 
-  it('cites a specification that is in the repository, unchanged in Turkish', () => {
-    const path = resolve(__dirname, '../../../..', SPEC_PATH);
-    expect(existsSync(path)).toBe(true);
-    const text = readFileSync(path, 'utf8');
-    expect(text).toContain('TONY-CALC-ENGINE-SPEC-V2.1');
-    expect(text).toContain('R-134yf');
+  it('cites a specification that the documentation index still resolves, now that the file is removed', () => {
+    const index = readFileSync(resolve(__dirname, '../../../..', 'docs/README.md'), 'utf8');
+    const row = index.split('\n').find((l) => l.startsWith(`| \`${SPEC_PATH.replace(/^docs\//, '')}\``));
+    expect(row).toContain('TONY-CALC-ENGINE-SPEC-V2.1');
+    expect(row).toContain('calculation_logic.md');
   });
 });
 

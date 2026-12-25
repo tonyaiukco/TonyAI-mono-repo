@@ -3,55 +3,37 @@
 **Application Area:** Data Entry, API Validation, Quality Assurance
 
 ## 1. Purpose
-This document defines the rules used to protect data integrity across TonyAI.
-
-It covers:
-- hard validation rules
-- anomaly detection logic
-- boundary checks
-- metadata requirements
-- quality related audit responses
-
-These rules apply across frontend and backend workflows.
+The rules that protect data integrity in activity records: validation, anomaly detection and boundary checks. The API enforces every one of them; the web app mirrors them so the author hears of a problem early.
 
 ---
 
 ## 2. Validation Levels
 
-Validation should be applied at two levels.
-
 ### 2.1 Draft Save Validation
-Draft save should allow incomplete records, but still enforce minimum structural integrity.
+A draft is saved without evidence or a variance reason, but never malformed: the API validates its body, period, unit and category inputs.
 
-Minimum checks for draft save:
-- numeric fields must be valid if entered
-- startDate and endDate must be valid if entered
-- unit must belong to the selected category if entered
-- no malformed payloads
 
 ### 2.2 Submit Validation
-Submit validation must enforce full completion rules before a record can enter review.
-
-Submit checks include:
-- required fields complete
-- valid date range
-- valid unit for category
-- required evidence attached where configured
-- required anomaly comment present if anomaly is triggered
+Before a record enters review the API also checks that:
+- the period is open and the caller is the record's author
+- required evidence is attached
+- the anomaly verdict, recomputed at that moment, is clear or carries a variance reason
 
 ---
 
 ## 3. Hard Validation Rules
 
-| Field | Validation Rule | Error Message |
-| :--- | :--- | :--- |
-| Reporting Period | Must align with the selected `reportingYear` | `Period falls outside the selected reporting year.` |
-| Activity Value | Must be a positive numeric value | `Please enter a valid positive number.` |
-| Unit Selector | Must match the allowed unit group for the selected `categoryKey` | `Invalid unit for this category.` |
-| Evidence | Required if `categoryConfig.requiresEvidence === true` on submit | `Supporting evidence is required for this category.` |
-| Date Alignment | `endDate` must be equal to or later than `startDate` | `End date cannot be before start date.` |
+Refusals carry a stable code; the wording is the web app's (`apps/web/messages/*/errors.json`).
+
+| Field | Rule |
+| :--- | :--- |
+| Reporting period | One canonical period value of the chosen granularity and year. A record holds a period, not a start and an end date. |
+| Activity value | A number from 0 up to `ACTIVITY_VALUE_MAX`. |
+| Unit | One the category accepts for the site's geography. |
+| Evidence | Required on submit for the categories listed in [`data_entry_page.md`](data_entry_page.md) §6. |
 
 ---
+
 
 ## 4. Anomaly Detection Logic
 
@@ -196,98 +178,49 @@ verdict kept from before the short-history check. A first-period **ceiling
 flag** turns the cell amber and is not counted as not evaluated. A **flag** on limited history turns the cell amber and
 raises the dashboard alert exactly as a full-history flag does.
 
-#### Deviation from the original specification (deliberate, 2026-07-08 / 2026-08-27)
-The key above is **not** the one this document carried until 2026-08-27, which
-named `organisationId` and `subCategoryKey` and said nothing about location or
-granularity. What changed and why:
-
-- **`organisationId` and `subCategoryKey` are gone** — neither corresponds to a
-  column on `activity_records`. A subsidiary implies its organisation, and the
-  sub-category dimension arrives with the Scope-3 factor model (WP11); the
-  baseline key must gain it then.
-- **`locationId` was added.** Comparing a site meter against a whole-company
-  roll-up flags a change of **scope** as a change of consumption. It is what
-  stops a re-attribution — the same energy, reported at a site instead of at the
-  company — from raising a false anomaly. The cost is stated plainly: a series
-  whose attribution changes hands **restarts its run-up**, so the months after
-  the change sit on a short window and are not evaluated. `pnpm anomaly:probe`
-  is what makes those months visible instead of silent.
-- **`reportingPeriod` was added** — an ordinal is only comparable within one
-  granularity, so a quarter must never seed a month's baseline.
-- **"the previous 3" was enforced as exactly three from 2026-08-27 to
-  2026-11-11.** Before that the implementation accepted a single prior with
-  nothing recording that it had, so the gate could degrade from a three-period
-  average to one month against one month unseen. The strict reading fixed the
-  silence at the cost of the check: a first-year business, a quarterly reporter
-  until its fourth quarter and an annual category until its fourth year were
-  never evaluated (UAT round 2, BUG-R2-07). Since 2026-11-11 one or two periods
-  are evaluated again, as *limited history*, and the count that was missing in
-  the first version is what every surface now states.
+#### Why the key holds these fields
+- **`locationId`**: comparing a site meter against a whole-company roll-up would
+  flag a change of **scope** as a change of consumption. The cost: a series whose
+  attribution changes **restarts its history**, and `pnpm anomaly:probe` makes
+  those periods visible.
+- **`reportingPeriod`**: an ordinal is only comparable within one granularity, so a
+  quarter never seeds a month's baseline.
 
 ### 4.2 Trigger Threshold
 An anomaly is triggered when the current calculated result differs by more than 50 percent from the rolling average baseline.
 
 ### 4.3 System Response
-If anomaly is triggered:
+If an anomaly is triggered:
 
-1. the relevant input area and calculation card receive warning styling
-2. warning banner is shown:
-   `This value deviates significantly from historical average. Please verify.`
-3. `varianceComment` becomes mandatory before submit
-4. submit action remains disabled until comment is entered
-5. payload includes `anomalyFlag: true`
+1. the form shows a warning: `This value deviates significantly from historical average. Please verify.`, with the average it was compared with
+2. the Reason for Variance (`varianceReason`) becomes mandatory before submit
+3. the API computes and stores `anomalyFlag` itself; a client never sends it
 
 ---
 
 ## 5. Unit Normalization and Boundary Checks
 
 ### 5.1 Boundary Checks
-The system should support configurable upper bound thresholds by category and entity type.
-
-Example use:
-- unusually large electricity value for a small office
-- unusually large fuel consumption for a small fleet
-- unrealistic travel distance in one reporting period
-
-Prototype implementations may use demo thresholds. Production should use configurable thresholds.
+The one upper bound is the fixed typo ceiling per category and unit (§4.1). Thresholds configurable by category and entity type do not exist.
 
 ### 5.2 Unit Change Safety
-If a user changes the selected unit:
-- the calculation preview must refresh immediately
-- the UI must clearly prevent stale result display
-- conversion behaviour must be consistent with category logic
+If a user changes the selected unit, the calculation preview refreshes and never shows the previous unit's result.
 
 ---
 
-## 6. Metadata and Traceability Checks
+## 6. Checks at Approval
 
-Before a record reaches `approved` status, it must pass metadata checks.
-
-### Required Checks
-- record has `userId` or `createdBy`
-- record has timestamp fields
-- record has factor traceability fields
-- approve recomputes the figure from the current library and refuses a mismatch (`calculation_stale`) or, for a category that requires evidence, a missing evidence file (`approval_evidence_missing`)
+Approve recomputes the figure from the current library and refuses a mismatch (`calculation_stale`) or, for a category that requires evidence, a missing evidence file (`approval_evidence_missing`).
 
 ---
 
-## 7. Audit Quality Rules
+## 7. Rejection
 
-If a record is rejected during audit or review due to validation or quality concerns:
-
-- set `status = rejected`
-- store rejection reason
-- store validation or quality rule reference where possible
-- the record returns to its author with the note; email notifications follow the pilot
-
-### Example Notification
-`Revision required: your submitted record did not meet validation or evidence requirements.`
+A reviewer who doubts a record rejects it with a mandatory reason. The record returns to its author with that note; no email is sent.
 
 ---
 
 ## 8. Notes for Development
-- draft save and submit validation should not be treated as the same thing
-- anomaly detection is warning based, not automatic rejection
-- boundary checks should be configurable rather than hardcoded where possible
-- validation logic must exist in both frontend and backend layers
-- backend validation remains the final enforcement layer
+- draft save and submit validation are not the same thing
+- anomaly detection is a warning, never an automatic rejection
+- validation logic exists in both layers, and the backend is the final enforcement layer
