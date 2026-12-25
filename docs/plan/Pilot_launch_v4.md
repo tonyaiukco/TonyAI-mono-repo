@@ -5,7 +5,7 @@
 > **Archive (2026-12-25, [D-20261225-05](../decisions/log/2026-12.md#d-20261225-05)).** Every package is merged. Only QA's acceptance is open, tracked in [`STATUS.md`](../status/STATUS.md) and LP4-08; the text below is the plan as it stood.
 
 This file was the working plan for one sprint: the UAT round 4 bug list and the four increment specs under
-[`docs/uat/v4/`](../uat/v4). It exists on the owner's instruction (2026-11-24). Status lives in
+`docs/uat/v4/` (since removed, see [Removed documents](../README.md#removed-documents)). It exists on the owner's instruction (2026-11-24). Status lives in
 [`docs/status/STATUS.md`](../status/STATUS.md), the sprint's card is LP4-08 in [`backlog.md`](backlog.md) and
 decisions are indexed in [`docs/decisions/README.md`](../decisions/README.md); history before 2026-11-30 is in the
 tag `planning-file-final`.
@@ -202,7 +202,7 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 11-30 acceptance test is [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 
 **After the handover (11-29, Claude Code): specification v2.1.** The reviewer's corrected calculation specification
-(`TONY-CALC-ENGINE-SPEC-V2.1`, in `docs/uat/v4/`) is followed as the v4 documents state it (owner, Decisions
+(`TONY-CALC-ENGINE-SPEC-V2.1`, then in `docs/uat/v4/`) is followed as the v4 documents state it (owner, Decisions
 2026-11-29): OpenSpec `calc-engine-v2-1-conformance`, branch `feat/calc-engine-v2-1-conformance`, one PR on the
 owner's word: #374. It brings the two gas errata, the sum rule back (BUG-17's vector 129.60 t, so the handover note's WP2
 row is corrected), a company's own gas composition for leakage, the 422 for a mobile record without its mode, four

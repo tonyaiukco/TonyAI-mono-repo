@@ -36,21 +36,16 @@ const CLASSES = ['living', 'source record', 'archive'];
 const FROZEN_PATHS = [
   'docs/md_docs/Revision MD.md',
   'docs/md_docs/calculation_logic.md',
-  'docs/uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md',
 ];
-// Reviewer-signed sources, pinned as the redacted copies the owner approved
+// The reviewer-signed source, pinned as the redacted copy the owner approved
 // (D-20261225-09): the customer's names are examples, the figures as signed.
 // A correction is a new edition in a new file; these digests never change.
 const SIGNED_DIGESTS = {
   'docs/md_docs/Revision MD.md': '93530bc0cf1122aa16183d457204570d3b9b515084791842776794d8e3aadace',
-  'docs/uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md':
-    '43b7bc21204ad983d689530996846d05480752086131327618191783b9882a75',
 };
-// The signed originals, which the owner keeps; each copy states its own.
+// The signed original, which the owner keeps; the copy states its digest.
 const ORIGINAL_DIGESTS = {
   'docs/md_docs/Revision MD.md': '3a0ff1f5d4e72657b00ee38d24b1b3311879a510f723490f1e03dec5e56fb749',
-  'docs/uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md':
-    'd5033a69f93ce8d5dce0919914b636aa4e1eb464c99251cd19d0951c1514e58c',
 };
 
 // Links into these homes must name a fragment the target defines.

@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261225-10](log/2026-12.md#d-20261225-10) | 2026-12-25 | Specification v2.1 is removed before the owner's new calculation specification; the engine and the factors stay as they are (owner) |  |
 | [D-20261225-09](log/2026-12.md#d-20261225-09) | 2026-12-25 | The two reviewer-signed sources become copies with the customer's names redacted, the owner keeps the originals; tests carry made-up names and numbers (owner) |  |
 | [D-20261225-08](log/2026-12.md#d-20261225-08) | 2026-12-25 | Only specification v2.1 stays under `docs/uat/v4/`; customer details in documents become examples; the two signed originals wait for the owner (owner) |  |
 | [D-20261225-07](log/2026-12.md#d-20261225-07) | 2026-12-25 | Six finished reports under `docs/uat/` are removed; the QA handover, specification v2.1, INC-2.6, INC-2.9 and increment v2.5 stay (owner) | in part by D-20261225-08 |

@@ -93,4 +93,4 @@ refill alone, so it would re-mark lines `pricedBy: 'refill'` and undo the sum.
 
 The CI build job runs `pnpm exec turbo run build --filter=@tonyai/db...` before lint: it builds the shared types, then generates the Prisma client. Typecheck and the full build reuse those outputs in the same job. The migration-diff job installs only the database workspace and its dependencies (`pnpm --filter @tonyai/db... install --frozen-lockfile`).
 
-**Turbo's cache stays local to the job.** The database tests read the specification v2.1 document, which lies outside the package, so a change to it does not change the task's cache key. A result reused across runs could mask a failing source check.
+**Turbo's cache stays local to the job.** A database test reads `docs/README.md`, which lies outside the package, so a change to it does not change the task's cache key. A result reused across runs could mask a failing source check.

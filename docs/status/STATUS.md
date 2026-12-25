@@ -11,7 +11,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## In flight
 
-- The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
+- Specification v2.1 (#374): live; the owner's retest passed, the QA team's is open. The owner brings a new calculation specification, a new bug list and the Scope 3 documents.
 - QA's acceptance of the v4 sprint, no result recorded yet: the real-file tests and a short screen pass; the invoice reader waits until the assistant is on. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T11 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
