@@ -35,7 +35,7 @@ None of these depends on code; each can hold up a milestone on its own.
 1. **Factor licensing.** The Türkiye package is loaded (LP4-02). AIB residual-mix reuse terms matter only for market-based Scope 2, which is post-pilot (LP7-09).
 2. **A lawyer** for the privacy policy, the terms of service and the DPAs/SCCs with the named processors — Supabase, Microsoft Azure (Azure Communication Services Email included) and Sentry. Part of LP5-02, planned later ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).
 3. **The external penetration-test vendor.** Part of LP5-02, planned later.
-4. **The production domain name.** DNS control is needed for TLS and for verifying the email sending domain; owed by the owner (production part of LP2-04).
+4. **The production domain name.** Settled: production is open on `app.tonyai.io` and `api.tonyai.io` (LP2-04, done).
 
 ## Launch-blocking open questions
 
