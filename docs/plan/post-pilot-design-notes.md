@@ -22,6 +22,7 @@ Design constraints already decided for features that wait for G6, cited by the L
 - The factor model needs the 15 GHG Protocol Scope 3 categories in its unique key, country-level geography codes (the AIB residual mix is per country), and new units (tonne-km, spend in a currency, mass by disposal route). LP3-03 already delivered gas and fuel dimensions, provenance and sortable releases; check what is left against the schema before designing.
 - **To decide first:** the category taxonomy, friendly or canonical keys. Deciding after Scope 3 lands doubles the migration.
 - The shared types get an `architect` contract review before they merge.
+- From INC-2.6: a record may name the other group company it was traded with, so that overlap inside the group is not counted twice; an associate's share percentage becomes a multiplier only here (category 15). Until then it enters no figure.
 
 ## Supplier management (WP12, LP7-03)
 
@@ -31,3 +32,14 @@ Design constraints already decided for features that wait for G6, cited by the L
 
 - Forecasts and trends are built in the existing API first. A second service is justified only by a concrete need for a Python library.
 - If one is built: internal ingress only, called only by the API with data already scoped (it never re-implements tenant authorisation), and its contract is generated, because a Python consumer cannot import `@tonyai/shared-types` and a hand-copied contract is a second source of truth.
+
+## Reading electricity, water and gas invoices (INC-2.9 §4.2, LP7-04)
+
+The evidence assistant reads fuel invoices only and is off. For the other categories the rules below are decided and not built.
+
+- **Every invoice:** the product and the quantity come from the same table row, never a neighbouring one. The consumption row is read, not the total to pay. A PDF with several invoices is split by invoice number.
+- **Electricity:** the "Aktif enerji" row's `Tüketim(kWh)` value, which is the import from the grid. Reactive energy and distribution rows are not consumption. "Tüketiciler için Dağıtım Bedeli" is also in kWh but is net of solar export, so it is never used. "GES Hatta Verilen Elektrik Üretimi" (solar export) neither enters Scope 2 nor reduces the consumption. The consumption column is read, not the meter index.
+- **Water:** the mains meter row's `Tüketim(m³)`. The "Toplam Tüketim" column is labelled in tonnes and is not read. Waste water, contribution and solid waste rows are separate.
+- **Natural gas:** no sample invoice has been supplied yet. The kWh on the invoice is on the gross basis.
+- Subscriber number, meter number, invoice number and period are read beside the value. The buyer is shown and never used as a check; a future check goes by tax number, not by name.
+- **Other channels, later:** importing the customer's data request form sheet by sheet, reading meter photographs, and files of unknown layout.

@@ -167,8 +167,8 @@ difference QA finds (a header row, a sheet name, a cell type, a figure) comes ba
 **WP10 (owner, 2026-11-27; K1 = B, Decisions 2026-11-28): the golden invoice set, the Readiness Review's values
 and the handoff index §4 are not inputs to the build.** WP10 is built and tested on synthetic invoice fixtures in
 the documented layouts (`apps/api/test/fixtures/invoices/`, PR B). After the deploy, **QA runs the reader's gate
-and its acceptance tests on hosted QA** with the real invoices (4 OZK and 23 Duman invoices, and one shared
-invoice such as `OZK2025000011923`, kept **outside the repository** because they carry real company data) — this
+and its acceptance tests on hosted QA** with the real invoices (4 OZK and 23 Shell dealer invoices, and one shared
+invoice such as `OZK2025000000001`, kept **outside the repository** because they carry real company data) — this
 moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds comes back as a fix.
 
 ## 8. Working rules for this sprint

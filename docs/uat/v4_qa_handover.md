@@ -5,7 +5,7 @@ The v4 sprint ([`Pilot_launch_v4.md`](../plan/Pilot_launch_v4.md)) is built and 
 and accepts on hosted QA, package by package. No result is recorded yet. Corrected 2026-12-25 for the decisions
 of December (rows 6, 8 and 9, the evidence assistant). Each row states what its bug asked for; the bug numbers are
 those of QA's bug report v4, which was removed on 2026-12-25 ([list](../README.md#removed-documents)). The increments
-still in the repository are in [`docs/uat/v4/`](v4/).
+INC-2.6 and INC-2.9, which the rows cite, are the owner's documents; the same list names what replaced them here.
 
 **Release.** Run every row on the release hosted QA serves ([`STATUS.md`](../status/STATUS.md)) and write its
 revision in the row.
@@ -42,7 +42,7 @@ revision in the row.
 | 7 | WP7 `inc26-group-tree` (#365) | INC-2.6 §2, §3, §5: the group tree, node types, controlled and associate companies, consolidation and roll-up | One root per organisation; associates closed to data entry; a super_admin creates child companies under its own and writes its companies' boundary | | | |
 | 8 | WP8 `inc26-central-reporter-onboarding` (#366) | INC-2.6 §4, §7: the owning company, the central reporter as a membership with companies and categories ([D-20261201-06](../decisions/log/2026-12.md#d-20261201-06): new records name no reporting company), single entry, who decides a central reporter's package, the masterkey's wizard | A company user and a central reporter cannot both enter the same company, category and period, overlapping periods included (#371); a central reporter's package goes to the owning company's super_admin, and without one to the nearest company above that has one, or else the masterkey; the wizard completes | | | |
 | 9 | WP9 `inc28-fuel-bulk` (#367, #368), then the general bulk upload (#381, #400–#407) | T1–T11 [below](#row-9-the-real-file-tests), with the real 2025 files | Each test's figure exactly | | | |
-| 10 | WP10 `inc29-evidence-assistant` (#369, #370) | INC-2.9 §4–§5: **the reader's gate with the real invoices** (4 OZK and 23 Duman invoices, and a shared invoice such as `OZK2025000011923`) | **Waits until the assistant is switched on.** The figures of A9–A11 are per provider package, which is no longer formed, so they are restated first. The panel beside the batch shows the invoice's reading and one of the three soft states; the period-shift and shared-invoice rules; a multi-invoice PDF splits. Approval never waits for it | | | |
+| 10 | WP10 `inc29-evidence-assistant` (#369, #370) | INC-2.9 §4–§5: **the reader's gate with the real invoices** (4 OZK and 23 Shell dealer invoices, and one shared invoice) | **Waits until the assistant is switched on.** The figures of A9–A11 are per provider package, which is no longer formed, so they are restated first. The panel beside the batch shows the invoice's reading and one of the three soft states; the period-shift and shared-invoice rules; a multi-invoice PDF splits. Approval never waits for it | | | |
 | 11 | #372 fuel batch history | Open a batch from the review queue as its approver and as its author; press History | Every step of the batch, the return's reason, a declaration's change before → after, a file by its name; a standard user reads only a batch they formed | | | |
 | 12 | #371 single entry over overlapping periods | A company user's month and a central reporter's quarter or year of the same company and category | The second entry is refused ("…or a period overlapping it"). The pre-pilot read answered `"pairs": 0` on `ci107-1` (owner, 2026-11-28) | | | |
 

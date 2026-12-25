@@ -4,7 +4,7 @@
 
 ## Verification
 
-- **Browser flows outside CI.** The Chromium flows for the Ahlatcı fixture, the selected reviewer's approval, the API refusal of other deciders and the masterkey queue ran locally only (#432's description); `e2e.yml` is dispatched by hand and has not run on `4de1c048`.
+- **Browser flows outside CI.** The Chromium flows for the Example Holding fixture, the selected reviewer's approval, the API refusal of other deciders and the masterkey queue ran locally only (#432's description); `e2e.yml` is dispatched by hand and has not run on `4de1c048`.
 
 ## API
 
