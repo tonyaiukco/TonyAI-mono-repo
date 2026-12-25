@@ -12,8 +12,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## In flight
 
 - The QA team's round on specification v2.1 (#374). The owner's own retest passed; the team's result is recorded when it comes.
-- QA's real-file acceptance: A1–A15 with the real fuel files and the reader's gate on the 27 golden invoices plus a shared one; no result recorded yet. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
-- Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T9 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
+- QA's acceptance of the v4 sprint, no result recorded yet; the reader's gate on the 27 golden invoices waits until the assistant is on. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
+- Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T11 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
 - Phase 3 Rounds 2–5 (items 18–39; 24 deferred): #411–#426 live; D-20261206-01 to -05, D-20261207-01, -02; follow-ups per PR in the [open-questions index](../plan/open-questions/README.md).
 - Phase 3 Round 6: #428–#434, #437 live; D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
@@ -23,7 +23,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Owed
 
-- **QA:** the T1–T9 round with the real 2025 fuel files; whether A1–A15 still runs beside it is the owner's to say.
+- **QA:** T1–T11 with the real 2025 fuel files ([list](../uat/v4_qa_handover.md#row-9-the-real-file-tests)).
 - **QA:** Round 3's retest of items 20–23, 26, 28 and 30 (#418's checklist); S7 stays open.
 - **QA:** Rounds 4 and 5's retest (items 31–39), once the owner settles the company declarations (entry is refused outside a year's declaration); #425's four owner checks are in its [follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
 - **QA:** the retest of Round 6 (items 40, 41) and Round 7 (42–45).
