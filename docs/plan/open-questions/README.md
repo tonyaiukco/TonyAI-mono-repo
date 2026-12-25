@@ -1,6 +1,6 @@
 # Open questions
 
-Review follow-ups and findings that were not fixed in the change that raised them: one file per review group (a package or a pull request). Before the pilot ships, a review finding that is not a correctness, security or data-integrity defect is filed here, not fixed.
+Review follow-ups and findings that were not fixed in the change that raised them: one file per review group (a package or a pull request). Until G6 (the pilot is validated), a review finding that is not a correctness, security or data-integrity defect is filed here, not fixed.
 
 **How to use this directory.** Open the one group you need from the table; do not read the whole directory. A new finding is appended to the file of its package; a new package opens a new file named `<date>-<slug>.md` with a row in this table. The orchestrator is the only writer. Closed entries were last removed on 2026-12-25; the open ones are triaged after the pilot. "Items" counts top-level bullets (a group written as one paragraph counts 1); "Launch-blocking" is filled only where the group's own heading says so.
 

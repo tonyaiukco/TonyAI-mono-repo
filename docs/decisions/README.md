@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261225-07](log/2026-12.md#d-20261225-07) | 2026-12-25 | Six finished reports under `docs/uat/` are removed; the QA handover, specification v2.1, INC-2.6, INC-2.9 and increment v2.5 stay (owner) |  |
 | [D-20261225-06](log/2026-12.md#d-20261225-06) | 2026-12-25 | QA runs T1–T11 with the real files instead of A1–A15; the rule that defers minor review findings ends at G6 (owner) |  |
 | [D-20261225-05](log/2026-12.md#d-20261225-05) | 2026-12-25 | Obsolete documents are deleted or cut down (git keeps them); `Pilot_launch_v4.md` becomes an archive; the owner states that the first copy's encrypted archive and its key are destroyed (owner) |  |
 | [D-20261225-04](log/2026-12.md#d-20261225-04) | 2026-12-25 | Production's app settings live in the reviewed file `infra/config/production-settings.json` and change only with an approved Deploy Production run; Terraform no longer owns their live values; the terminal promotion path is retired; one web copy keeps running (owner; amends D-20261225-01 (5)) |  |
