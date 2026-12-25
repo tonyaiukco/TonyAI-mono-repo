@@ -42,15 +42,29 @@ def require_existing_target(config):
         require_host_pair(config)
 
 
+def reviewed_production(config):
+    from hosted_target import production_target
+    target = production_target()
+    return (all(config.get(k) == target[k] for k in ('subscription_id', 'tenant_id', 'owner_object_id',
+                'resource_group', 'prefix', 'environment', 'registry_name', 'vault_name'))
+            and config.get('deployer_object_id', '') == '')
+
+
+def require_opened_production(config):
+    """Production as it serves customers: the reviewed target on its certified hosts. Only the Auth policy
+    command uses this; the empty-foundation rule below still guards setup, Terraform and first secrets."""
+    hosts = config.get('public_hosts')
+    if (not reviewed_production(config) or not isinstance(hosts, dict)
+            or (hosts.get('web'), hosts.get('api'), hosts.get('certificates')) != ('app.tonyai.io', 'api.tonyai.io', True)
+            or any(config.get(k) for k in ('registration_secret_ready', 'apps_ready'))):
+        raise SafeFailure('Production Auth needs the reviewed foundation with app.tonyai.io, api.tonyai.io and "certificates": true under public_hosts.')
+
+
 def require_foundation_target(config):
     if not production_scope(config):
         require_existing_target(config)
         return
-    from hosted_target import production_target
-    target = production_target()
-    if (any(config.get(k) != target[k] for k in ('subscription_id', 'tenant_id', 'owner_object_id',
-            'resource_group', 'prefix', 'environment', 'registry_name', 'vault_name'))
-            or config.get('deployer_object_id', '') != ''
+    if (not reviewed_production(config)
             or any(config.get(k) is not None for k in ('monitoring', 'email'))
             or any(config.get(k) for k in ('runtime_secrets_ready', 'smtp_secret_ready',
                                            'registration_secret_ready', 'apps_ready', 'availability_tests'))):

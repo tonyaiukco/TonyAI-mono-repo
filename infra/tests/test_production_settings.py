@@ -783,8 +783,9 @@ class CommandTests(unittest.TestCase):
                 prod.main(['prepare', '--run-id', '5'], {'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary)})
             self.assertEqual(asked, [START, 'HEAD', BETWEEN, LIVE])
             self.assertIn('did not finish', summary.read_text())
+            # LIVE could not be read, so nobody saw its settings and `check` must not accept them.
             self.assertIn('- web `maximum replicas`: `1` → `2`', summary.read_text())
-            self.assertIn('described_settings=' + START + ' ' + BETWEEN + ' ' + LIVE + '\n', output.read_text())
+            self.assertIn('described_settings=' + START + ' ' + BETWEEN + '\n', output.read_text())
             self.assertIn('- web `minimum replicas`: `0` → `1`', summary.read_text())
             with patch.object(prod, 'verify_environment'), patch.object(prod, 'last_production_source', lambda: (LIVE, False, prod.UNKNOWN)), \
                     patch.object(prod, 'check_candidate', lambda c: SHA), patch.object(qa, 'fetch_candidate', lambda *a: path), \
@@ -807,6 +808,29 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(made(last, base.run(6, 'failure', head_sha='d' * 40)), [])
         self.assertEqual(made(last, base.run(6, None, head_sha=LIVE, status='in_progress')), [])
 
+    def test_a_hold_set_after_the_last_check_is_never_released(self):
+        azure, reads = FakeAzure(), []
+        def held(real):
+            def read(foundation, kind, read_arm):
+                app = real(foundation, kind, read_arm)
+                reads.append(kind)
+                # main's own reading, the live check's two, then the rollout's.
+                if len(reads) == 4:
+                    next(e for e in azure.apps['api']['properties']['template']['containers'][0]['env'] if e['name'] == 'STORAGE_CLEANUP_HOLD')['value'] = '1'
+                    app = real(foundation, kind, read_arm)
+                return app
+            return read
+        released = state(storage_cleanup_hold=False)
+        for kind in ('api', 'web'):
+            azure.apps[kind] = settings.applied(azure.apps[kind], kind, released[kind], FOUNDATION)
+        with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), patch('builtins.print'), \
+                patch.object(prod, 'bind'), patch.object(prod.signal, 'signal'), patch.object(prod, 'settings_at', lambda *a: released), \
+                patch.object(prod.check_settings, '__defaults__', (base.git, None)), patch.object(qa.Arm, 'patch', lambda self, *a: azure.patch(*a)), \
+                patch.object(qa.Arm, '__call__', lambda self, *a: azure(*a)), patch.object(qa, 'show', held(qa.show)), \
+                self.assertRaisesRegex(SafeFailure, "api app's settings changed while this run was working"):
+            prod.main(['rollout', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': LIVE})
+        self.assertEqual((reads[:4], azure.bodies), (['api', 'api', 'web', 'api'], []))
+
     def files(self, work):
         for name, data in (('qa.json', base.tested()), ('production.json', base.record())):
             (Path(work) / name).write_text(json.dumps(data))
@@ -824,6 +848,7 @@ class CommandTests(unittest.TestCase):
     def test_rollout_applies_this_commits_settings(self):
         wanted, seen, checked = state(web_replicas={'min': 1, 'max': 2}), {}, []
         refused = []
+        accepted = {kind: settings.live(live_app(kind), kind, FOUNDATION) for kind in ('api', 'web')}
         def rollout(*args, desired, **options):
             self.assertIsNotNone(desired)
             try:
@@ -833,7 +858,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), patch('builtins.print'), \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), patch.object(prod, 'bind'), patch.object(prod.signal, 'signal'), \
                 patch.object(qa, 'rollout', rollout), patch.object(prod, 'settings_at', lambda sha, *a: wanted if sha == 'HEAD' else None), \
-                patch.object(prod, 'check_settings', lambda *a: checked.append(a[:3])):
+                patch.object(prod, 'check_settings', lambda *a: checked.append(a[:3]) or accepted):
             prod.main(['rollout', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': START})
             self.assertEqual(checked, [(FOUNDATION, PROJECT, START)])
             self.assertEqual(refused, [])
@@ -847,6 +872,12 @@ class CommandTests(unittest.TestCase):
             with patch.object(settings, 'applied', lambda app, *a: app):
                 prod.main(['rollout', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': START})
             self.assertIn('web app to its reviewed settings. Neither', ''.join(refused))
+            # Between that check and the rollout's own reading: found before the API is stopped.
+            refused.clear()
+            with patch.dict(accepted, web={**accepted['web'], 'minimum replicas': 2}):
+                prod.main(['rollout', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': START})
+            self.assertIn('web app\'s settings changed while this run was working', ''.join(refused))
+            self.assertEqual(seen, {})
             seen.update(seen_first)
         self.assertEqual(seen['api'], live_app('api'))
         self.assertEqual(seen['web']['properties']['template']['scale']['minReplicas'], 1)

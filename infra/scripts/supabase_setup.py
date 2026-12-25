@@ -42,17 +42,21 @@ def run(args):
     if not all(re.fullmatch(r'[a-zA-Z0-9_-]+', config[k]) for k in ('organization_id', 'organization_slug', 'name')):
         raise SafeFailure('Invalid project or organization identifier.')
     from terraform_run import clean_environment
-    from foundation_contract import validate_foundation
+    from deployment_policy import production_scope
+    from foundation_contract import validate_foundation, validate_opened_production
     from session_resources import restore
     from public_hosts import is_public_host
     clean_environment()
-    foundation = validate_foundation(json.loads(Path(args.foundation).read_text()))
+    reconcile_only = getattr(args, 'reconcile_auth_only', False)
+    inputs = json.loads(Path(args.foundation).read_text())
+    # Setup accepts only an empty production foundation; its Auth policy changes only once it is open.
+    opened = reconcile_only and isinstance(inputs.get('config'), dict) and production_scope(inputs['config'])
+    foundation = (validate_opened_production if opened else validate_foundation)(inputs)
     session = restore(foundation['subscription_id'], foundation['resource_group'])
     if (session['VAULT_NAME'] != config['vault'] or session['WEB_ORIGIN'] != config['web_origin']
             or session['AZURE_TENANT_ID'] != foundation['tenant_id']):
         raise SafeFailure('Supabase target does not match the verified Azure foundation.')
     public_web_host = config.get('public_web_host')
-    reconcile_only = getattr(args, 'reconcile_auth_only', False)
     policy = None
     if foundation.get('environment') == 'production':
         from hosted_target import production_target

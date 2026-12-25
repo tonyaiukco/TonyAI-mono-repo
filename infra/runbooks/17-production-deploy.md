@@ -32,7 +32,8 @@ records stay as they are.
 Reject a run you will not approve. A waiting run holds the queue for up to 30 days: a
 second run waits behind it, and a third cancels the second.
 
-Do not cancel a run once **migrate** or **rollout** has started. Merging to `main`
+Do not cancel a run once **migrate** or **rollout** has started. Do not change the two
+apps in the portal while a run works: the rollout replaces what it read at its start. Merging to `main`
 while a run waits or works does not change what it deploys. After the approval every
 step refuses a release other than the one described.
 
@@ -130,7 +131,7 @@ yet shows up as a difference.
 | prepare (no cloud access) | `production` has no reviewer or admits another branch; the QA deploy did not succeed on `main`; its release differs from its commit; it is older than production; or, with the field empty, the last QA deploy is still running, failed, was repeated without deploying or was followed by a rollback |
 | Auth policy (before the Azure login) | the policy recorded in `PRODUCTION_AUTH_POLICY_DIGEST` is not this release's |
 | Compare with live production | the live apps serve unrelated commits, use another Supabase project or are restricted by address; the release is older than what either live app serves; or the summary started from a release newer than the live one, so changes were left out |
-| Settings | the live settings of an app are none of those the summary compared with: the last successful deploy's, an unfinished later one's, or the ones this run applies. Checked again just before the rollout. The message names the settings, not their values |
+| Settings | the live settings of an app are none of those the summary compared with: the last successful deploy's, an unfinished later one's, or the ones this run applies. Checked again just before the rollout, on the very reading the rollout replaces. If an unfinished deploy's settings could not be read for the summary, they are not accepted: start a new run. The message names the settings, not their values |
 | Images | the imported API digest is not the one QA served; the browser key is wrong; the web bundle contains QA's settings |
 | Migrations | a bucket differs from its contract; the ledger is not a prefix of the release's; the database lacks a migration the approval summary did not list (nothing is applied); the owner privilege check fails |
 | Rollout | the public smoke fails: `/api/v1/health`, `/api/v1/health/ready`, the closed synthetic route and `/login` |
@@ -147,15 +148,17 @@ deployed:
 1. In `.infra-local/production/supabase.json` set `"public_web_host": "app.tonyai.io"`.
    Without it, or with another host, the command stops before it asks for the token: the
    policy would otherwise take `app.tonyai.io` out of the sign-in and reset links.
-   `.infra-local/production/foundation.json` must name the same host under `public_hosts`
-   with `certificates` true. The first setup of [runbook 13](13-production-supabase.md) is
-   the opposite and takes no public host.
+   Then copy `.infra-local/production/foundation.json` to `foundation-auth.json` beside it and
+   set `"public_hosts": {"web": "app.tonyai.io", "api": "api.tonyai.io", "certificates": true}`
+   in the copy. Leave the original alone: the first setup of
+   [runbook 13](13-production-supabase.md) accepts only an empty foundation, and this command
+   only an open one.
 2. Restore the production session as in runbook 13 step 2, then run:
 
    ```bash
    python3 infra/scripts/supabase_setup.py --reconcile-auth-only --billing-approved \
      --config .infra-local/production/supabase.json \
-     --foundation .infra-local/production/foundation.json \
+     --foundation .infra-local/production/foundation-auth.json \
      --journal .infra-local/production/supabase-journal.json
    ```
 

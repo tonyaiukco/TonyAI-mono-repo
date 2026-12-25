@@ -2,14 +2,24 @@
 import re
 from uuid import UUID
 from pooler import SafeFailure
-from deployment_policy import require_foundation_target
+from deployment_policy import require_foundation_target, require_opened_production
+
+
+def _config(inputs):
+    if set(inputs) != {'config'} or not isinstance(inputs['config'], dict):
+        raise SafeFailure('Foundation input must contain only config.')
+    return inputs['config']
 
 
 def validate_foundation(inputs):
-    if set(inputs) != {'config'} or not isinstance(inputs['config'], dict):
-        raise SafeFailure('Foundation input must contain only config.')
-    config = inputs['config']
+    config = _config(inputs)
     require_foundation_target(config)
+    return _validate_config(config)
+
+
+def validate_opened_production(inputs):
+    config = _config(inputs)
+    require_opened_production(config)
     return _validate_config(config)
 
 

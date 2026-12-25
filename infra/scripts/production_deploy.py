@@ -454,7 +454,8 @@ def reviewed_settings(start, tried, render, run_git=qa.git):
 
 def check_settings(foundation, project, described, read, run_git=qa.git, render=None):
     """Read-only. Production's live settings are ones the approver was shown, or a refusal that names the
-    others. `described`: the commit the summary started from, then those of deploys that did not succeed."""
+    others. `described`: the commit the summary started from, then those of deploys that did not succeed.
+    Returns the live settings it accepted."""
     start, *tried = described.split() or ['']
     if any(not re.fullmatch(r'[a-f0-9]{40}', commit) or run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] != 0
            for commit in ([] if start == UNKNOWN else [start]) + tried):
@@ -469,7 +470,7 @@ def check_settings(foundation, project, described, read, run_git=qa.git, render=
             if kind not in closest or len(found) < len(closest[kind]):
                 closest[kind] = found
         if not any(closest.values()):
-            return
+            return live
     raise SafeFailure('Production\'s live settings differ from every version the summary compared with: '
                       + ', '.join(settings.named(kind, name) for kind in settings.KINDS for name in closest[kind])
                       + '. The apps were not changed (runbook 17).')
@@ -560,11 +561,12 @@ def main(argv=None, env=os.environ):
         before, after = (None if commit == UNKNOWN else settings_at(commit, **settings.PLACEHOLDER) for commit in (start, 'HEAD'))
         if after is None:
             raise SafeFailure('This commit has no production settings record.')
-        unfinished = [] if before is None else unfinished_production_sources()
-        tried = [state for state in map(attempted_settings, unfinished) if state]
-        summary = '\n'.join(describe(candidate, run_id, live, exact, applied=describe_settings(before, after, start, tried))) + '\n'
+        # Only what the summary really compared with is handed over, so `check` refuses any other.
+        tried = {commit: attempted_settings(commit) for commit in ([] if before is None else unfinished_production_sources())}
+        tried = {commit: state for commit, state in tried.items() if state}
+        summary = '\n'.join(describe(candidate, run_id, live, exact, applied=describe_settings(before, after, start, [*tried.values()]))) + '\n'
         for name, value in (('run_id', run_id), ('source_sha', sha), ('api_digest', candidate['api_digest']), ('described', live),
-                            ('described_settings', ' '.join([start, *unfinished]))):
+                            ('described_settings', ' '.join([start, *tried]))):
             qa.write_output(name, value, env)
         # Only to the summary: the runner acts on `##[...]` in printed text, and titles are free text.
         with open(env['GITHUB_STEP_SUMMARY'], 'a') as handle:
@@ -628,10 +630,13 @@ def main(argv=None, env=os.environ):
         except SafeFailure:
             return ['(live source unknown)']
     # Again, because the build and the migration took their time: a hand edit since then is not overwritten.
-    check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
+    accepted = check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
     state = settings_at('HEAD', foundation, project)
 
     def desired(kind, app):
+        # `app` is what the rollout read for itself and will replace, before it stops the API.
+        if settings.live(app, kind, foundation) != accepted[kind]:
+            raise SafeFailure('The ' + kind + ' app\'s settings changed while this run was working. The apps were not changed (runbook 17).')
         # The readback compares with this very app, so it could not notice a setting left out here.
         wanted = settings.applied(app, kind, state[kind], foundation)
         if settings.differences(settings.live(wanted, kind, foundation), settings.flat(state[kind])):
