@@ -226,7 +226,7 @@ export const FUEL_INVOICE_REF_MAX_LENGTH = RECORD_INVOICE_NO_MAX_LENGTH;
 /**
  * A Shell invoice's reference within its account (D1): the half-month of the
  * transaction date, `2025-03-1` or `2025-03-2`. Shell rows carry no invoice
- * number (INC-2.8 §1); Duman invoices each account per half-month (§6).
+ * number (INC-2.8 §1); dealer invoices (`DAU…`) each account per half-month (§6).
  */
 export function shellInvoiceRef(date: FuelLocalDate): string {
   return `${date.year}-${String(date.month).padStart(2, '0')}-${shellHalfMonth(date.day)}`;

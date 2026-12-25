@@ -43,7 +43,7 @@ UK factors, Scope 3, suppliers, report sharing, advanced analytics, dark mode, e
 - Never weaken RLS, role checks, snapshot immutability, period controls or the append-only `audit_log` to make tests pass.
 - Never invent emission factors. Record authoritative provenance, version, methodology and permitted use; never present a placeholder value as authoritative.
 - Inspect every generated migration for an accidental `DROP` of the raw `NULLS NOT DISTINCT` uniqueness index. Preserve composite evidence tenant constraints.
-- Keep code, identifiers, comments and documents English. The exceptions are the ones `CLAUDE.md` lists: the `tr` message catalogue and Turkish test fixtures, and the two reviewer-signed sources kept as originals.
+- Keep code, identifiers, comments and documents English. The exceptions are the ones `CLAUDE.md` lists: the `tr` message catalogue and Turkish test fixtures, and the two reviewer-signed sources, kept as redacted copies.
 - Use an existing library where appropriate; do not replace the bounded XLSX parser or add microservices or queues as unrelated cleanup.
 - Do not run seed, reset or E2E cleanup against customer production. A local test helper is not automatically cloud-safe.
 

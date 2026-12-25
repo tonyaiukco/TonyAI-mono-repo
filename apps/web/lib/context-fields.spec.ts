@@ -122,7 +122,7 @@ describe('hasContextValue (BUG-R2-05: a record with context opens the section)',
     expect(hasContextValue({ supplier: '', note: '   ', meter: null })).toBe(false);
   });
   it('is true for any held value, zero included', () => {
-    expect(hasContextValue({ supplier: 'Enerya' })).toBe(true);
+    expect(hasContextValue({ supplier: 'Ornega' })).toBe(true);
     expect(hasContextValue({ distanceKm: 0 })).toBe(true);
     expect(hasContextValue({ note: '', distanceKm: 12 })).toBe(true);
   });

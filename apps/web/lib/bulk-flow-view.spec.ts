@@ -126,13 +126,13 @@ const ENTITY_C = 'b0000000-0000-4000-8000-00000000000c';
 const values: BulkValuesDTO = {
   uploadId: UPLOAD,
   entities: [
-    { key: ENTITY_A, subsidiaryId: ENTITY_A, locationId: null, name: 'Enerya Konya', companyName: 'Enerya Konya' },
+    { key: ENTITY_A, subsidiaryId: ENTITY_A, locationId: null, name: 'Ornega Kuzey', companyName: 'Ornega Kuzey' },
     { key: ENTITY_B, subsidiaryId: ENTITY_B, locationId: null, name: 'Acme Gaz', companyName: 'Acme Gaz' },
-    { key: ENTITY_C, subsidiaryId: ENTITY_A, locationId: ENTITY_C, name: 'Merkez Ofis', companyName: 'Enerya Konya' },
+    { key: ENTITY_C, subsidiaryId: ENTITY_A, locationId: ENTITY_C, name: 'Merkez Ofis', companyName: 'Ornega Kuzey' },
   ],
   entityValues: [
     // An unrecognised company name in three rows: asked once.
-    { key: 'ENERYA', name: 'Enerya', rows: 3, mark: 'unknown', reason: 'no_match', target: null, suggestions: [ENTITY_C, ENTITY_A] },
+    { key: 'ORNEGA', name: 'Ornega', rows: 3, mark: 'unknown', reason: 'no_match', target: null, suggestions: [ENTITY_C, ENTITY_A] },
     { key: 'ACME GAZ', name: 'ACME GAZ', rows: 40, mark: 'recognised', reason: null, target: { subsidiaryId: ENTITY_B, locationId: null }, suggestions: [] },
   ],
   fuelValues: [
@@ -140,7 +140,7 @@ const values: BulkValuesDTO = {
     { key: 'MOTORIN', name: 'Motorin', rows: 38, mark: 'recognised', answer: 'diesel' },
   ],
   usageValues: [
-    { key: '01006128', rows: 474, roadPlate: false, mark: 'unknown', usage: null },
+    { key: '01000001', rows: 47, roadPlate: false, mark: 'unknown', usage: null },
     { key: '06ABC123', rows: 10, roadPlate: true, mark: 'recognised', usage: 'on_road' },
     { key: 'DEPO1', rows: 2, roadPlate: false, mark: 'saved', usage: 'off_road' },
   ],
@@ -158,13 +158,13 @@ const previewOf = (overrides: Partial<import('@/lib/types').BulkPreviewDTO> = {}
   rowsSkipped: 1,
   unanswered: { entities: 0, fuels: 0, usages: 0 },
   rowsUnanswered: 0,
-  fileTotal: '1793572.28',
-  totalToSend: '1521036.46',
-  byReason: { total_row: { rows: 1, quantity: '1793572.28' } },
+  fileTotal: '1234567.28',
+  totalToSend: '987654.46',
+  byReason: { total_row: { rows: 1, quantity: '1234567.28' } },
   skipped: [{ row: 54, reason: 'total_row', field: null }],
   packages: [
-    { subsidiaryId: ENTITY_A, locationId: null, name: 'Enerya Konya', rows: 30, quantity: '1000' },
-    { subsidiaryId: ENTITY_B, locationId: null, name: 'Acme Gaz', rows: 21, quantity: '521036.46' },
+    { subsidiaryId: ENTITY_A, locationId: null, name: 'Ornega Kuzey', rows: 30, quantity: '1000' },
+    { subsidiaryId: ENTITY_B, locationId: null, name: 'Acme Gaz', rows: 21, quantity: '486654.46' },
   ],
   ...overrides,
 });
@@ -190,9 +190,9 @@ function atPreview(): BulkFlowState {
     { type: 'goTo', step: 'columns' },
     valuesLoaded(),
     { type: 'goTo', step: 'values' },
-    { type: 'answerEntity', key: 'ENERYA', answer: { answer: 'entity', entityKey: ENTITY_A } },
+    { type: 'answerEntity', key: 'ORNEGA', answer: { answer: 'entity', entityKey: ENTITY_A } },
     { type: 'answerFuel', key: 'V-POWER', answer: 'diesel' },
-    { type: 'answerUsage', key: '01006128', usage: 'off_road' },
+    { type: 'answerUsage', key: '01000001', usage: 'off_road' },
     previewLoaded(),
     { type: 'goTo', step: 'preview' },
   );
@@ -223,7 +223,7 @@ describe('spec "An upload has four steps": going back without choosing the file 
     // Forward again: the values for the new column, the answers given before still held.
     const forward = run(changed, valuesLoaded(), { type: 'goTo', step: 'values' });
     expect(forward.step).toBe('values');
-    expect(choicesRequest(forward).answers?.entities).toEqual([{ key: 'ENERYA', answer: 'entity', entityKey: ENTITY_A }]);
+    expect(choicesRequest(forward).answers?.entities).toEqual([{ key: 'ORNEGA', answer: 'entity', entityKey: ENTITY_A }]);
   });
 
   it('values read for an upload left while its request was in flight are not applied to the draft opened since', () => {
@@ -392,8 +392,8 @@ describe('the columns step: a field the file lacks takes one value for the whole
   });
 
   it('a file value is never sent beside a column for the same field', () => {
-    expect(valuesRequest({ columns: all, fileValues: { plate: 'DEPO-OTOMOTİV', period: { kind: 'annual', year: 2025 } } })).toEqual({ columns: all });
-    expect(valuesRequest({ columns: { ...all, plate: null }, fileValues: { plate: ' DEPO-OTOMOTİV ' } }).fileValues).toEqual({ plate: 'DEPO-OTOMOTİV' });
+    expect(valuesRequest({ columns: all, fileValues: { plate: 'DEPO-SERVİS', period: { kind: 'annual', year: 2025 } } })).toEqual({ columns: all });
+    expect(valuesRequest({ columns: { ...all, plate: null }, fileValues: { plate: ' DEPO-SERVİS ' } }).fileValues).toEqual({ plate: 'DEPO-SERVİS' });
   });
 
   it('one column for two fields is refused; the entity is asked in the values step, never here', () => {
@@ -406,14 +406,14 @@ describe('spec "Each distinct value is settled once"', () => {
   it('scenario "A value in three rows": asked once, and one answer applies to all three', () => {
     const repeated = { ...values, entityValues: [...values.entityValues, values.entityValues[0]!] };
     const questions = valueQuestions(repeated);
-    expect(questions.map((q) => `${q.kind}:${q.key}`)).toEqual(['entity:ENERYA', 'fuel:V-POWER', 'usage:01006128']);
+    expect(questions.map((q) => `${q.kind}:${q.key}`)).toEqual(['entity:ORNEGA', 'fuel:V-POWER', 'usage:01000001']);
     expect(questions[0]!.value.rows).toBe(3);
 
     const answered = run(atPreview());
     expect(choicesRequest(answered).answers).toEqual({
-      entities: [{ key: 'ENERYA', answer: 'entity', entityKey: ENTITY_A }],
+      entities: [{ key: 'ORNEGA', answer: 'entity', entityKey: ENTITY_A }],
       fuels: [{ key: 'V-POWER', answer: 'diesel' }],
-      usages: [{ key: '01006128', usage: 'off_road' }],
+      usages: [{ key: '01000001', usage: 'off_road' }],
     });
   });
 
@@ -421,13 +421,13 @@ describe('spec "Each distinct value is settled once"', () => {
     const state = run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }, columnsLoaded(), valuesLoaded());
     expect(openQuestions(state)).toBe(3);
     const q = valueQuestions(values)[0]!;
-    expect(isAnswered(q, { entities: { ENERYA: { answer: 'entity' } }, fuels: {}, usages: {} })).toBe(false);
-    expect(isAnswered(q, { entities: { ENERYA: { answer: 'skip' } }, fuels: {}, usages: {} })).toBe(true);
+    expect(isAnswered(q, { entities: { ORNEGA: { answer: 'entity' } }, fuels: {}, usages: {} })).toBe(false);
+    expect(isAnswered(q, { entities: { ORNEGA: { answer: 'skip' } }, fuels: {}, usages: {} })).toBe(true);
   });
 
   it('scenario "Skip the row" and out of scope are answers too', () => {
-    const state = run(atPreview(), { type: 'answerEntity', key: 'ENERYA', answer: { answer: 'out_of_scope' } });
-    expect(choicesRequest(state).answers?.entities).toEqual([{ key: 'ENERYA', answer: 'out_of_scope' }]);
+    const state = run(atPreview(), { type: 'answerEntity', key: 'ORNEGA', answer: { answer: 'out_of_scope' } });
+    expect(choicesRequest(state).answers?.entities).toEqual([{ key: 'ORNEGA', answer: 'out_of_scope' }]);
   });
 
   it('an answer to a value the file no longer has is not sent; a saved usage is never overridden; a road plate may be changed', () => {
@@ -438,9 +438,9 @@ describe('spec "Each distinct value is settled once"', () => {
       { type: 'answerUsage', key: '06ABC123', usage: 'off_road' },
     );
     const answers = choicesRequest(state).answers!;
-    expect(answers.entities.map((a) => a.key)).toEqual(['ENERYA']);
+    expect(answers.entities.map((a) => a.key)).toEqual(['ORNEGA']);
     expect(answers.usages).toEqual([
-      { key: '01006128', usage: 'off_road' },
+      { key: '01000001', usage: 'off_road' },
       { key: '06ABC123', usage: 'off_road' },
     ]);
   });
@@ -458,7 +458,7 @@ describe('spec "Each distinct value is settled once"', () => {
     const { suggested, others } = entityOptionsFor(values.entityValues[0]!, values.entities);
     expect(suggested.map((e) => e.key)).toEqual([ENTITY_C, ENTITY_A]);
     expect(others.map((e) => e.key)).toEqual([ENTITY_B]);
-    expect(atPreview().answers.entities.ENERYA).toBeDefined();
+    expect(atPreview().answers.entities.ORNEGA).toBeDefined();
     expect(run(INITIAL_BULK_FLOW, { type: 'uploaded', upload: upload() }).answers.entities).toEqual({});
   });
 });
@@ -472,20 +472,20 @@ describe('the preview: the overlap note is shown and never blocks', () => {
     uploaded: 'annual',
     foundIn: 'records',
   });
-  const names = { company: () => 'Enerya Konya', fuel: (f: string) => (f === 'diesel' ? 'Diesel' : f) };
+  const names = { company: () => 'Ornega Kuzey', fuel: (f: string) => (f === 'diesel' ? 'Diesel' : f) };
 
   it('one line per company, fuel and year, naming them; the send stays open', () => {
     const notes = overlapNotes([overlap('on_road'), overlap('off_road'), overlap('on_road', 2024)], names, copyFor('bulkFlow', 'en'));
     expect(notes).toEqual([
-      'Enerya Konya · Diesel · 2025: This company, fuel and year already have monthly/yearly records; make sure you are not sending the same fuel twice.',
-      'Enerya Konya · Diesel · 2024: This company, fuel and year already have monthly/yearly records; make sure you are not sending the same fuel twice.',
+      'Ornega Kuzey · Diesel · 2025: This company, fuel and year already have monthly/yearly records; make sure you are not sending the same fuel twice.',
+      'Ornega Kuzey · Diesel · 2024: This company, fuel and year already have monthly/yearly records; make sure you are not sending the same fuel twice.',
     ]);
     expect(canSendPreview(previewOf({ periodOverlaps: [overlap('on_road')] }))).toBe(true);
   });
 
   it('in Turkish, the owner-approved sentence', () => {
-    const [note] = overlapNotes([overlap('on_road')], { company: () => 'Enerya Konya', fuel: () => 'Dizel' }, copyFor('bulkFlow', 'tr'));
-    expect(note).toBe('Enerya Konya · Dizel · 2025: Bu şirket, yakıt ve yılda zaten aylık/yıllık kayıt var; aynı yakıtı iki kez göndermediğinizden emin olun.');
+    const [note] = overlapNotes([overlap('on_road')], { company: () => 'Ornega Kuzey', fuel: () => 'Dizel' }, copyFor('bulkFlow', 'tr'));
+    expect(note).toBe('Ornega Kuzey · Dizel · 2025: Bu şirket, yakıt ve yılda zaten aylık/yıllık kayıt var; aynı yakıtı iki kez göndermediğinizden emin olun.');
   });
 
   it('notes a file uploaded before without closing the send (owner decision 2026-12-01, option C)', () => {
@@ -508,11 +508,11 @@ describe('the preview: the overlap note is shown and never blocks', () => {
   });
 
   it('scenario "Totals side by side": every digit, the locale\'s separators', () => {
-    expect(formatDecimalText('1793572.28', 'en')).toBe('1,793,572.28');
-    expect(formatDecimalText('1521036.46', 'tr')).toBe('1.521.036,46');
-    expect(formatDecimalText('272535.820', 'en')).toBe('272,535.82');
+    expect(formatDecimalText('1234567.28', 'en')).toBe('1,234,567.28');
+    expect(formatDecimalText('987654.46', 'tr')).toBe('987.654,46');
+    expect(formatDecimalText('246912.820', 'en')).toBe('246,912.82');
     expect(formatDecimalText('9007199254740993', 'en')).toBe('9,007,199,254,740,993');
-    expect(copyFor('bulkFlow', 'en').t('units.litres', { value: formatDecimalText('1793572.28', 'en') })).toBe('1,793,572.28 L');
+    expect(copyFor('bulkFlow', 'en').t('units.litres', { value: formatDecimalText('1234567.28', 'en') })).toBe('1,234,567.28 L');
   });
 });
 

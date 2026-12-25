@@ -169,7 +169,7 @@ describe('Shell half-month and invoice references (C2, D1)', () => {
     expect(parseShellInvoiceRef('2025-12-2')).toEqual({ year: 2025, month: 12, half: 2 });
     expect(parseShellInvoiceRef('2025-13-1')).toBeNull();
     expect(parseShellInvoiceRef('2025-03-3')).toBeNull();
-    expect(parseShellInvoiceRef('OZK2025000011923')).toBeNull();
+    expect(parseShellInvoiceRef('OZK2025000000123')).toBeNull();
   });
 });
 

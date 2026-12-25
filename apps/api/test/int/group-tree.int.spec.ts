@@ -487,8 +487,8 @@ describe('the API over the database', () => {
     const create = (legalName: string, tradingName: string) =>
       services(runtime).subsidiaries.create(masterkey(), { legalName, tradingName, sector: 'Int-test', geographyCode: 'UK' });
     const outcomes = await Promise.allSettled([
-      create('Int-test Ahlatcı Metal Rafineri A.Ş.', 'Int-test Metal 1'),
-      create('INT-TEST AHLATCI METAL RAFİNERİ ANONİM ŞİRKETİ', 'Int-test Metal 2'),
+      create('Int-test Sınamacı Metal Rafineri A.Ş.', 'Int-test Metal 1'),
+      create('INT-TEST SINAMACI METAL RAFİNERİ ANONİM ŞİRKETİ', 'Int-test Metal 2'),
     ]);
     expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
     const refusal = outcomes.find((o): o is PromiseRejectedResult => o.status === 'rejected')!.reason;

@@ -204,7 +204,7 @@ describe('SubsidiariesService — the group tree', () => {
     it('creates every company controlled and active, with no share percent written (Phase 3, item 08)', async () => {
       tree(prisma, [ROOT]);
       echoCreate(prisma);
-      await service.create(masterkey(), { legalName: 'Dünya Katılım', tradingName: 'Dünya Katılım', sector: 'Energy', geographyCode: 'TR' });
+      await service.create(masterkey(), { legalName: 'Örnek Katılım', tradingName: 'Örnek Katılım', sector: 'Energy', geographyCode: 'TR' });
       const data = prisma.txClient.subsidiary.create.mock.calls[0][0].data;
       expect(data).toMatchObject({ control: 'controlled', reportingStatus: 'active' });
       expect(data).not.toHaveProperty('sharePercent');
@@ -728,11 +728,11 @@ describe('SubsidiariesService — the group tree', () => {
   describe('the boundary-exclusions note (5.2)', () => {
     it("lists the associates a masterkey reads, with their share percent", async () => {
       prisma.subsidiary.findMany.mockResolvedValue([
-        { id: 'sub-x', legalName: 'Dünya Katılım', sharePercent: new Prisma.Decimal(20) },
+        { id: 'sub-x', legalName: 'Örnek Katılım', sharePercent: new Prisma.Decimal(20) },
         { id: 'sub-y', legalName: 'Other', sharePercent: null },
       ]);
       expect(await service.boundaryExclusions(masterkey())).toEqual([
-        { subsidiaryId: 'sub-x', legalName: 'Dünya Katılım', sharePercent: 20 },
+        { subsidiaryId: 'sub-x', legalName: 'Örnek Katılım', sharePercent: 20 },
         { subsidiaryId: 'sub-y', legalName: 'Other', sharePercent: null },
       ]);
       expect(prisma.subsidiary.findMany).toHaveBeenCalledWith(

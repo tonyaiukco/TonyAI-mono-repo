@@ -136,8 +136,8 @@ describe('the review sheet\'s invoice number and supplier (uat4-quick-fixes, BUG
     ({ category, input }) as Parameters<typeof reviewReferences>[0];
 
   it('shows both when the record holds both', () => {
-    expect(reviewReferences(record('Mobile Combustion', { invoice_no: 'OZK2025000011923', supplier: 'Petrol Ofisi' })))
-      .toEqual({ invoiceNo: 'OZK2025000011923', supplier: 'Petrol Ofisi' });
+    expect(reviewReferences(record('Mobile Combustion', { invoice_no: 'OZK2025000000123', supplier: 'Petrol Ofisi' })))
+      .toEqual({ invoiceNo: 'OZK2025000000123', supplier: 'Petrol Ofisi' });
   });
 
   it('shows an Electricity record\'s utility provider as its supplier', () => {

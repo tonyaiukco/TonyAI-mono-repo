@@ -199,9 +199,9 @@ describe('bulk eligibility (item 29)', () => {
   });
   it('types an inaccessible same-organisation match without its identity, a foreign-only name as unknown, and an authorised exact match', () => {
     const fixtures: BulkEligibilityValueDTO[] = [
-      { key: 'ahlatci holding', name: 'AHLATCI HOLDİNG', rows: 1871, mark: 'outside_access', target: null, label: null },
+      { key: 'sinamaci holding', name: 'SINAMACI HOLDİNG', rows: 1871, mark: 'outside_access', target: null, label: null },
       { key: 'xeno', name: 'XENO A.Ş.', rows: 3, mark: 'unknown', target: null, label: null },
-      { key: 'dime tribe', name: 'Dime Tribe', rows: 40, mark: 'recognised', target: { subsidiaryId: 'c-1', locationId: null }, label: 'Dime Tribe' },
+      { key: 'acme trade', name: 'Acme Trade', rows: 40, mark: 'recognised', target: { subsidiaryId: 'c-1', locationId: null }, label: 'Acme Trade' },
     ];
     expect(fixtures.filter((f) => f.target !== null).map((f) => f.mark)).toEqual(['recognised']);
   });

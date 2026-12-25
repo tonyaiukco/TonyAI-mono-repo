@@ -122,7 +122,7 @@ describe('the TR package erratum of specification v2.1 (task 1.4)', () => {
     expect(total(erratum, 'Mobile Combustion', 'on_road_diesel').source).not.toContain('V2.1');
   });
 
-  it('cites a specification that is in the repository, unchanged in Turkish', () => {
+  it('cites a specification that is in the repository, in Turkish', () => {
     const path = resolve(__dirname, '../../../..', SPEC_PATH);
     expect(existsSync(path)).toBe(true);
     const text = readFileSync(path, 'utf8');

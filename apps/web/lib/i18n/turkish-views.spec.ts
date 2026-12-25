@@ -129,11 +129,11 @@ describe('the bulk upload in Turkish (phase3 D12)', () => {
     const tr = copyFor('bulkFlow', 'tr');
     const [note] = overlapNotes(
       [{ subsidiaryId: 'A', fuel: 'diesel', usage: 'on_road', year: 2025, uploaded: 'annual', foundIn: 'records' }],
-      { company: () => 'Enerya Konya', fuel: (fuel) => tr.t(`fuels.${fuel}`) },
+      { company: () => 'Ornega Kuzey', fuel: (fuel) => tr.t(`fuels.${fuel}`) },
       tr,
     );
-    expect(note).toBe('Enerya Konya · Dizel · 2025: Bu şirket, yakıt ve yılda zaten aylık/yıllık kayıt var; aynı yakıtı iki kez göndermediğinizden emin olun.');
-    expect(tr.t('units.litres', { value: formatDecimalText('1793572.28', 'tr') })).toBe('1.793.572,28 L');
+    expect(note).toBe('Ornega Kuzey · Dizel · 2025: Bu şirket, yakıt ve yılda zaten aylık/yıllık kayıt var; aynı yakıtı iki kez göndermediğinizden emin olun.');
+    expect(tr.t('units.litres', { value: formatDecimalText('1234567.28', 'tr') })).toBe('1.234.567,28 L');
     expect(tr.t('preview.needsEvidence')).toBe('Bu paket için kanıt ekleyin.');
     expect(tr.t('values.skipRow')).toBe('Satırı alma');
     expect(tr.t('values.outOfScope')).toBe('Kapsam dışı (sayılmaz)');

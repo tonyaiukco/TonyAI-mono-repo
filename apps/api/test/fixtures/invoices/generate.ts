@@ -27,7 +27,7 @@
  *    fuel fixture's package holds 1.168,00 L — a possible difference (e2e);
  *  - `ozk-three.pdf`: three invoices, one page each: the shared invoice,
  *    `OZK0000000000002` and `OZK0000000000006` (no batch bears it);
- *  - `duman-23.pdf`: 23 `DAU` invoices of one Shell account, one per
+ *  - `dealer-23.pdf`: 23 `DAU` invoices of one Shell account, one per
  *    half-month from January's first to December's first; February's first
  *    half is INC-2.9 §5's example (7.502,66 L motorin), June's first half runs
  *    over two pages, and March's two halves are a period-shift pair against the
@@ -81,10 +81,10 @@ export const ADBLUE_INVOICE = 'OZK0000000000004';
 export const ROW_ABOVE_INVOICE = 'OZK0000000000005';
 export const UNBATCHED_INVOICE = 'OZK0000000000006';
 /** The Shell account the `DAU` invoices are written for (the fuel fixture's account A). */
-export const DUMAN_ACCOUNT = '0071234';
-export const DUMAN_INVOICES = 23;
-/** One-based position of the two-page invoice in `duman-23.pdf`: June's first half. */
-export const DUMAN_TWO_PAGE_INDEX = 11;
+export const DEALER_ACCOUNT = '0071234';
+export const DEALER_INVOICES = 23;
+/** One-based position of the two-page invoice in `dealer-23.pdf`: June's first half. */
+export const DEALER_TWO_PAGE_INDEX = 11;
 
 /** One invoice line as printed: the product and its `Miktar (lt)` in Turkish format. */
 export interface FixtureLine {
@@ -255,13 +255,13 @@ function halfMonth(i: number): { from: string; to: string; ref: string } {
 }
 
 /** The Shell half-month reference each `DAU` invoice is for, in order. */
-export const DUMAN_REFS: string[] = Array.from({ length: DUMAN_INVOICES }, (_, i) => halfMonth(i).ref);
+export const DEALER_REFS: string[] = Array.from({ length: DEALER_INVOICES }, (_, i) => halfMonth(i).ref);
 
 /** The `DAU` invoice number of half-month `i` (0-based). */
-export const dumanInvoiceNo = (i: number) => `DAU${String(i + 1).padStart(13, '0')}`;
+export const dealerInvoiceNo = (i: number) => `DAU${String(i + 1).padStart(13, '0')}`;
 
-export function dumanInvoices(): FixtureInvoice[] {
-  return Array.from({ length: DUMAN_INVOICES }, (_, i) => {
+export function dealerInvoices(): FixtureInvoice[] {
+  return Array.from({ length: DEALER_INVOICES }, (_, i) => {
     const hm = halfMonth(i);
     let lines: FixtureLine[] = [{ product: 'Motorin Med', litres: `${1000 + i * 37}.${pad2((i * 13) % 100)}` }];
     if (hm.ref === '2025-02-1') lines = [{ product: 'Motorin Med', litres: '7502.66' }];
@@ -269,7 +269,7 @@ export function dumanInvoices(): FixtureInvoice[] {
     if (hm.ref === '2025-03-1') lines = [{ product: 'Motorin Med', litres: '80.00' }];
     if (hm.ref === '2025-03-2') lines = [{ product: 'Motorin Med', litres: '119.22' }];
     if (hm.ref === '2025-04-1') lines = [{ product: 'Kurşunsuz 95 - Shell Vp', litres: '1168.00' }];
-    const twoPages = i + 1 === DUMAN_TWO_PAGE_INDEX;
+    const twoPages = i + 1 === DEALER_TWO_PAGE_INDEX;
     if (twoPages) {
       lines = [
         { product: 'Motorin Med', litres: '410.00' },
@@ -280,7 +280,7 @@ export function dumanInvoices(): FixtureInvoice[] {
     }
     const issuedMonth = hm.ref.endsWith('-1') ? Number(hm.ref.slice(5, 7)) : Number(hm.ref.slice(5, 7)) + 1;
     return {
-      invoiceNo: dumanInvoiceNo(i),
+      invoiceNo: dealerInvoiceNo(i),
       issued: hm.ref.endsWith('-1') ? `16.${pad2(issuedMonth)}.2025` : `01.${pad2(issuedMonth)}.2025`,
       period: `${hm.from} - ${hm.to}`,
       buyer: BUYER_SHELL,
@@ -340,7 +340,7 @@ export async function buildInvoiceFixtures(): Promise<Record<string, Buffer>> {
     'ozk-row-above.pdf': await invoicesPdf([rowAboveInvoice()]),
     'ozk-difference.pdf': await invoicesPdf([{ ...singleInvoice(), lines: [{ product: 'Motorin Med', litres: '1100.00' }] }]),
     'ozk-three.pdf': await invoicesPdf([sharedInvoice(), singleInvoice(), unbatchedInvoice()]),
-    'duman-23.pdf': await invoicesPdf(dumanInvoices()),
+    'dealer-23.pdf': await invoicesPdf(dealerInvoices()),
     'no-text.pdf': await noTextPdf(),
   };
 }

@@ -175,9 +175,9 @@ describe('LocationsService', () => {
     it('a facility created without a geography takes its company\'s, and stores its type and city', async () => {
       prisma.txClient.subsidiary.findUnique.mockResolvedValue({ nodeType: 'company', geographyCode: 'TR' });
       prisma.txClient.location.create.mockResolvedValue(makeLocation({ subsidiaryId: 'sub-1', name: 'Merkez Ofis' }));
-      await service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Merkez Ofis', locationType: 'office', city: 'Çorum' });
+      await service.create(makeMasterkey(), { subsidiaryId: 'sub-1', name: 'Merkez Ofis', locationType: 'office', city: 'Çankırı' });
       expect(prisma.txClient.location.create.mock.calls[0][0].data).toMatchObject({
-        geographyCode: 'TR', locationType: 'office', city: 'Çorum',
+        geographyCode: 'TR', locationType: 'office', city: 'Çankırı',
       });
       // A defaulted geography is the company's own, never re-judged.
       expect(calculations.coverage).not.toHaveBeenCalled();
@@ -431,13 +431,13 @@ describe('LocationsService', () => {
     it('refuses a rename and permits other location edits with the same name', async () => {
       const existing = makeLocation({ subsidiaryId: 'sub-1', name: 'Old' });
       prisma.location.findUnique.mockResolvedValue(existing);
-      prisma.txClient.location.update.mockResolvedValue({ ...existing, city: 'Konya' });
+      prisma.txClient.location.update.mockResolvedValue({ ...existing, city: 'Ankara' });
       prisma.txClient.location.delete.mockResolvedValue(existing);
 
       await expect(service.update(superAdmin, existing.id, { name: 'New' })).rejects.toMatchObject({ response: { code: 'forbidden' } });
       expect(prisma.txClient.location.update).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
-      expect((await service.update(superAdmin, existing.id, { name: 'Old', city: 'Konya' })).city).toBe('Konya');
+      expect((await service.update(superAdmin, existing.id, { name: 'Old', city: 'Ankara' })).city).toBe('Ankara');
       prisma.txClient.location.findFirst.mockResolvedValue({ creatorId: superAdmin.id });
       await service.remove(superAdmin, existing.id);
 

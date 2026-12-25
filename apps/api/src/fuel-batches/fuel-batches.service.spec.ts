@@ -558,7 +558,7 @@ function readHarness(batch: FuelBatch) {
       }
       if (sql.includes("(skip_reason = 'out_of_scope') AS out_of_scope")) {
         return [
-          { id: batch.id, out_of_scope: true, rows: 6249, quantity: '272535.82' },
+          { id: batch.id, out_of_scope: true, rows: 5000, quantity: '246912.82' },
           { id: batch.id, out_of_scope: false, rows: 3, quantity: null },
         ];
       }
@@ -614,7 +614,7 @@ describe('FuelBatchesService — an upload’s package read (phase3 task 9.7)', 
           { fuel: 'petrol', rows: 1, quantity: '20' },
         ],
         evidence: [{ id: 'e1', fileName: 'statement.pdf' }],
-        upload: { outOfScope: { rows: 6249, quantity: '272535.82' }, skipped: { rows: 3, quantity: null } },
+        upload: { outOfScope: { rows: 5000, quantity: '246912.82' }, skipped: { rows: 3, quantity: null } },
       },
     });
     // A package never reads provider rows or accounts.

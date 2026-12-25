@@ -127,7 +127,7 @@ describe('bulk package formation against the database (task 9.6)', () => {
     const upload = await sentUpload(mk, [
       { fuel: 'diesel', usage: 'on_road', plate: '34ABC101', quantity: '100.5', year: 2025, month: 3 },
       { fuel: 'diesel', usage: 'on_road', plate: '34ABC102', quantity: '50', year: 2025, month: 3 },
-      { fuel: 'diesel', usage: 'off_road', plate: '01006128', quantity: '30', year: 2025, month: 3 },
+      { fuel: 'diesel', usage: 'off_road', plate: '01000001', quantity: '30', year: 2025, month: 3 },
       { fuel: 'petrol', usage: 'on_road', plate: '34ABC101', quantity: '20', year: 2025, month: 3 },
       { locationId: depot.id, fuel: 'diesel', usage: 'on_road', plate: '06XY99', quantity: '10', year: 2025, month: 3 },
     ]);
@@ -154,7 +154,7 @@ describe('bulk package formation against the database (task 9.6)', () => {
     expect(await owner.bulkRow.count({ where: { importBatchId: upload, state: 'packaged', fuelBatchId: { not: null } } })).toBe(5);
     // A plate reaches no record and no audit row.
     const trail = await owner.auditLog.findMany({ where: { organisationId: tenant.organisationId, entity: { in: ['fuel_batch', 'activity_record'] } } });
-    expect(JSON.stringify(trail)).not.toMatch(/34ABC10|01006128|06XY99/);
+    expect(JSON.stringify(trail)).not.toMatch(/34ABC10|01000001|06XY99/);
 
     // Called again: nothing staged, nothing formed twice.
     const again = await f.formPackages(mk, upload);

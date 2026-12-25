@@ -339,16 +339,16 @@ function largeChartFixture(): CompanyTreeDTO {
     nodes.push({ id, parentId, kind: 'company', nodeType, name, actions: [], holdsRecords: false, active: true,
       chartSector: label ? { label, paletteSlot: slot } : null });
   }
-  companyNode('holding', 'org', 'Ahlatcı Holding', 'holding');
+  companyNode('holding', 'org', 'Sınamacı Holding', 'holding');
   companyNode('gas-group', 'holding', 'Natural gas companies', 'sector_group');
-  companyNode('gas', 'gas-group', 'Ahlatcı Doğal Gaz', 'company', 'Natural gas');
-  companyNode('denizli', 'gas', 'Enerya Denizli', 'child_company', 'Natural gas');
-  companyNode('konya', 'gas', 'Enerya Konya', 'child_company', 'Natural gas');
-  companyNode('health', 'holding', 'Çorum Sağlık', 'company', 'Health', 1);
+  companyNode('gas', 'gas-group', 'Sınamacı Doğal Gaz', 'company', 'Natural gas');
+  companyNode('guney', 'gas', 'Ornega Güney', 'child_company', 'Natural gas');
+  companyNode('kuzey', 'gas', 'Ornega Kuzey', 'child_company', 'Natural gas');
+  companyNode('health', 'holding', 'Çankırı Sağlık', 'company', 'Health', 1);
   for (let i = 2; i < 13; i++) companyNode('sector-' + i, 'holding', 'Company ' + i, 'company', 'Sector ' + i, i % 12);
   for (let i = 0; i < 180; i++) {
-    nodes.push({ id: 'site-' + i, parentId: i % 2 ? 'konya' : 'denizli', kind: 'location', nodeType: null,
-      name: i >= 178 ? 'Acıpayam RMS-A' : 'Station ' + i, actions: [], holdsRecords: false, active: true });
+    nodes.push({ id: 'site-' + i, parentId: i % 2 ? 'kuzey' : 'guney', kind: 'location', nodeType: null,
+      name: i >= 178 ? 'Kırpınar RMS-A' : 'Station ' + i, actions: [], holdsRecords: false, active: true });
   }
   return { organisationId: 'org', chartRootIds: ['holding'], nodes, people: [] };
 }
@@ -364,7 +364,7 @@ test('large mock hierarchy fits and navigates by company and location on both ho
     await expect(cards).toHaveCount(16);
     await expect(page.getByTestId('chart-legend').getByRole('listitem')).toHaveCount(13);
     await expect(page.getByTestId('tree-node-health')).toContainText('Health');
-    await expect(page.getByTestId('tree-node-denizli')).toContainText('Natural gas');
+    await expect(page.getByTestId('tree-node-guney')).toContainText('Natural gas');
     const bounds = await viewport.boundingBox();
     expect(bounds).toBeTruthy();
     async function expectFit() {
@@ -397,22 +397,22 @@ test('large mock hierarchy fits and navigates by company and location on both ho
       await page.getByRole('button', { name: enSubsidiaries.chart.fit, exact: true }).click();
       await expect.poll(transform).toBe(fitted);
     }
-    await page.getByRole('button', { name: 'Hide what is under Ahlatcı Doğal Gaz' }).click();
+    await page.getByRole('button', { name: 'Hide what is under Sınamacı Doğal Gaz' }).click();
     await expect(viewport.getByText('2 hidden')).toBeVisible();
-    await page.getByRole('searchbox').fill('ACIPAYAM RMS-A');
-    await expect(page.getByRole('button', { name: /Acıpayam RMS-A/ })).toHaveCount(2);
-    await page.getByRole('button', { name: 'Acıpayam RMS-A Enerya Denizli' }).press('Enter');
-    await expect(page.getByTestId('tree-panel-name')).toHaveText('Enerya Denizli');
+    await page.getByRole('searchbox').fill('KIRPINAR RMS-A');
+    await expect(page.getByRole('button', { name: /Kırpınar RMS-A/ })).toHaveCount(2);
+    await page.getByRole('button', { name: 'Kırpınar RMS-A Ornega Güney' }).press('Enter');
+    await expect(page.getByTestId('tree-panel-name')).toHaveText('Ornega Güney');
     const location = page.getByTestId('panel-node-site-178');
     await expect(location).toBeInViewport();
     await expect(location).toHaveAttribute('aria-current', 'true');
     await location.evaluate(button => { button.closest('ul')!.scrollTop = 0; });
     await expect(location).not.toBeInViewport();
-    await page.getByRole('searchbox').fill('Acıpayam');
-    await page.getByRole('button', { name: 'Acıpayam RMS-A Enerya Denizli' }).press('Enter');
+    await page.getByRole('searchbox').fill('Kırpınar');
+    await page.getByRole('button', { name: 'Kırpınar RMS-A Ornega Güney' }).press('Enter');
     await expect(location).toBeInViewport();
     await page.getByRole('button', { name: enSubsidiaries.chart.close }).press('Enter');
-    const owner = page.getByTestId('tree-node-denizli');
+    const owner = page.getByTestId('tree-node-guney');
     await expect(owner).toBeFocused();
     await expect(owner).toContainText('90');
     const centered = await transform();
@@ -491,7 +491,7 @@ test('a standard user has no chart entry point on either host', async ({ page })
 test('a denied panel write rechecks access and removes a revoked chart', async ({ page }) => {
   await login(page, ADMIN_EMAIL);
   const tree = largeChartFixture();
-  tree.nodes.find(n => n.id === 'denizli')!.actions = ['retire'];
+  tree.nodes.find(n => n.id === 'guney')!.actions = ['retire'];
   let denied = false;
   const refusal = { status: 403, json: { code: 'forbidden', statusCode: 403 } };
   await page.route('**/api/v1/company-tree', route => route.fulfill(denied ? refusal : { json: tree }));
@@ -500,7 +500,7 @@ test('a denied panel write rechecks access and removes a revoked chart', async (
     return route.fulfill(refusal);
   });
   await page.goto('/subsidiaries');
-  await select(page, 'denizli');
+  await select(page, 'guney');
   await page.getByTestId('tree-action-retire').click();
   await page.getByTestId('tree-retire-submit').click();
   await expect(page.getByTestId('company-tree-forbidden')).toBeVisible();

@@ -1,23 +1,27 @@
+> **Redacted copy.** The reference customer's and its companies' names are replaced with examples, because this
+> repository is public; every figure, formula and other word is as signed. The owner keeps the signed original
+> (SHA-256 `d5033a69f93ce8d5dce0919914b636aa4e1eb464c99251cd19d0951c1514e58c`).
+
 # TONYAI — Hesaplama Motoru (`Calculation Engine`) Sapma Analizi ve Düzeltilmiş Kesin Spesifikasyon (`v2.1`)
 
 **Doküman Kodu:** `TONY-CALC-ENGINE-SPEC-V2.1`  
 **Tarih:** 26 Kasım 2026  
 **Hazırlayan:** Nebil Arda Gökceviz (CEO & Baş Gözden Geçiren)  
-**Referans Doğrulama Dosyası:** `ENERYA ENERJİ A.Ş. V8-2.xlsx` (Resmi 2025 Envanteri — Tüm Formüller Satır Satır Doğrulandı)  
+**Referans Doğrulama Dosyası:** `ÖRNEK ENERJİ A.Ş. V8-2.xlsx` (Resmi 2025 Envanteri — Tüm Formüller Satır Satır Doğrulandı)  
 **Amaç:** Yazılımda gözlemlenen binde $5$ ($\approx 0,5\%$) civarındaki hesaplama sapmalarının kök nedenlerini gidermek, Yangın Söndürme Sistemleri ve Tüplerinin (Sabit + Taşınabilir + Dolum + Kapsam Dışı KKT/Köpüklü) hesaplama kurallarını netleştirmek ve Excel ile **sıfır sapma ($\pm 0,0001\%$)** üretecek kesin hesaplama motoru kurallarını belirlemek.
 
 ---
 
 ## 1. Sapma Kök Neden Analizi (Excel vs. Önceki MD Karşılaştırması)
 
-`ENERYA ENERJİ A.Ş. V8-2.xlsx` içindeki tüm formüller ile önceki MD dokümanımız satır satır karşılaştırıldığında **6 somut sapma kaynağı** tespit edilmiştir:
+`ÖRNEK ENERJİ A.Ş. V8-2.xlsx` içindeki tüm formüller ile önceki MD dokümanımız satır satır karşılaştırıldığında **6 somut sapma kaynağı** tespit edilmiştir:
 
 | # | Modül / Kalem | Tespit Edilen Hata / Farklılık | Yarattığı Sapma | Kesin Çözüm (`v2.1`) |
 | :---: | :--- | :--- | :---: | :--- |
 | **1** | **Hareketli Yanma (`1.2`) Birleşik Faktör Tablosu** | Önceki MD Bölüm 4.4'teki "Birleşik Eşdeğer ($\text{kgCO}_2\text{e/L}$)" sütununda `ON ROAD (Diesel)` için $2,668403$ (gerçeği **$2,666195$**), `ON ROAD (LPG)` için $1,656513$ (gerçeği **$1,655666$**), `OFF ROAD (Gasoline)` için $2,277722$ (gerçeği **$2,277026$**), `OFF ROAD (Diesel)` için $2,907271$ (gerçeği **$2,905286$**) yazılmıştı. Yuvarlanmış birleşik katsayılar doğrudan çarpıldığında sapma oluşuyor. | **$+0,31$ ile $+0,83$ binde** | Yazılım asla yuvarlanmış birleşik $\text{kgCO}_2\text{e/L}$ kullanmamalı; her zaman $\text{Miktar} \times \text{Yoğunluk} \times \text{NCV} \times 4,184 \times 10^{-9} \times (\text{EF}_{\text{CO}_2} \times 1 + \text{EF}_{\text{CH}_4} \times 27 + \text{EF}_{\text{N}_2\text{O}} \times 273)$ zincirini çalıştırmalıdır. |
 | **2** | **Kalori Çarpanı Tutarsızlığı ($4,184$ vs $4,1868$)** | Excel'in `1.1 Doğalgaz` ve `1.2 Hareketli Yanma` sayfaları **$4,184\text{ kJ/kcal}$** kullanırken, `1.1 Diğer Sabit Yanmalar` (Jeneratör Dizel/Benzin) sayfası **$4,1868\text{ kJ/kcal}$** ($4186,8 / 10^{12}$) kullanmaktadır. | **$+0,67$ binde** ($0,067\%$) | Tüm yakıt modüllerinde tek standart olarak **$4,184\text{ kJ/kcal}$** sabitlenir (Excel'deki `1.1 Diğer Sabit Yanmalar` sayfasındaki $4186,8$ istisnası bilinçli olarak $4,184$'e standardize edilmiştir). |
 | **3** | **Doğalgaz (`1.1`) BOTAŞ GCV Düzeltme Oranı ($9155 / \text{GCV}_{\text{fatura}}$)** | Excel'in `1.1 Doğalgaz` sayfasındaki $1.991$ satırın tamamı $M \times (9155 / \text{GCV}_{\text{fatura}}) \times 8250 \times 4,184 \times 10^{-9}$ formülüyle çalışır. Yazılımda $(9155 / \text{GCV}_{\text{fatura}})$ atlanıp düz $8.250$ kullanıldığında toplam doğalgazda **$+21,01$ binde ($+2,10\%$)**, altın vektörde $8.078,668$ yerine yuvarlanmış $8.080$ girildiğinde **$+0,17$ binde** sapma oluşur. | **$+0,17$ ile $+21,01$ binde** | $\text{Sm}^3$ girişinde iki net mod tanımlanır: (a) Fatura GCV girilirse $\text{Efektif NCV} = 8250 \times (9155 / \text{GCV}_{\text{fatura}})$, (b) GCV girilmezse varsayılan $\text{NCV} = 8.250\text{ kcal/Sm}^3$ (elle revize edilebilir). |
-| **4** | **Şebeke Kaçağı (`1.4 Atmosfere Kaçan Gazlar`) Sabit vs. Şirket Bazlı Yoğunluk/$\text{CH}_4$** | Önceki MD'de yalnızca Aksaray'ın değerleri ($0,7409$ ve $92\%$) tek sabit gibi verilmişti. Oysa Excel'de her dağıtım şirketinin kendi yıllık fiili yoğunluğu ($0,73068$–$0,75000$) ve $\text{CH}_4$ oranı ($0,92$–$0,96$) vardır. Tek sabit kullanıldığında Konya'da $+0,55$, Ereğli'de $-0,95$, Denizli'de $-1,32$, Erzincan'da $-2,52$, Aydın'da $+3,08$, Karaman'da $-6,77$, Antalya'da $-14,41$, Marmara Çorlu/Yalova'da $-53,29$ binde (toplamda **$-17,85$ binde**) sapma çıkar. Ayrıca $273/288$ yerine $273,15/288,15$ kullanılırsa $+0,03$ binde fark oluşur. | **$0,55$ ile $53,29$ binde** | $\text{Stdm}^3 \rightarrow \text{Sm}^3$ çevrimi tam olarak $\times (273 / 288)$ yapılır. Yoğunluk ve $\text{CH}_4$ oranı son kullanıcıya kapalı kalır, ancak **`super_admin` / iştirak bazlı sabit profil** olarak (varsayılan $0,7409$ ve $0,92$) tanımlanabilir olmalıdır. |
+| **4** | **Şebeke Kaçağı (`1.4 Atmosfere Kaçan Gazlar`) Sabit vs. Şirket Bazlı Yoğunluk/$\text{CH}_4$** | Önceki MD'de yalnızca Şirket A'nın değerleri ($0,7409$ ve $92\%$) tek sabit gibi verilmişti. Oysa Excel'de her dağıtım şirketinin kendi yıllık fiili yoğunluğu ($0,73068$–$0,75000$) ve $\text{CH}_4$ oranı ($0,92$–$0,96$) vardır. Tek sabit kullanıldığında Şirket B'de $+0,55$, Şirket C'de $-0,95$, Şirket D'de $-1,32$, Şirket E'de $-2,52$, Şirket F'de $+3,08$, Şirket G'de $-6,77$, Şirket H'de $-14,41$, Şirket I'da $-53,29$ binde (toplamda **$-17,85$ binde**) sapma çıkar. Ayrıca $273/288$ yerine $273,15/288,15$ kullanılırsa $+0,03$ binde fark oluşur. | **$0,55$ ile $53,29$ binde** | $\text{Stdm}^3 \rightarrow \text{Sm}^3$ çevrimi tam olarak $\times (273 / 288)$ yapılır. Yoğunluk ve $\text{CH}_4$ oranı son kullanıcıya kapalı kalır, ancak **`super_admin` / iştirak bazlı sabit profil** olarak (varsayılan $0,7409$ ve $0,92$) tanımlanabilir olmalıdır. |
 | **5** | **Soğutucu ve Söndürme Gazları (`1.4 Sızıntı`) GWP Hataları ve Eksik Gazlar** | Önceki MD Bölüm 4.6'da **`R-410A`** için $2.256$ (Excel kesin değeri **$2.255,5$** $\rightarrow +0,22$ binde) ve **$\text{SF}_6$** için yanlışlıkla $25.200$ (IPCC AR6 & Excel kesin değeri **$24.300$** $\rightarrow +37,0$ binde) yazılmıştı. Ayrıca Excel'de aktif kullanılan `R-134yf` ($1,0$), `R-600A` ($3,0$) ve `R-123` ($77,0$) gazları MD'de eksikti. | **$+0,22$ ile $+37,0$ binde** | Aşağıdaki Bölüm 2.5'te tüm soğutucu ve yangın söndürücü gazların **IPCC AR6 & Excel doğrulanmış kesin GWP tablosu** güncellenmiştir. |
 | **6** | **Ara Basamak Yuvarlaması (Intermediate Rounding)** | Ara basamakta $\text{TJ}$ değerinin 4 haneye yuvarlanması (ör. $0,0024996956$ yerine $0,0025$ alınması) küçük faturalarda **binde $1$–$5$** sapmaya yol açar. | **$1$ ile $5$ binde** | Motor tüm ara çarpımları **tam `IEEE 754 float64` (double precision)** ile yapmalı; yuvarlama **yalnızca UI gösteriminde ve rapor çıktısında** uygulanmalıdır. |
 
@@ -43,7 +47,7 @@
 * **Giriş Birimleri:** $\text{Sm}^3$ (ana birim), $\text{m}^3$ (zorunlu `volumeCorrectionFactor` ile $\text{Sm}^3 = \text{m}^3 \times \text{VCF}$), $\text{kWh (doğal gaz)}$ (zorunlu `cvBasis = NET`; `GROSS` ise `HTTP 422` Fail-Closed).
 * **Enerji Formülü ($\text{TJ}$, Net CV):**
   * **Eğer $\text{Sm}^3$ (veya $\text{m}^3 \times \text{VCF}$) girildiyse:**
-    * *Durum 1 (Fatura GCV girildiyse — Enerya tam uyumlu mod):*  
+    * *Durum 1 (Fatura GCV girildiyse — Örnek Enerji tam uyumlu mod):*  
       $$\text{Efektif\_NCV} = 8250 \times \frac{9155}{\text{GCV}_{\text{fatura}}}$$
       $$\text{TJ} = \text{Miktar}_{\text{Sm}^3} \times \text{Efektif\_NCV} \times 4,184 \times 10^{-9}$$
     * *Durum 2 (Fatura GCV girilmediyse — Standart / Elle Revize NCV modu):*  
@@ -97,7 +101,7 @@
 * **Emisyon Formülü ($\text{tCO}_2\text{e}$):**
   $$\text{kgCH}_4 = \text{Sm}^3_{0^\circ\text{C}} \times \text{Yoğunluk (kg/Sm}^3) \times \text{CH}_4\text{\_Oranı}$$
   $$\text{tCO}_2\text{e} = \frac{\text{kgCH}_4}{1000} \times 29,8 \quad (\text{CO}_2 = 0,\; \text{N}_2\text{O} = 0)$$
-* **Parametre Yönetimi:** `Yoğunluk` ve `CH4_Oranı` veri giriş ekranında son kullanıcıya (`data_entry`) kapalıdır. Varsayılan profil $\text{Yoğunluk} = 0,7409\text{ kg/Sm}^3$, $\text{CH}_4\text{\_Oranı} = 0,92$ olup; `super_admin` bağlı şirket ayarlarından iştirak bazlı yıllık ortalama fiili değerleri (ör. Marmara Çorlu/Yalova için $0,75$ ve $0,96$) tanımlayabilmelidir.
+* **Parametre Yönetimi:** `Yoğunluk` ve `CH4_Oranı` veri giriş ekranında son kullanıcıya (`data_entry`) kapalıdır. Varsayılan profil $\text{Yoğunluk} = 0,7409\text{ kg/Sm}^3$, $\text{CH}_4\text{\_Oranı} = 0,92$ olup; `super_admin` bağlı şirket ayarlarından iştirak bazlı yıllık ortalama fiili değerleri (ör. Şirket I için $0,75$ ve $0,96$) tanımlayabilmelidir.
 
 ---
 
@@ -113,10 +117,10 @@ $$\text{Toplam\_tCO}_2\text{e} = \text{Sızıntı\_tCO}_2\text{e} + \text{Dolum\
 
 #### B) Yangın Söndürme Sistemleri ve Tüpleri — Özel İş Kuralları (`Fire Suppression & Extinguishers`)
 1. **Sabit Yangın Söndürme Sistemleri (`Fixed Fire Suppression Systems` — Veri Merkezi, Pano Odası vb.):**
-   * **Varsayılan Yıllık Kaçak Oranı:** **$2,0\%$** ($0,02$) *(Enerya V8-2 `EF Tablolar` Tablo 2 & IPCC 2006 Vol. 3 Ch. 7)*.
+   * **Varsayılan Yıllık Kaçak Oranı:** **$2,0\%$** ($0,02$) *(Örnek Enerji V8-2 `EF Tablolar` Tablo 2 & IPCC 2006 Vol. 3 Ch. 7)*.
    * **Tipik Gazlar:** `FM200 (HFC-227ea)` ($\text{GWP} = 3.600,0$), $\text{CO}_2$ ($\text{GWP} = 1,0$), `Novec 1230 (FK-5-1-12)` ($\text{GWP} = 0,114$ — IPCC AR6).
 2. **Taşınabilir Yangın Söndürme Tüpleri (`Portable Fire Extinguishers`):**
-   * **Varsayılan Yıllık Kaçak Oranı:** **$4,0\%$** ($0,04$) *(Enerya V8-2 `EF Tablolar` Tablo 2)*.
+   * **Varsayılan Yıllık Kaçak Oranı:** **$4,0\%$** ($0,04$) *(Örnek Enerji V8-2 `EF Tablolar` Tablo 2)*.
    * **Tipik Gaz:** $\text{CO}_2$ ($\text{GWP} = 1,0$).
 3. **Sera Gazı İçermeyen Tüpler — Kapsam Dışı (`Zero-GHG`) Kuralı:**
    * **KKT (Kuru Kimyevi Toz / ABC Tozu)**, **Köpüklü (AFFF)** ve **Sulu** yangın söndürme tüpleri sera gazı içermez ($\text{GWP} = 0$).
@@ -124,7 +128,7 @@ $$\text{Toplam\_tCO}_2\text{e} = \text{Sızıntı\_tCO}_2\text{e} + \text{Dolum\
 4. **Geçerli Kanıt Dokümanları (`K5` Kararı Uyarınca):**
    * Kurulu kapasite bazlı hesaplamalarda fatura aranmaz; *İmzalı Yangın Ekipman Envanter Listesi*, *Periyodik Basınç/Bakım Kontrol Formu* veya *Dolum/Tatbikat Servis Tutanağı* kanıt olarak kabul edilir.
 
-#### C) Tüm Cihaz Tipleri Varsayılan Yıllık Kaçak Oranları (Enerya V8-2 `EF Tablolar` Tablo 2)
+#### C) Tüm Cihaz Tipleri Varsayılan Yıllık Kaçak Oranları (Örnek Enerji V8-2 `EF Tablolar` Tablo 2)
 * **Yangın Söndürme Sistemi (Sabit):** **$2,0\%$** ($0,02$)
 * **Yangın Söndürme Tüpü (Taşınabilir):** **$4,0\%$** ($0,04$)
 * **Transformatör Kesici Gazı ($\text{SF}_6$):** **$0,01\%$** ($0,0001$)

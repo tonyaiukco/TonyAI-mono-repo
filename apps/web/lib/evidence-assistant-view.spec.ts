@@ -23,7 +23,7 @@ const tr = copyFor("evidenceAssistant", "tr") as Parameters<typeof lineText>[2];
 
 const invoice: EvidenceAssistantInvoiceDTO = {
   invoiceNo: "DAU0000000000244", series: "DAU", periodText: "01.02.2025 - 15.02.2025", periodFrom: "2025-02-01", periodTo: "2025-02-15",
-  buyerName: "ÖRNEK LOJİSTİK A.Ş.", buyerTaxId: "0000000000", file: { id: "f", fileName: "duman_petrol.pdf" }, pageFrom: 3, pageTo: 3,
+  buyerName: "ÖRNEK LOJİSTİK A.Ş.", buyerTaxId: "0000000000", file: { id: "f", fileName: "fuel_invoices.pdf" }, pageFrom: 3, pageTo: 3,
 };
 
 describe("the comparison line (INC-2.9 §5's shape)", () => {
@@ -52,12 +52,12 @@ describe("the comparison line (INC-2.9 §5's shape)", () => {
     expect(periodLabel({ periodFrom: "2025-02-16", periodTo: "2025-03-02", periodText: null })).toBe("16.02.2025–02.03.2025");
     expect(periodLabel({ periodFrom: null, periodTo: null, periodText: "2025-03-02" })).toBe("2025-03-02");
     expect(periodLabel({ periodFrom: null, periodTo: null, periodText: null })).toBe("—");
-    expect(shortInvoiceNo("OZK2025000011923")).toBe("OZK…923");
+    expect(shortInvoiceNo("OZK2025000000123")).toBe("OZK…123");
   });
 
   it("names the file and its pages", () => {
-    expect(fileText(invoice, tr)).toBe("Dosya: duman_petrol.pdf, sayfa 3");
-    expect(fileText({ ...invoice, pageFrom: 11, pageTo: 12 }, en)).toBe("File: duman_petrol.pdf, pages 11–12");
+    expect(fileText(invoice, tr)).toBe("Dosya: fuel_invoices.pdf, sayfa 3");
+    expect(fileText({ ...invoice, pageFrom: 11, pageTo: 12 }, en)).toBe("File: fuel_invoices.pdf, pages 11–12");
   });
 });
 

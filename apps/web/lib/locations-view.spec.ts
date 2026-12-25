@@ -3,8 +3,8 @@ import { locationFormPayload } from './locations-view';
 
 describe('the location form (Phase 3, Bug Report v5 item 09)', () => {
   it('a new location sends a name, its type and its city, and no geography (the company\'s)', () => {
-    expect(locationFormPayload({ name: ' Merkez Ofis ', locationType: 'office', city: 'Çorum' }, null).create).toEqual({
-      name: 'Merkez Ofis', locationType: 'office', city: 'Çorum',
+    expect(locationFormPayload({ name: ' Merkez Ofis ', locationType: 'office', city: 'Çankırı' }, null).create).toEqual({
+      name: 'Merkez Ofis', locationType: 'office', city: 'Çankırı',
     });
     expect(locationFormPayload({ name: 'Kızılay Mağaza', locationType: 'retail_shop', city: '  ' }, null).create).toEqual({
       name: 'Kızılay Mağaza', locationType: 'retail_shop', city: null,
@@ -27,7 +27,7 @@ describe('the location form (Phase 3, Bug Report v5 item 09)', () => {
   it('keeps an earlier stored type unless another is chosen, and sends a changed type', () => {
     expect(locationFormPayload({ name: 'X', locationType: 'apartment', city: '' }, { locationType: 'apartment' }).update)
       .toEqual({ name: 'X', city: null });
-    expect(locationFormPayload({ name: 'X', locationType: 'station', city: 'Konya' }, { locationType: 'apartment' }).update)
-      .toEqual({ name: 'X', city: 'Konya', locationType: 'station' });
+    expect(locationFormPayload({ name: 'X', locationType: 'station', city: 'Ankara' }, { locationType: 'apartment' }).update)
+      .toEqual({ name: 'X', city: 'Ankara', locationType: 'station' });
   });
 });

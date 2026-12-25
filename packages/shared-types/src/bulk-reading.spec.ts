@@ -122,7 +122,7 @@ describe('numbers: one format per column', () => {
 describe('exact decimals', () => {
   it('sums exactly and compares within a tolerance', () => {
     expect(sumBulkDecimals(['0.1', '0.2'])).toBe('0.3');
-    expect(sumBulkDecimals(['1063985.33', '729586.95'])).toBe('1793572.28');
+    expect(sumBulkDecimals(['700000.33', '534566.95'])).toBe('1234567.28');
     expect(sumBulkDecimals(['5', '-7.25'])).toBe('-2.25');
     expect(sumBulkDecimals([])).toBe('0');
     expect(bulkDecimalsWithin('100.01', '100', '0.01')).toBe(true);

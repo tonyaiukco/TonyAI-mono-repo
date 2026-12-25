@@ -201,7 +201,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   own_account_forbidden: () => new OwnAccountError('disable'),
   reporter_grant_review_required: () => new ReporterGrantReviewRequiredError(),
   last_masterkey: () => new LastMasterkeyError(),
-  company_already_registered: () => companyAlreadyRegistered('Ahlatcı Metal Rafineri A.Ş.'),
+  company_already_registered: () => companyAlreadyRegistered('Sınamacı Metal Rafineri A.Ş.'),
   company_logo_invalid: () => companyLogoInvalid(),
   access_role_mismatch: () => new AccessRoleMismatchError(),
   membership_role_conflict: () => new MembershipRoleConflictError('standard_user'),

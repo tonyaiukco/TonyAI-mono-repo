@@ -1,6 +1,6 @@
 // calc-engine-v2-1-conformance, task 1.5 (design decision 2): the erratum of
 // the fire suppression edition, from the reviewer's calculation specification
-// v2.1 (TONY-CALC-ENGINE-SPEC-V2.1, 26 November 2026, committed unchanged at
+// v2.1 (TONY-CALC-ENGINE-SPEC-V2.1, 26 November 2026, committed at
 // docs/uat/v4/).
 //
 // It supersedes the fire suppression edition (TONYAI-EF-TR-FIRE-2026.11-AR6,

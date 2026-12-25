@@ -74,13 +74,13 @@ and the proxy redirect when Auth rejects a saved session.
 2. **Links.** Every relative link in the Markdown under `docs/`, `infra/`, `.claude/`, `.github/` and the root resolves; a link into `docs/README.md`, `docs/status/`, `docs/plan/` or `docs/decisions/`, or to a decision anchor, must name a fragment the target defines.
 3. **Index.** Every document under `docs/` has a row in `docs/README.md` (or in a README it delegates to), and every row has a class (living, source record, archive) and a purpose.
 4. **Decision chain.** Every identifier in `docs/decisions/README.md` links the log of its month at its own anchor, the entry there starts with its date, and every anchor in a log has exactly one index row.
-5. **Sources.** The frozen source paths that sealed releases, seed rows or tests cite (`FROZEN_PATHS`) stay where they are, and the two reviewer-signed sources keep their approved SHA-256 (`SIGNED_DIGESTS`).
+5. **Sources.** The frozen source paths that sealed releases, seed rows or tests cite (`FROZEN_PATHS`) stay where they are, and the redacted copies of the two reviewer-signed sources keep their approved SHA-256 (`SIGNED_DIGESTS`) and name their signed original's (`ORIGINAL_DIGESTS`).
 6. **Instruction surfaces.** `CLAUDE.md`, `AGENTS.md`, `README.md`, the status snapshot, the launch plan, the execution rules, `.claude/agents/`, `.claude/skills/`, `.github/` and `docs/development/` name only `docs/` paths that exist and never the retired planning file; the rule files also never name a retired role.
 7. **Retired file.** The retired planning file stays absent; its content lives in `docs/status/`, `docs/plan/` and `docs/decisions/`, its history in the tag `planning-file-final`.
 
 Run it with `node --test infra/tests/docs_knowledge.test.mjs`. CI runs it in the `build` job's existing `node --test infra/tests/*.test.mjs` step, so it gates every pull request.
 
-**A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change.
+**A new edition of a signed source.** A correction to a reviewer-signed source is a new file, a new edition, never an edit of the signed one. Add the new file's path to `FROZEN_PATHS` when something cites it, and when it is signed, its SHA-256 to `SIGNED_DIGESTS`. The old file and its digest never change. The one exception was the owner's redaction of the customer's names on 2026-12-25 ([D-20261225-09](../decisions/log/2026-12.md#d-20261225-09)).
 
 ## Production release tests
 

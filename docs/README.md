@@ -49,16 +49,16 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`development/testing.md`](development/testing.md) | living | Testing guide: suites, CI jobs, the documentation test. |
 | [`development/troubleshooting.md`](development/troubleshooting.md) | living | Troubleshooting guide. |
 | [`md_docs/calculation_logic.md`](md_docs/calculation_logic.md) | living | Calculation engine and placeholder factor values; its path is the placeholder seed's `source`, so it never moves. |
-| [`md_docs/Revision MD.md`](md_docs/Revision%20MD.md) | source record | The reviewer-signed TR factor package source (Turkish original, cited by sealed factor releases; pinned by digest). |
+| [`md_docs/Revision MD.md`](md_docs/Revision%20MD.md) | source record | The reviewer-signed TR factor package source (Turkish; a copy with the customer's names redacted; cited by sealed factor releases; pinned by digest). |
 | [`md_docs/functional_requirements.md`](md_docs/functional_requirements.md) | living | Functional requirements. |
 | [`md_docs/permissions_and_roles.md`](md_docs/permissions_and_roles.md) | living | Permissions and role-based access. |
 | [`md_docs/validation_anomaly_rules.md`](md_docs/validation_anomaly_rules.md) | living | Validation and anomaly detection rules. |
 | [`md_docs/data_entry_page.md`](md_docs/data_entry_page.md) | living | Page spec: Data Entry. |
 | [`md_docs/ui_spec.md`](md_docs/ui_spec.md) | living | UI specification; §11 holds the tier-naming terminology rule. |
 | [`uat/v4_qa_handover.md`](uat/v4_qa_handover.md) | living | QA's open checks on hosted QA: the real-file tests T1–T11, a short screen pass and the waiting invoice reader. Real figures stay with the owner. |
-| [`uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md`](uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md) | source record | The reviewer's calculation specification v2.1 (`TONY-CALC-ENGINE-SPEC-V2.1`, Turkish original; read by a factor-release test; pinned by digest). |
+| [`uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md`](uat/v4/tonyai_hesaplama_motoru_sapma_analizi_ve_kesin_spesifikasyon_v2_1.md) | source record | The reviewer's calculation specification v2.1 (`TONY-CALC-ENGINE-SPEC-V2.1`, Turkish; a copy with the customer's names redacted; read by a factor-release test; pinned by digest). |
 
-`md_docs/` keeps its name because two paths in it are data: `md_docs/Revision MD.md` is stored in sealed factor-release files and printed in issued reports, and `md_docs/calculation_logic.md` is the placeholder seed's `source`. The third frozen path is the v2.1 specification, which a factor-release test reads from disk. The two signed sources are pinned by SHA-256 in the documentation test.
+`md_docs/` keeps its name because two paths in it are data: `md_docs/Revision MD.md` is stored in sealed factor-release files and printed in issued reports, and `md_docs/calculation_logic.md` is the placeholder seed's `source`. The third frozen path is the v2.1 specification, which a factor-release test reads from disk. The redacted copies of the two signed sources are pinned by SHA-256 in the documentation test; each names its signed original's SHA-256, and the owner keeps the originals ([D-20261225-09](decisions/log/2026-12.md#d-20261225-09)).
 
 ## Where the former planning file went
 
