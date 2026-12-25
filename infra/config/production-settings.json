@@ -14,7 +14,7 @@
   "review_ancestor_routing": true,
   "runtime_limits": {},
   "web_replicas": {
-    "min": 0,
+    "min": 1,
     "max": 2
   }
 }
