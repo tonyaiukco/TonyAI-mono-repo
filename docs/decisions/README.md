@@ -10,6 +10,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261225-04](log/2026-12.md#d-20261225-04) | 2026-12-25 | Production's app settings live in the reviewed file `infra/config/production-settings.json` and change only with an approved Deploy Production run; Terraform no longer owns their live values; the terminal promotion path is retired; one web copy keeps running (owner; amends D-20261225-01 (5)) |  |
 | [D-20261225-03](log/2026-12.md#d-20261225-03) | 2026-12-25 | LP2-04 accepted after the owner's check of `app.tonyai.io`; `main` keeps a pull request and green CI without a required review, also for `.github/` and `infra/` (owner) |  |
 | [D-20261225-02](log/2026-12.md#d-20261225-02) | 2026-12-25 | `dnzbekts` may approve production deploys beside `tonyaiukco`; one approval is enough; `main` only and no administrator bypass stay (owner; amends D-20261225-01 (2)) |  |
 | [D-20261225-01](log/2026-12.md#d-20261225-01) | 2026-12-25 | Production is open; ordinary production releases run from a manually started, owner-approved GitHub workflow with its own Azure identity: QA's API image, a web rebuild, pending migrations; no QA data copied; configuration unchanged by the workflow (owner; amends D-20261223-02 (4)) |  |

@@ -4,12 +4,14 @@ from pathlib import Path
 from pooler import SafeFailure
 
 DEFAULTS = json.loads((Path(__file__).resolve().parents[1] / 'config/runtime-limits.json').read_text())
+# The API's own tighter ceilings (LIMIT_MAXIMUMS in runtime-config.ts): above one it does not start.
+MAXIMUMS = {'AUTH_EMAIL_PER_IP_PER_MINUTE': 10000}
 
 
 def validate_limits(overrides):
     if not isinstance(overrides, dict) or set(overrides) - set(DEFAULTS):
         raise SafeFailure('Unknown runtime limit.')
-    if any(type(v) is not int or not 1 <= v <= 2147483647 for v in overrides.values()):
+    if any(type(v) is not int or not 1 <= v <= MAXIMUMS.get(k, 2147483647) for k, v in overrides.items()):
         raise SafeFailure('Runtime budgets must be positive bounded integers.')
     limits = {**DEFAULTS, **overrides}
     if (limits['UPLOAD_USER_CONCURRENCY'] > limits['UPLOAD_CONCURRENCY']

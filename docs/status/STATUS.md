@@ -4,8 +4,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Production is open on `app.tonyai.io` (`p1-1`; LP2-04 accepted) and released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)). Hosted QA serves the same source as `ci216-1` (routing switch on).
-- No supported path changes production's configuration yet ([follow-ups](../plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
+- Production is open on `app.tonyai.io` (`p2-1`; LP2-04 accepted) and released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)). Hosted QA serves the same source as `ci216-1` (routing switch on).
+- Production's app settings change through a reviewed file and an approved run ([D-20261225-04](../decisions/log/2026-12.md#d-20261225-04)); the first run with it, then one web copy kept running, are owed.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until returned and saved again by the author.
 

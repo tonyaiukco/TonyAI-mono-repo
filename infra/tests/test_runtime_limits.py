@@ -8,7 +8,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'infra/scripts'))
-from runtime_limits import DEFAULTS, validate_limits
+from runtime_limits import DEFAULTS, MAXIMUMS, validate_limits
 from drain_api import drain, settle, revisions
 from pooler import SafeFailure
 from test_deploy_versions import inputs
@@ -19,6 +19,16 @@ class RuntimeLimitTests(unittest.TestCase):
         source = (ROOT / 'apps/api/src/common/runtime-config.ts').read_text().split('} as const;')[0]
         actual = {k: int(v.replace('_', '')) for k, v in re.findall(r'([A-Z][A-Z_]+): ([\d_]+)', source)}
         self.assertEqual(DEFAULTS, actual)
+
+    def test_the_apis_tighter_ceilings_hold_here_too(self):
+        source = (ROOT / 'apps/api/src/common/runtime-config.ts').read_text()
+        written = re.search(r'LIMIT_MAXIMUMS: Partial<Record<LimitName, number>> = \{([^}]*)\};', source)[1]
+        self.assertEqual({k: int(v.replace('_', '')) for k, v in re.findall(r'(\w+): ([\d_]+)', written)}, MAXIMUMS)
+        self.assertEqual(written.count(':'), len(MAXIMUMS))
+        for name, ceiling in MAXIMUMS.items():
+            self.assertEqual(validate_limits({name: ceiling})[name], ceiling)
+            with self.subTest(name), self.assertRaises(SafeFailure):
+                validate_limits({name: ceiling + 1})
 
     def test_every_limit_rejects_invalid_values(self):
         for name in DEFAULTS:

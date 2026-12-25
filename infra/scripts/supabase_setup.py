@@ -27,6 +27,13 @@ def transfer_runtime(api, vault, ref, journal):
     return public, versions
 
 
+def confirm_auth_change(names):
+    """Production only: the owner sees which settings differ before the first write. Names, never values."""
+    print('These production Auth settings differ from the policy: ' + ', '.join(names) + '.')
+    if input('Write the policy to production? Type yes: ').strip() != 'yes':
+        raise SafeFailure('Declined; production Auth is unchanged.')
+
+
 def run(args):
     config = json.loads(Path(args.config).read_text())
     required = {'organization_id', 'organization_slug', 'name', 'vault', 'web_origin'}
@@ -35,11 +42,16 @@ def run(args):
     if not all(re.fullmatch(r'[a-zA-Z0-9_-]+', config[k]) for k in ('organization_id', 'organization_slug', 'name')):
         raise SafeFailure('Invalid project or organization identifier.')
     from terraform_run import clean_environment
-    from foundation_contract import validate_foundation
+    from deployment_policy import production_scope
+    from foundation_contract import validate_foundation, validate_opened_production
     from session_resources import restore
     from public_hosts import is_public_host
     clean_environment()
-    foundation = validate_foundation(json.loads(Path(args.foundation).read_text()))
+    reconcile_only = getattr(args, 'reconcile_auth_only', False)
+    inputs = json.loads(Path(args.foundation).read_text())
+    # Setup accepts only an empty production foundation; its Auth policy changes only once it is open.
+    opened = reconcile_only and isinstance(inputs.get('config'), dict) and production_scope(inputs['config'])
+    foundation = (validate_opened_production if opened else validate_foundation)(inputs)
     session = restore(foundation['subscription_id'], foundation['resource_group'])
     if (session['VAULT_NAME'] != config['vault'] or session['WEB_ORIGIN'] != config['web_origin']
             or session['AZURE_TENANT_ID'] != foundation['tenant_id']):
@@ -48,12 +60,19 @@ def run(args):
     policy = None
     if foundation.get('environment') == 'production':
         from hosted_target import production_target
+        from production_terraform import HOSTS
         policy = production_target()
         if Path(args.journal).resolve() != PRODUCTION_JOURNAL:
             raise SafeFailure('Use the independent production setup journal.')
-        if (not getattr(args, 'billing_approved', False) or public_web_host is not None
-                or {**config, 'qa_project_ref': policy['qa_project_ref']} != production_binding(policy, session['WEB_ORIGIN'])):
+        target = {k: v for k, v in config.items() if k != 'public_web_host'}
+        if (not getattr(args, 'billing_approved', False)
+                or {**target, 'qa_project_ref': policy['qa_project_ref']} != production_binding(policy, session['WEB_ORIGIN'])):
             raise SafeFailure('Production requires billing approval, the reviewed project and generated web origin only.')
+        # Without the public host the policy would take app.tonyai.io out of the sign-in and reset links.
+        if reconcile_only and public_web_host != HOSTS['web']:
+            raise SafeFailure('Production Auth needs "public_web_host": "' + HOSTS['web'] + '" in the configuration.')
+        if not reconcile_only and public_web_host is not None:
+            raise SafeFailure('First-time production setup takes no public web host.')
         config['qa_project_ref'] = policy['qa_project_ref']
     elif config['name'].lower().startswith('tonyaiprod') or Path(args.journal).resolve() == PRODUCTION_JOURNAL:
         raise SafeFailure('Reserved production project or journal.')
@@ -80,7 +99,6 @@ def run(args):
             org = json_request('https://api.supabase.com/v1/organizations/' + config['organization_slug'], 'GET', token)
             if org.get('id') != config['organization_id'] or org.get('plan') != 'pro':
                 raise SafeFailure('Production needs the reviewed Pro organization.')
-        reconcile_only = getattr(args, 'reconcile_auth_only', False)
         if reconcile_only and (journal.data.get('configured') is not True
                                or not re.fullmatch(r'[a-z]{20}', journal.data.get('project_ref') or '')):
             raise SafeFailure('Auth-only reconciliation requires a completed journal with its saved project reference.')
@@ -90,7 +108,8 @@ def run(args):
             raise SafeFailure('Production project changed before setup.')
         if project.get('status') != 'ACTIVE_HEALTHY':
             raise SafeFailure('Project is still provisioning; wait, then resume the same journal.')
-        digest_label = 'Production Auth policy digest: ' if policy else 'Auth policy digest (record as the QA variable QA_AUTH_POLICY_DIGEST): '
+        digest_label = ('Auth policy digest (record as the ' + ('production variable PRODUCTION' if policy else 'QA variable QA')
+                        + '_AUTH_POLICY_DIGEST): ')
         if reconcile_only:
             public, _ = select_keys(api('/v1/projects/' + ref + '/api-keys?reveal=true'), ref)
             keys = api('/v1/projects/' + ref + '/config/auth/signing-keys')['keys']
@@ -98,7 +117,8 @@ def run(args):
                       and key.get('algorithm') in ('ES256', 'RS256')]
             if len(active) != 1:
                 raise SafeFailure('Auth reconciliation needs exactly one active asymmetric signing key; inspect before rotating.')
-            configure_auth(api, ref, config['web_origin'], public, active[0]['id'], public_web_host=config.get('public_web_host'))
+            configure_auth(api, ref, config['web_origin'], public, active[0]['id'], public_web_host=config.get('public_web_host'),
+                           **({'confirm': confirm_auth_change} if policy else {}))
             print('PASS: existing hosted Auth policy and public JWKS reconciled; no secret transfer or key rotation.')
             # Printed only after configure_auth's private readback passed (pre-g5-security-hardening).
             print(digest_label + auth_policy_digest())

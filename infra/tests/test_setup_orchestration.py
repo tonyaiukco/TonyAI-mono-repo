@@ -123,7 +123,7 @@ class SetupTests(unittest.TestCase):
             transfer = stack.enter_context(patch('supabase_setup.transfer_runtime'))
             signing = stack.enter_context(patch('supabase_setup.ensure_signing_key'))
             auth = stack.enter_context(patch('supabase_setup.configure_auth'))
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            said = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             with self.assertRaises(SafeFailure): run(args)
             project.assert_not_called()
             for missing_ref in (None, '', 'invalid'):
@@ -133,6 +133,8 @@ class SetupTests(unittest.TestCase):
             journal = Journal(args.journal, TARGET); journal.set(configured=True, project_ref=REF); journal.close()
             run(args); run(args)
             self.assertEqual(auth.call_count, 2)
+            self.assertIn('(record as the QA variable QA_AUTH_POLICY_DIGEST): authpolicy-v1:', said.getvalue())
+            self.assertNotIn('PRODUCTION', said.getvalue())
             auth.assert_called_with(unittest.mock.ANY, REF, TARGET['web_origin'], 'public', 'kid', public_web_host=None)
             # A bound public host joins the same completed journal; the journal target is unchanged.
             config.write_text(json.dumps({**TARGET, 'public_web_host': 'qa.tonyai.io'}))

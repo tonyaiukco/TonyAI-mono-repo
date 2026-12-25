@@ -29,6 +29,8 @@ OLD = {'api': 'sha256:' + '4' * 64, 'web': 'sha256:' + '5' * 64}
 STEM = 'tonyaiprod-production'
 APPS = '/subscriptions/' + SUB + '/resourceGroups/tonyai-prod-apps/providers/Microsoft.App/containerApps/'
 APPROVED = {'APPROVED_SOURCE': SHA, 'APPROVED_API_DIGEST': API, 'DESCRIBED_SOURCE': LIVE}
+SETTINGS = {kind: {'env': {}, 'secrets': {}, 'grace': 30, 'replicas': {'min': 1, 'max': 1}, 'size': {'cpu': 1, 'memory': '2Gi'}}
+            for kind in ('api', 'web')}
 MIGRATIONS = {LIVE: {'20260101000000_a': b'SELECT 1;'}, 'c' * 40: {},
               SHA: {'20260101000000_a': b'SELECT 1;', '20260102000000_b': b'SELECT 2;'}}
 
@@ -169,20 +171,23 @@ class ReleaseChoiceTests(unittest.TestCase):
             self.assertEqual((run_id, name), ('1005', 'production-release-5-1'))
             (Path(directory) / 'production.json').write_text(json.dumps({'source_sha': SHA}))
         github = GitHub([], production=[run(4), run(5), run(6, 'failure')])
-        self.assertEqual(prod.last_production_source(github, download, git), (SHA, True))
-        self.assertEqual(prod.last_production_source(GitHub([]), download, git), (prod.FIRST_RELEASE, True))
+        self.assertEqual(prod.last_production_source(github, download, git), (SHA, True, SHA))
+        self.assertEqual(prod.last_production_source(GitHub([]), download, git), (prod.FIRST_RELEASE, True, prod.FIRST_RELEASE))
         # A failed deploy may have changed production: the list is then not claimed to be exact.
-        self.assertEqual(prod.last_production_source(GitHub([], production=[run(6, 'failure')]), download, git), (prod.FIRST_RELEASE, False))
+        self.assertEqual(prod.last_production_source(GitHub([], production=[run(6, 'failure')]), download, git), (prod.FIRST_RELEASE, False, prod.UNKNOWN))
 
     def test_an_expired_or_foreign_record_starts_at_the_first_release_and_says_so(self):
         def gone(*_):
             raise SafeFailure('gone')
-        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), gone, git), (prod.FIRST_RELEASE, False))
+        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), gone, git), (prod.FIRST_RELEASE, False, SHA))
         def download(run_id, name, directory):
             (Path(directory) / 'production.json').write_text(json.dumps({'source_sha': SHA}))
+        def foreign(run_id, name, directory):
+            (Path(directory) / 'production.json').write_text(json.dumps({'source_sha': 'd' * 40}))
+        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), foreign, git), (prod.FIRST_RELEASE, False, SHA))
         # A tag named `main` runs a commit that is not on main.
         tag = GitHub([], production=[run(5, head_sha='d' * 40)])
-        self.assertEqual(prod.last_production_source(tag, download, git), (prod.FIRST_RELEASE, False))
+        self.assertEqual(prod.last_production_source(tag, download, git), (prod.FIRST_RELEASE, False, prod.UNKNOWN))
 
     def test_a_forks_or_another_workflows_run_never_counts(self):
         def download(*_):
@@ -192,7 +197,7 @@ class ReleaseChoiceTests(unittest.TestCase):
         for name, change in foreign.items():
             with self.subTest(name):
                 forged = GitHub([run(12, 'failure', **change), run(10, event='push')], [run(13, **change)], [run(5, **change)], self.published)
-                self.assertEqual(prod.last_production_source(forged, download, git), (prod.FIRST_RELEASE, True))
+                self.assertEqual(prod.last_production_source(forged, download, git), (prod.FIRST_RELEASE, True, prod.FIRST_RELEASE))
                 self.assertEqual(prod.latest_qa_run(forged), '1010')
         # GitHub's own event filter is not trusted alone.
         raw = lambda path: {'workflow_runs': [run(5, path='.github/workflows/deploy-production.yml', event='pull_request')]}
@@ -554,14 +559,16 @@ class CommandTests(unittest.TestCase):
             path.write_text(json.dumps(tested()))
             with patch.object(prod, 'verify_environment', lambda: order.append('environment')), \
                     patch.object(prod, 'latest_qa_run', lambda: order.append('latest') or '1010'), \
-                    patch.object(prod, 'last_production_source', lambda: (LIVE, True)), \
-                    patch.object(prod, 'check_candidate', lambda c: SHA), patch.object(prod, 'describe', lambda *a: ['text']), \
+                    patch.object(prod, 'last_production_source', lambda: (LIVE, True, LIVE)), \
+                    patch.object(prod, 'unfinished_production_sources', lambda: []), \
+                    patch.object(prod, 'settings_at', lambda sha, **target: SETTINGS), \
+                    patch.object(prod, 'check_candidate', lambda c: SHA), patch.object(prod, 'describe', lambda *a, **k: ['text']), \
                     patch.object(qa, 'fetch_candidate', lambda run_id, out: order.append(run_id) or path), \
                     patch.object(qa, 'Arm', side_effect=AssertionError('no Azure before approval')):
                 self.main(['prepare'], {'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary)})
                 self.main(['prepare', '--run-id', '55'], {'GITHUB_STEP_SUMMARY': str(summary)})
             self.assertEqual(order, ['environment', 'latest', '1010', 'environment', '55'])
-            self.assertEqual(output.read_text(), 'run_id=1010\nsource_sha=' + SHA + '\napi_digest=' + API + '\ndescribed=' + LIVE + '\n')
+            self.assertEqual(output.read_text(), 'run_id=1010\nsource_sha=' + SHA + '\napi_digest=' + API + '\ndescribed=' + LIVE + '\ndescribed_settings=' + LIVE + '\n')
             self.assertEqual(summary.read_text(), 'text\ntext\n')
 
     def test_every_step_after_approval_refuses_another_release(self):
@@ -577,7 +584,7 @@ class CommandTests(unittest.TestCase):
                 patch.object(prod, 'pending_migrations', lambda c, live: pending(c, live, read_git)), \
                 patch.object(prod, 'auth_policy_at', lambda sha: 'new'), patch.object(prod, 'bind') as bound, \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), \
-                patch.object(prod, 'check_live', return_value=LIVE) as live, \
+                patch.object(prod, 'check_live', return_value=LIVE) as live, patch.object(prod, 'check_settings') as compared, \
                 patch.object(qa, 'migrate', return_value=({'status': 'x', 'applied_count': 1}, {'platform_default_findings': 0})) as migrate:
             files = self.files(work, record())
             with self.assertRaisesRegex(SafeFailure, 'PRODUCTION_AUTH_POLICY_DIGEST'):
@@ -591,6 +598,7 @@ class CommandTests(unittest.TestCase):
             self.main(['migrate', *files], {**env, 'DESCRIBED_SOURCE': SHA})
             self.assertEqual(migrate.call_args.kwargs.get('approved'), [])
         live.assert_called_once()
+        compared.assert_called_once()
         self.assertEqual(live.call_args.args[:5], (FOUNDATION, tested(), PROJECT, 'e' * 32, 'p7-1'))
         self.assertEqual(live.call_args.args[6], LIVE)
         self.assertEqual(migrate.call_args.args[1:3], (record(), 'e' * 32))
@@ -623,12 +631,12 @@ class CommandTests(unittest.TestCase):
 
     def test_rollout_binds_the_record_and_passes_forward_only_migrations(self):
         seen = {}
-        def rollout(foundation, candidate, sha, rid, read, patch_app, owns, shield, forward_only):
+        def rollout(foundation, candidate, sha, rid, read, patch_app, owns, shield, forward_only, desired):
             seen.update(target=foundation['resource_group'], sha=sha, rid=rid, shield=shield,
                         crossed=forward_only({k: live_app(k) for k in ('api', 'web')}))
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), patch.object(prod, 'bind') as bound, \
-                patch.object(prod.signal, 'signal') as handler, patch.object(qa, 'rollout', rollout), \
+                patch.object(prod.signal, 'signal') as handler, patch.object(qa, 'rollout', rollout), patch.object(prod, 'settings_at'), patch.object(prod, 'check_settings'), \
                 patch.object(qa, 'forward_only_added', lambda c, live: [live]), \
                 patch.object(prod, 'live_source', side_effect=[LIVE, SafeFailure('unrelated')]):
             self.main(['rollout', *self.files(work, record())], {'SUPABASE_PROJECT_REF': PROJECT})

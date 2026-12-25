@@ -9,6 +9,9 @@
 > section 5. WP-2 merged as #253; WP-3 prepares this procedure. Each live
 > operation still needs its own owner approval. WP-6 CI deployment is deferred.
 
+**Production** does not use the manifests and commands of this runbook, which are QA's.
+See [Rotate a production secret](#rotate-a-production-secret).
+
 Use a private owner session restored through runbook 00. Keep the last verified
 release manifest and DB/schema compatibility evidence. **Every application
 change uses a new immutable manifest and the same `deploy-apps.sh` path**. Never
@@ -623,6 +626,52 @@ no migrations. A legacy JWT/anon-key rotation changes compiled browser inputs:
 rebuild the same qualified web source for the target/public key, select its digest,
 and retain the deployed API digest unless explicitly promoting an API release.
 Record references and results only.
+
+## Rotate a production secret
+
+Production's apps use the exact versions named in `infra/config/production-settings.json`,
+and only a **Deploy Production** run changes them
+([runbook 17](17-production-deploy.md#change-a-setting)). `release_secrets.py` and
+`deploy-apps.sh` refuse production. The first rotation of each secret is attended: sending
+a changed secret reference with the deploy identity is proven only in tests.
+
+1. Create the new value and keep the old one valid if the provider allows two:
+
+   | Secret | Record field | Overlap |
+   | --- | --- | --- |
+   | `supabase-service-role-key` | `backend_secret_version` | yes: create a second secret key in Supabase. While two exist, the Auth policy command of runbook 17 refuses to run |
+   | `smtp-password` | `mail.password_secret_version` | yes: add a second credential to the mail identity in Entra |
+   | `database-url` | `database_secret_version` | no: the database role has one password, see below |
+
+2. In the Azure portal open the vault `tonyaiprodkv01` → **Secrets** → the secret → **New
+   version**. Paste the value there, add the tag `project` with production's project
+   reference, and leave the old version enabled. Copy the new version's identifier: 32
+   characters, not a secret.
+3. Put the identifier into the record in a pull request and merge it.
+4. Start **Deploy Production**. The summary must say only that this secret moves to another
+   version. Approve, and check sign-in, a file and, for mail, a password reset.
+5. The scheduled job `tonyaiprod-production-verify` holds its own references to
+   `database-url` and `supabase-service-role-key`, and no run changes them. After a change to
+   either, point the job at the new version, for `database-url` right after the password
+   change, or its nightly run fails and alerts: in the portal, the
+   job → **Secrets** → edit the reference. Put the same version under `monitoring` in the
+   private production foundation input, or a later foundation plan will put the old one back.
+   Run the job once and read its result.
+6. Only then revoke the old value at the provider and disable the old vault version. A
+   failed deploy goes back to the old version, so it must work until this step.
+
+**`database-url`.** The password of `tonyai_runtime` changes for the running API too, so
+this needs a quiet moment. Follow steps 1–3 with a URL that has the new password. Open a
+private `psql` session as the owner and keep it ready, then start and approve the run.
+When the step that imports and builds the images is green, set the new password with
+`\password tonyai_runtime` and check a fresh connection with the new URL. Migrations run
+with the owner's own password and are not affected. From the password change until the new
+API serves, some minutes, requests can fail. The new API waits about eight minutes for a
+working password; if the run fails, the restored API holds the old one: set the old password
+again or fix forward at once.
+
+**`direct-url`** is not in the record. Store the new version as in step 2 and update
+`PRODUCTION_DIRECT_URL_SECRET_VERSION` in the GitHub environment `production`.
 
 ## Roll back images
 

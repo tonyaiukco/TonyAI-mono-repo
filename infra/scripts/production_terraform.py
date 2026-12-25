@@ -57,6 +57,20 @@ def check_sender(domain):
     )
 
 
+def check_mail(mail):
+    """Production sends only through its own ACS identity, from its own sending subdomain."""
+    require(
+        mail
+        and mail['host'] == 'smtp.azurecomm.net'
+        and mail['port'] == 587
+        and mail['secure'] is False
+        and mail['user'] == 'tonyaiprod-production-smtp'
+        and re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?', mail['from'].split('@')[0]),
+        'Bound endpoints require verified production ACS mail via STARTTLS.',
+    )
+    check_sender(mail['from'].split('@')[1])
+
+
 def check_foundation(config, permit):
     stage = permit['stage']
     hosts = config.get('public_hosts') or {}
@@ -122,17 +136,7 @@ def check_application(foundation, release, permit):
         'Release or application stage differs from the approved candidate.',
     )
     if tls:
-        mail = release.get('mail')
-        require(
-            mail
-            and mail['host'] == 'smtp.azurecomm.net'
-            and mail['port'] == 587
-            and mail['secure'] is False
-            and mail['user'] == 'tonyaiprod-production-smtp'
-            and re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?', mail['from'].split('@')[0]),
-            'Bound endpoints require verified production ACS mail via STARTTLS.',
-        )
-        check_sender(mail['from'].split('@')[1])
+        check_mail(release.get('mail'))
     else:
         require('mail' not in release, 'No mail before both production hosts are bound.')
 

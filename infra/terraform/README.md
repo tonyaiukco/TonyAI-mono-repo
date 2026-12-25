@@ -57,6 +57,22 @@ cloud resources. Never force-unlock an active lease; verify the lock ID and dead
 writer, then use `terraform force-unlock <lock-id>` only after owner review. Never
 turn off locking or remove the recovery lock merely to clear an error.
 
+## Who owns production's application settings
+
+The application root created production's two apps and stays the contract: QA is applied
+from it, and `infra/tests/test_production_settings.py` keeps the names and fixed values of
+production's settings equal to it. It no longer owns production's live values. Those come
+from `infra/config/production-settings.json` and only the approved workflow applies them
+([runbook 17](../runbooks/17-production-deploy.md#change-a-setting),
+[D-20261225-04](../../docs/decisions/log/2026-12.md#d-20261225-04)). Production's application
+state still names the last terminal release: never plan or apply that root against
+production. The foundation root keeps owning the vault, registry, identities, monitoring,
+mail and certificates.
+
+A change to an environment variable, secret, replica count or size in the application
+module also needs a change in `infra/scripts/production_settings.py`; the test fails until
+both agree.
+
 ## Manual production stages
 
 The owner release command uses the same Terraform roots and independent

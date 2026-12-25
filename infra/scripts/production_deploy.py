@@ -6,23 +6,27 @@ what would change; the second waits for an approval on the GitHub environment
 `production`, then signs in to Azure with that environment's own identity (OIDC, no stored
 password). It serves the exact API image QA served, rebuilds the web image from the same
 commit with production's public settings, applies pending migrations and moves both apps with
-the QA deploy's rollout (qa_autodeploy.py): images only, verified, restored on a failure.
+the QA deploy's rollout (qa_autodeploy.py): images and settings, verified, restored on a failure.
 
-It never copies QA data, seeds, or changes Auth, DNS, secrets or app settings. The first copy
-and configuration changes stay with the owner's terminal command (production_release.py).
-Run logs are public: only public identifiers and digests are printed.
+The apps' settings come from infra/config/production-settings.json on main, the commit this run
+itself uses (production_settings.py), never from the release. It never copies QA data, seeds, or
+changes Auth, DNS, secret values, app size, hosts or the foundation. Run logs are public: only
+public identifiers, digests and reviewed settings are printed.
 
 Subcommands, in workflow order:
   prepare       before approval, without any cloud access: find and check the QA release, and
                 describe the change against the last production release
   auth-policy   the hosted Auth policy the owner recorded for production is this release's
-  check         read-only: production runs an earlier (or the same) release, on its own project
+  check         read-only: production runs an earlier (or the same) release, on its own project,
+                and its live settings are the ones the approval started from
   images        import the QA API image by digest; build, push and scan the web image
   migrate       apply pending Prisma migrations, then the read-only owner privilege check
-  rollout       API then web, verify, smoke; restore the previous images on a failure
+  rollout       API then web, verify, smoke; restore the previous images and settings on a failure
   check-github  owner preflight: main's ruleset, and `production` admits main with a reviewer
+  settings      owner, read-only: production's live settings equal this checkout's record
 """
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -30,9 +34,11 @@ import re
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import production_settings as settings  # noqa: E402
 import qa_autodeploy as qa  # noqa: E402
 from check_browser_key import check_inputs  # noqa: E402
 from hosted_target import PRODUCTION_FIXED, hosted_exception  # noqa: E402
@@ -51,8 +57,13 @@ WORKFLOWS = 'repos/' + qa.REPOSITORY + '/actions/workflows/'
 FIRST_RELEASE = 'c7a2eac00a70a217018c9cf189e547bcb6e8bbc3'
 # The accounts the owner lets approve a production deploy; either one is enough (D-20261225-02).
 APPROVERS = ('tonyaiukco', 'dnzbekts')
-# This workflow never applies a change here, so the summary names it for the owner.
+# This workflow never applies a change here, so the summary names it for the owner...
 CONFIGURATION = ('infra/terraform/', 'infra/config/')
+# ...except these: the settings record and its defaults, which the summary lists setting by setting.
+RECORD = 'infra/config/production-settings.json'
+RECORDED = (RECORD, 'infra/config/runtime-limits.json')
+# What the last production deploy's settings are when its record is not available.
+UNKNOWN = 'unknown'
 # Code an approved run executes from main itself, which may be newer than the release.
 TOOLING = ('.github', 'infra/scripts', 'infra/config')
 
@@ -115,24 +126,44 @@ def latest_qa_run(read=qa.gh_api):
 
 
 def last_production_source(read=qa.gh_api, download=qa.download_artifact, run_git=qa.git):
-    """(commit, exact): the last successful production deploy, from its record. When that record
-    has expired or is not main's own, the first release: the summary then lists too much, never
+    """(commit, exact, settings): the last successful production deploy, from its record, and the
+    commit of main whose settings it applied, which GitHub keeps longer than the record. When either
+    is gone or not main's own, the first release or UNKNOWN: the summary then lists too much, never
     too little. `check` proves against production itself that nothing was left out."""
     runs = [run for run in runs_of('deploy-production.yml', read) if run.get('status') == 'completed']
     done = [run for run in runs if run.get('conclusion') == 'success']
     if not done:
-        return FIRST_RELEASE, not runs
+        return FIRST_RELEASE, not runs, UNKNOWN if runs else FIRST_RELEASE
     run = done[0]
+
+    def mine(commit):
+        # The run's own commit too: a tag named `main` can run a workflow that never reached main.
+        return (isinstance(commit, str) and re.fullmatch(r'[a-f0-9]{40}', commit)
+                and run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] == 0)
+    if not mine(run.get('head_sha')):
+        return FIRST_RELEASE, False, UNKNOWN
     with tempfile.TemporaryDirectory() as work:
         try:
             download(str(run['id']), 'production-release-' + str(run['run_number']) + '-' + str(run['run_attempt']), work)
             sha = json.loads((Path(work) / 'production.json').read_text())['source_sha']
         except (SafeFailure, OSError, ValueError, KeyError, TypeError):
-            return FIRST_RELEASE, False
-    # The run's own commit too: a tag named `main` can run a workflow that never reached main.
-    mine = all(isinstance(commit, str) and re.fullmatch(r'[a-f0-9]{40}', commit)
-               and run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] == 0 for commit in (sha, run.get('head_sha')))
-    return (sha, True) if mine else (FIRST_RELEASE, False)
+            sha = None
+    return (sha, True, run['head_sha']) if mine(sha) else (FIRST_RELEASE, False, run['head_sha'])
+
+
+def unfinished_production_sources(read=qa.gh_api, run_git=qa.git):
+    """Main's commits whose production deploy came after the last successful one and did not succeed,
+    newest first. Any of them may have left its settings behind. A tag's run never got that far."""
+    found = []
+    for run in runs_of('deploy-production.yml', read):
+        if run.get('status') != 'completed':
+            continue
+        if run.get('conclusion') == 'success':
+            break
+        sha = str(run.get('head_sha'))
+        if sha not in found and re.fullmatch(r'[a-f0-9]{40}', sha) and run_git('merge-base', '--is-ancestor', sha, 'HEAD')[0] == 0:
+            found.append(sha)
+    return found
 
 
 def check_candidate(candidate, run_git=qa.git, read_git=qa.git_bytes):
@@ -164,8 +195,87 @@ def titles(log):
         yield (merged[1] + ' ' + body[0] if merged and body else subject).replace('`', "'")
 
 
-def describe(candidate, run_id, live, exact=True, run_git=qa.git, read_git=qa.git_bytes):
-    """Markdown for the approver: what production would receive."""
+def settings_at(sha, foundation, project, read_git=qa.git_bytes):
+    """Both apps' settings as commit `sha` renders them with its own scripts, or None before the
+    record existed. Its own scripts, because a changed default or renderer changes production too."""
+    if not read_git('ls-tree', '--name-only', sha, '--', RECORD).strip():
+        return None
+    with tempfile.TemporaryDirectory() as work:
+        with tarfile.open(fileobj=io.BytesIO(read_git('archive', '--format=tar', sha, 'infra/scripts', 'infra/config'))) as tree:
+            tree.extractall(work, filter='data')
+        result = subprocess.run([sys.executable, '-I', '-B', work + '/infra/scripts/production_settings.py', 'render'],
+                                input=json.dumps({'foundation': foundation, 'project': project}), env={'PATH': os.defpath},
+                                capture_output=True, text=True, timeout=60, check=False)
+    if result.returncode:
+        reason = result.stderr.strip()
+        raise SafeFailure('Cannot render the production settings of ' + sha[:8] + '.'
+                          + (' ' + reason if re.fullmatch(r'FAIL: [ -~]{1,300}', reason) else ''))
+    return json.loads(result.stdout)
+
+
+def attempted_settings(sha):
+    """For the summary only: what a deploy of `sha` would have applied, or None when it could not render."""
+    try:
+        return settings_at(sha, **settings.PLACEHOLDER)
+    except SafeFailure:
+        return None
+
+
+def code(value):
+    """A reviewed value as inline Markdown."""
+    return '`' + re.sub(r'[^ -_a-~]', '?', str(value)) + '`'
+
+
+def shown(value):
+    """A setting's rendered value; an environment entry is either plain or a reference to a secret."""
+    return code(value.get('value', 'secret reference') if isinstance(value, dict) else value)
+
+
+def setting_lines(before, after):
+    """One line per setting that differs; `before` None lists all of `after`."""
+    lines = []
+    for kind in settings.KINDS:
+        old, new = settings.flat(before[kind]) if before else {}, settings.flat(after[kind])
+        for name in settings.differences(old, new):
+            was, now = (shown(row[name]) if name in row else None for row in (old, new))
+            if name.startswith('secret '):
+                was, now = was and 'one version', now and ('another version' if was else 'an exact version')
+            text = now if before is None else 'added, ' + now if was is None else 'removed, was ' + was if now is None else was + ' → ' + now
+            lines.append('- ' + settings.LABELS[kind] + ' ' + code(name) + ': ' + text)
+    return lines
+
+
+def describe_settings(before, after, start, tried=()):
+    """(lines, changed) for the approver: every setting this run would change, by its rendered value.
+    `tried`: the settings of later runs that did not succeed and may be what production has now."""
+    if start != UNKNOWN and before is None:
+        return ['**Settings**', '', 'No settings change. This is the first run with the settings record '
+                '(`' + RECORD + '`): it stops unless production\'s live settings already equal it.'], False
+    lines = setting_lines(before, after)
+    left, seen = [], [setting_lines(before, after)] if before else []
+    for state in tried if before else ():
+        rows = setting_lines(state, after)
+        if rows and rows not in seen:
+            seen.append(rows)
+            left += ['', '> [!WARNING]', '> A deploy after the last successful one did not finish and may have left its own '
+                     'settings on production. Compared with those, this run changes:', '', *rows]
+    lines = [*(lines or ['No settings change since the last successful deploy.']), *left] if left else lines
+    changed = bool(lines)
+    # `1` holds every deletion of stored files. An unknown starting point counts as held.
+    hold = [state['api']['env'].get('STORAGE_CLEANUP_HOLD', {}).get('value') if state else '1' for state in (before, *tried, after)]
+    if '1' in hold[:-1] and hold[-1] != '1':
+        lines += ['', '> [!CAUTION]', '> **This can delete data.** The storage cleanup is held or may be held today; this run '
+                  'releases it, and production then deletes the stored files its cleanup selects. That starts within a minute '
+                  'of the new API, and restoring a failed deploy does not bring a file back.']
+    if before is None:
+        lines = ['> [!WARNING]', '> The settings of the last production deploy are not available. These are the complete '
+                 'settings this run would apply. Addresses with `placeholder` get production\'s names in the deploy:', '', *lines]
+    return ['**Settings**', '', *(lines or ['No settings change.'])], changed
+
+
+def describe(candidate, run_id, live, exact=True, run_git=qa.git, read_git=qa.git_bytes, applied=((), False)):
+    """Markdown for the approver: what production would receive. `applied` comes from describe_settings."""
+    setting_lines, changed = applied
     sha = candidate['source_sha']
     url = 'https://github.com/' + qa.REPOSITORY
     lines = ['## Deploy Production', '',
@@ -181,7 +291,8 @@ def describe(candidate, run_id, live, exact=True, run_git=qa.git, read_git=qa.gi
         lines += ['> [!WARNING]', '> The last production deploy\'s record is not available. The lists below start at an '
                   'older release, so production may already have part of them.', '']
     elif live == sha:
-        return lines + ['Production already runs this commit. Approving redeploys it; the API is unavailable for a few minutes.']
+        return lines + ['Production already runs this commit. Approving ' + ('applies the settings change below with the same '
+                        'release' if changed else 'redeploys it') + '; the API is unavailable for a few minutes.', '', *setting_lines]
     if run_git('merge-base', '--is-ancestor', live, sha)[0] != 0:
         raise SafeFailure('This QA release is older than production (' + live[:8] + '). Production only moves forward.')
     lines += ['Replaces [`' + live[:8] + '`](' + url + '/compare/' + live + '...' + sha + ').', '']
@@ -199,12 +310,13 @@ def describe(candidate, run_id, live, exact=True, run_git=qa.git, read_git=qa.gi
                   for name in pending]
     else:
         lines += ['No database migration.']
-    settings = [name for name in files.splitlines() if name.startswith(CONFIGURATION)]
-    if settings:
-        lines += ['', '> [!WARNING]', '> This release also changes hosted configuration, which this workflow does not '
-                  'apply. If production needs one of these changes, reject this run: no supported path applies it yet '
+    lines += ['', *setting_lines]
+    uncovered = [name for name in files.splitlines() if name.startswith(CONFIGURATION) and name not in RECORDED]
+    if uncovered:
+        lines += ['', '> [!WARNING]', '> This release also changes hosted configuration that the settings record does not '
+                  'cover, so this workflow does not apply it. If production needs one of these changes, reject this run '
                   '(runbook 17).', '']
-        lines += ['- `' + name + '`' for name in settings]
+        lines += ['- `' + name + '`' for name in uncovered]
     return lines + ['', 'The API is unavailable for a few minutes during the change.']
 
 
@@ -314,6 +426,56 @@ def check_live(foundation, candidate, project, direct_version, rid, read, descri
     return live
 
 
+def reviewed_settings(start, tried, render, run_git=qa.git):
+    """The settings production may hold before this run, likeliest first: what the approver's list
+    started from, what this run applies, then those of deploys that did not succeed since. No others:
+    the summary compared with exactly these. Without a starting point it listed everything, and any
+    reviewed settings count. On the first run with the record nothing but the record itself remains."""
+    first, desired = None if start == UNKNOWN else render(start), render('HEAD')
+    if desired is None:
+        raise SafeFailure('This commit has no production settings record.')
+    if first:
+        yield first
+    yield desired
+    if start == UNKNOWN:
+        code, commits = run_git('rev-list', '--first-parent', 'HEAD', '--', 'infra/scripts', 'infra/config')
+        if code:
+            raise SafeFailure('Cannot read the settings history of main.')
+        tried = commits.split()
+    for commit in tried:
+        try:
+            state = render(commit)
+        except SafeFailure:
+            continue  # No run can have applied settings that do not render.
+        if state is None:
+            return
+        yield state
+
+
+def check_settings(foundation, project, described, read, run_git=qa.git, render=None):
+    """Read-only. Production's live settings are ones the approver was shown, or a refusal that names the
+    others. `described`: the commit the summary started from, then those of deploys that did not succeed.
+    Returns the live settings it accepted."""
+    start, *tried = described.split() or ['']
+    if any(not re.fullmatch(r'[a-f0-9]{40}', commit) or run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] != 0
+           for commit in ([] if start == UNKNOWN else [start]) + tried):
+        raise SafeFailure('The settings the approval summary started from are not main\'s. Start a new run.')
+    render = render or (lambda sha: settings_at(sha, foundation, project))
+    live = {kind: settings.live(qa.show(foundation, kind, read), kind, foundation) for kind in settings.KINDS}
+    closest = {}
+    for state in reviewed_settings(start, tried, render, run_git):
+        # Per app: a run that stopped halfway leaves the two on different reviewed settings.
+        for kind in settings.KINDS:
+            found = settings.differences(live[kind], settings.flat(state[kind]))
+            if kind not in closest or len(found) < len(closest[kind]):
+                closest[kind] = found
+        if not any(closest.values()):
+            return live
+    raise SafeFailure('Production\'s live settings differ from every version the summary compared with: '
+                      + ', '.join(settings.named(kind, name) for kind in settings.KINDS for name in closest[kind])
+                      + '. The apps were not changed (runbook 17).')
+
+
 # ---------------------------------------------------------------- images
 
 def import_api(foundation, candidate, call=qa.run_az):
@@ -378,7 +540,7 @@ def load(path):
 
 def main(argv=None, env=os.environ):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('operation', choices=['prepare', 'auth-policy', 'check', 'images', 'migrate', 'rollout', 'check-github'])
+    parser.add_argument('operation', choices=['prepare', 'auth-policy', 'check', 'images', 'migrate', 'rollout', 'check-github', 'settings'])
     parser.add_argument('--run-id', default='', help='prepare: the QA deploy run; empty for the release QA serves now')
     parser.add_argument('--qa', help='candidate.json of the QA release')
     parser.add_argument('--release', help='production.json: written by images, read by migrate and rollout')
@@ -394,14 +556,29 @@ def main(argv=None, env=os.environ):
         with tempfile.TemporaryDirectory() as work:
             candidate = load(qa.fetch_candidate(run_id, work))
         sha = check_candidate(candidate)
-        live, exact = last_production_source()
-        summary = '\n'.join(describe(candidate, run_id, live, exact)) + '\n'
-        for name, value in (('run_id', run_id), ('source_sha', sha), ('api_digest', candidate['api_digest']), ('described', live)):
+        live, exact, start = last_production_source()
+        # Without the target: this job has no Azure access, and only differences are shown.
+        before, after = (None if commit == UNKNOWN else settings_at(commit, **settings.PLACEHOLDER) for commit in (start, 'HEAD'))
+        if after is None:
+            raise SafeFailure('This commit has no production settings record.')
+        # Only what the summary really compared with is handed over, so `check` refuses any other.
+        tried = {commit: attempted_settings(commit) for commit in ([] if before is None else unfinished_production_sources())}
+        tried = {commit: state for commit, state in tried.items() if state}
+        summary = '\n'.join(describe(candidate, run_id, live, exact, applied=describe_settings(before, after, start, [*tried.values()]))) + '\n'
+        for name, value in (('run_id', run_id), ('source_sha', sha), ('api_digest', candidate['api_digest']), ('described', live),
+                            ('described_settings', ' '.join([start, *tried]))):
             qa.write_output(name, value, env)
         # Only to the summary: the runner acts on `##[...]` in printed text, and titles are free text.
         with open(env['GITHUB_STEP_SUMMARY'], 'a') as handle:
             handle.write(summary)
         print('PASS: ' + sha + ' can be approved; the run\'s summary lists what changes.')
+        return
+    if args.operation == 'settings':
+        foundation, project = foundation_from_env(env), env.get('SUPABASE_PROJECT_REF', '')
+        state = settings.render(settings.load(), foundation, project)
+        check_settings(foundation, project, FIRST_RELEASE, qa.Arm(foundation),
+                       render=lambda commit: state if commit == 'HEAD' else None)
+        print('PASS: production\'s live settings equal this checkout\'s record.')
         return
     tested = load(args.qa)
     sha = check_candidate(tested)
@@ -426,7 +603,9 @@ def main(argv=None, env=os.environ):
     direct = env.get('DIRECT_URL_SECRET_VERSION', '')
     if args.operation == 'check':
         live = check_live(foundation, tested, project, direct, rid, arm, env.get('DESCRIBED_SOURCE', ''))
+        check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
         print('PASS: production serves ' + live + '; it would serve ' + sha + ' as revision suffix ' + rid + '.')
+        print('PASS: production\'s live settings are reviewed ones.')
         return
     candidate = load(args.release)
     if candidate.get('source_sha') != sha or candidate.get('api_digest') != tested['api_digest']:
@@ -450,8 +629,22 @@ def main(argv=None, env=os.environ):
             return qa.forward_only_added(candidate, live_source(before))
         except SafeFailure:
             return ['(live source unknown)']
-    qa.rollout(foundation, candidate, sha, rid, arm, arm.patch, arm.owns, shield=qa.shield_signals, forward_only=crossed)
-    print('PASS: production serves ' + sha + ' as revision suffix ' + rid + '.')
+    # Again, because the build and the migration took their time: a hand edit since then is not overwritten.
+    accepted = check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
+    state = settings_at('HEAD', foundation, project)
+
+    def desired(kind, app):
+        # `app` is what the rollout read for itself and will replace, before it stops the API.
+        if settings.live(app, kind, foundation) != accepted[kind]:
+            raise SafeFailure('The ' + kind + ' app\'s settings changed while this run was working. The apps were not changed (runbook 17).')
+        # The readback compares with this very app, so it could not notice a setting left out here.
+        wanted = settings.applied(app, kind, state[kind], foundation)
+        if settings.differences(settings.live(wanted, kind, foundation), settings.flat(state[kind])):
+            raise SafeFailure('Cannot bring the ' + kind + ' app to its reviewed settings. Neither app was changed.')
+        return wanted
+    qa.rollout(foundation, candidate, sha, rid, arm, arm.patch, arm.owns, shield=qa.shield_signals, forward_only=crossed,
+               desired=desired)
+    print('PASS: production serves ' + sha + ' as revision suffix ' + rid + ' with the settings of this commit.')
 
 
 if __name__ == '__main__':
