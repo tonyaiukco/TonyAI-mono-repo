@@ -731,13 +731,19 @@ def migrate(inputs, candidate, direct_version, work, read_secret=secret, runner=
 
 # ---------------------------------------------------------------- rollout
 
-def patch_body(app, image, rid, sha):
-    template = copy.deepcopy(app['properties']['template'])
+def patch_body(app, image, rid, sha, wanted=None):
+    """`wanted`: the app as its settings should read (production_settings.applied); None carries the live ones over."""
+    template = copy.deepcopy((wanted or app)['properties']['template'])
     template['containers'][0]['image'] = image
     template['revisionSuffix'] = rid
     tags = dict(app.get('tags') or {})
     tags.update(release=rid, source=sha)
-    return {'tags': tags, 'properties': {'template': template}}
+    body = {'tags': tags, 'properties': {'template': template}}
+    # Secret references live outside the template. Sent only when a version changes, and then with
+    # the whole configuration as read, so that it is right whether Azure merges or replaces it.
+    if wanted and wanted['properties'].get('configuration') != app['properties'].get('configuration'):
+        body['properties']['configuration'] = copy.deepcopy(wanted['properties']['configuration'])
+    return body
 
 
 def wait_ready(foundation, kind, rid, read, sleep=time.sleep, attempts=100):
@@ -762,12 +768,14 @@ def comparable(app):
             'configuration': properties.get('configuration')}
 
 
-def verify(foundation, kind, before, after, image, rid, read):
+def verify(foundation, kind, before, after, image, rid, read, wanted=None):
     if after['properties']['template']['containers'][0].get('image') != image:
         raise SafeFailure('Deployed ' + kind + ' image differs from the built digest.')
     if after['properties'].get('latestReadyRevisionName') != stem(foundation) + '-' + kind + '--' + rid:
         raise SafeFailure('The ' + kind + ' app is not serving the new revision.')
-    if comparable(before) != comparable(after):
+    if wanted and comparable(wanted) != comparable(after):
+        raise SafeFailure('The ' + kind + ' app differs from its reviewed settings after the update.')
+    if not wanted and comparable(before) != comparable(after):
         raise SafeFailure('The ' + kind + ' app changed beyond its image; Terraform owns configuration.')
     if kind == 'api':
         rows, _ = revisions(foundation, read)
@@ -805,11 +813,11 @@ def grace_attempts(api):
     return (grace * 1000 + 30000 + 1999) // 2000
 
 
-def update(foundation, kind, app, image, rid, sha, read, patch, sleep, attempts):
+def update(foundation, kind, app, image, rid, sha, read, patch, sleep, attempts, wanted=None):
     if kind == 'api':
         # Process-local quotas require one API process: stop the old one first (QA accepts the gap).
         drain(foundation, rid, read=read, sleep=sleep, attempts=attempts)
-    patch(app, patch_body(app, image, rid, sha))
+    patch(app, patch_body(app, image, rid, sha, wanted))
     after = wait_ready(foundation, kind, rid, read, sleep)
     if kind == 'api':
         settle(foundation, rid, read=read, sleep=sleep, attempts=attempts)
@@ -826,8 +834,10 @@ def budgeted(sleep, clock, deadline):
 
 def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep,
             fetch=fetch_status, log=print, clock=time.monotonic, budget=FORWARD_BUDGET_SECONDS,
-            shield=lambda: None, forward_only=None):
-    """`forward_only(before)` names the forward-only migrations this release crosses (the
+            shield=lambda: None, forward_only=None, desired=None):
+    """`desired(kind, app)` returns the live app with its reviewed settings applied; production
+    passes it, so its settings move, are read back and are restored with the images. Without it
+    (QA) only images move. `forward_only(before)` names the forward-only migrations this release crosses (the
     deploy passes it; a rollback never crosses a migration). With any, a failure is NOT
     rolled back: the previous images cannot run on the migrated schema."""
     place, workflow = lane(foundation)
@@ -838,14 +848,18 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
         raise SafeFailure('Live app identifiers differ from the ' + place + ' target; nothing was changed.')
     crossed = forward_only(before) if forward_only else []
     attempts = grace_attempts(before['api'])
+    wanted = {kind: desired(kind, before[kind]) if desired else None for kind in ('api', 'web')}
+    if desired:
+        # A restore drains the new process, so wait for the longer of the two graces.
+        attempts = max(attempts, grace_attempts(wanted['api']))
     images = {kind: registry + kind + '@' + candidate[kind + '_digest'] for kind in ('api', 'web')}
     forward = budgeted(sleep, clock, clock() + budget)
     touched = []
     try:
         for kind in ('api', 'web'):
             touched.append(kind)
-            after = update(foundation, kind, before[kind], images[kind], rid, sha, read, patch, forward, attempts)
-            verify(foundation, kind, before[kind], after, images[kind], rid, read)
+            after = update(foundation, kind, before[kind], images[kind], rid, sha, read, patch, forward, attempts, wanted[kind])
+            verify(foundation, kind, before[kind], after, images[kind], rid, read, wanted[kind])
             log('PASS: ' + kind + ' serves ' + images[kind].rsplit('@', 1)[1])
         smoke(foundation, fetch, forward)
         log('PASS: smoke (health, readiness, guarded route, login page).')
@@ -859,14 +873,19 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
                               'cannot run on the schema of ' + ', '.join(crossed)
                               + '. ' + place + ' is down until the ' + workflow
                               + ' is re-run forward from main.') from None
-        log('FAIL: ' + reason + ' Rolling back to the previous images.')
+        log('FAIL: ' + reason + ' Rolling back to the previous images' + (' and settings.' if desired else '.'))
         incomplete = []
         # Reverse order: web never depends on the API rollback succeeding.
         for kind in reversed(touched):
             try:
                 previous = before[kind]['properties']['template']['containers'][0]['image']
                 source = (before[kind].get('tags') or {}).get('source', '')
-                update(foundation, kind, before[kind], previous, rid + '-rb', source, read, patch, sleep, attempts)
+                if desired:
+                    restored = update(foundation, kind, wanted[kind], previous, rid + '-rb', source, read, patch, sleep,
+                                      attempts, before[kind])
+                    verify(foundation, kind, before[kind], restored, previous, rid + '-rb', read)
+                else:
+                    update(foundation, kind, before[kind], previous, rid + '-rb', source, read, patch, sleep, attempts)
                 log('ROLLED BACK: ' + kind)
             except BaseException:  # a late signal must not hide which app is left
                 incomplete.append(kind)

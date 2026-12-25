@@ -149,7 +149,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('vars.', json.dumps(prepare))
         self.assertFalse(any(step.get('uses', '').startswith('azure/') for step in prepare['steps']))
         self.assertEqual(prepare['outputs'], {name: '${{ steps.release.outputs.' + name + ' }}'
-                                              for name in ('run_id', 'source_sha', 'api_digest', 'described')})
+                                              for name in ('run_id', 'source_sha', 'api_digest', 'described', 'described_settings')})
         self.assertEqual([s.get('run') for s in prepare['steps']][1:],
                          ['python3 infra/scripts/production_deploy.py prepare --run-id "$QA_RUN_ID"'])
         # After approval: exactly the run that was described.
@@ -157,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(deploy.get('environment'), {'name': 'production', 'url': 'https://app.tonyai.io'})
         self.assertEqual(deploy['permissions'], {'contents': 'read', 'actions': 'read', 'id-token': 'write'})
         for name, output in {'QA_RUN_ID': 'run_id', 'APPROVED_SOURCE': 'source_sha', 'APPROVED_API_DIGEST': 'api_digest',
-                             'DESCRIBED_SOURCE': 'described'}.items():
+                             'DESCRIBED_SOURCE': 'described', 'DESCRIBED_SETTINGS': 'described_settings'}.items():
             self.assertEqual(deploy['env'][name], '${{ needs.prepare.outputs.' + output + ' }}')
         steps = deploy['steps']
         order = ['fetch-candidate', 'auth-policy', 'azure/login@', 'production_deploy.py check', 'setup-buildx',

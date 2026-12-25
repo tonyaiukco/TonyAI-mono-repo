@@ -3,8 +3,9 @@ run-name: Deploy Production (${{ inputs.qa_run_id != '' && format('QA deploy run
 # Started by hand only (D-20261225-01): a merge never changes production. `prepare` shows what would
 # change, without any cloud access; `deploy` then waits for a reviewer's approval on the environment
 # `production`. It serves the API image QA served and a web image rebuilt from the same commit,
-# applies pending migrations and moves the two apps' images. No QA data is copied, and Terraform
-# keeps owning every setting (infra/scripts/production_deploy.py).
+# applies pending migrations and moves the two apps' images and settings. The settings come from
+# infra/config/production-settings.json at this run's own commit. No QA data is copied, and Terraform
+# keeps owning the foundation (infra/scripts/production_deploy.py).
 # Runbook: infra/runbooks/17-production-deploy.md.
 on:
   workflow_dispatch:
@@ -35,6 +36,7 @@ jobs:
       source_sha: ${{ steps.release.outputs.source_sha }}
       api_digest: ${{ steps.release.outputs.api_digest }}
       described: ${{ steps.release.outputs.described }}
+      described_settings: ${{ steps.release.outputs.described_settings }}
     steps:
       # Full history: releases are compared through git objects.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -72,6 +74,7 @@ jobs:
       APPROVED_SOURCE: ${{ needs.prepare.outputs.source_sha }}
       APPROVED_API_DIGEST: ${{ needs.prepare.outputs.api_digest }}
       DESCRIBED_SOURCE: ${{ needs.prepare.outputs.described }}
+      DESCRIBED_SETTINGS: ${{ needs.prepare.outputs.described_settings }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ACA_DEFAULT_DOMAIN: ${{ vars.PRODUCTION_ACA_DEFAULT_DOMAIN }}
