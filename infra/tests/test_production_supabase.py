@@ -193,7 +193,7 @@ class ProductionSetup(unittest.TestCase):
 
     def test_auth_policy_change_keeps_the_public_host_and_is_confirmed_by_name(self):
         self.reconciled()
-        self.auth['jwt_exp'], self.auth['smtp_pass'] = 60, 'private-smtp'
+        self.auth.update(jwt_exp=60, smtp_pass='private-smtp', external_github_enabled=True)
         run(self.args)
         self.answer.assert_called_once()
         self.assertEqual(len(self.patches()), 1)
@@ -202,7 +202,8 @@ class ProductionSetup(unittest.TestCase):
         self.assertTrue(self.auth['uri_allow_list'].startswith('https://app.tonyai.io,https://app.tonyai.io/login,'))
         self.assertIn(ORIGIN + '/auth/confirm', self.auth['uri_allow_list'])
         said = self.stdout.getvalue()
-        self.assertIn('differ from the policy: jwt_exp.', said)
+        self.assertIn('differ from the policy: external_github_enabled, jwt_exp.', said)
+        self.assertIs(self.auth['external_github_enabled'], False)
         self.assertIn('production variable PRODUCTION_AUTH_POLICY_DIGEST): authpolicy-v1:', said)
         self.assertNotIn('private-', said)
         self.assertEqual(self.journal()['target'], TARGET)

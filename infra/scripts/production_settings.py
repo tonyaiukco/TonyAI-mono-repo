@@ -46,6 +46,11 @@ API_REPLICAS = {'min': 1, 'max': 1}
 MAX_WEB_REPLICAS = 2
 SIZE = {'api': {'cpu': 1, 'memory': '2Gi'}, 'web': {'cpu': 0.5, 'memory': '1Gi'}}
 WEB_GRACE_SECONDS = 30
+# A restore may wait for this several times over, inside the workflow's 110-minute step.
+MAX_GRACE_MS = 300000
+# What Terraform never set on either app. Not settings of the record, so any of it is a hand edit.
+FOREIGN = ('init containers', 'volumes', 'volume mounts', 'command', 'arguments', 'service bindings', 'Dapr',
+           'revision mode', 'registry', 'managed identity')
 # Shape only: the approval summary renders without knowing the target, and CI validates with it.
 PLACEHOLDER = {
     'foundation': {'subscription_id': hosted_exception()['subscription'], 'tenant_id': '0' * 8 + '-0000-0000-0000-' + '0' * 12,
@@ -107,6 +112,8 @@ def release_of(record, foundation=PLACEHOLDER['foundation'], project=PLACEHOLDER
             _validate_application(foundation, {**release, field: record[field]})
             if field == 'mail':
                 check_mail(record[field])
+            if field == 'runtime_limits' and validate_limits(record[field])['SHUTDOWN_GRACE_MS'] > MAX_GRACE_MS:
+                raise SafeFailure('SHUTDOWN_GRACE_MS above ' + str(MAX_GRACE_MS) + ' leaves a failed deploy no time to restore.')
         except SafeFailure as error:
             raise SafeFailure('Production settings record, ' + field + ': ' + str(error)) from None
         release[field] = record[field]
@@ -179,6 +186,21 @@ def _live_version(foundation, kind, item):
     return url[len(prefix):]
 
 
+def _foreign(app, kind, foundation):
+    """The parts of a live app that could run or load something nobody reviewed. Never what they hold."""
+    template, configuration = app['properties']['template'], app['properties'].get('configuration') or {}
+    container = template['containers'][0]
+    registries, identity = configuration.get('registries') or [], _identity(foundation, kind).lower()
+    assigned = app.get('identity') or {}
+    present = (template.get('initContainers'), template.get('volumes'), container.get('volumeMounts'), container.get('command'),
+               container.get('args'), template.get('serviceBinds'), configuration.get('dapr'), configuration.get('activeRevisionsMode') != 'Single',
+               [(row.get('server'), str(row.get('identity')).lower()) for row in registries]
+               != [(foundation['registry_name'] + '.azurecr.io', identity)]
+               or any(row.get('username') or row.get('passwordSecretRef') for row in registries),
+               assigned.get('type') != 'UserAssigned' or [name.lower() for name in assigned.get('userAssignedIdentities') or {}] != [identity])
+    return [name for name, found in zip(FOREIGN, present, strict=True) if found]
+
+
 def live(app, kind, foundation):
     """One live app's settings in the form of `flat`. Two entries of one name are never a reviewed form."""
     template = app['properties']['template']
@@ -190,6 +212,7 @@ def live(app, kind, foundation):
                         *(('secret ' + str(item.get('name')), _live_version(foundation, kind, item))
                           for item in app['properties'].get('configuration', {}).get('secrets') or [])]:
         found[name] = UNREADABLE if name in found else value
+    found.update({name: UNREADABLE for name in _foreign(app, kind, foundation)})
     return found
 
 
@@ -200,7 +223,7 @@ def differences(one, other):
 
 def named(kind, name):
     """A setting as a public log may name it."""
-    if name not in ('termination grace', 'minimum replicas', 'maximum replicas'):
+    if name not in ('termination grace', 'minimum replicas', 'maximum replicas', *FOREIGN):
         prefix = 'secret ' if str(name).startswith('secret ') else ''
         name = prefix + printable(str(name)[len(prefix):])
     return LABELS[kind] + ' ' + name

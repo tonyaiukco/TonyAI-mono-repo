@@ -265,7 +265,7 @@ class Arm:
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as handle:
             json.dump(body, handle)
         try:
-            # JSON merge patch: only the template and tags are sent; secrets/ingress are untouched.
+            # JSON merge patch: what is not sent stays. QA sends only the template and tags.
             self.rest('patch', app['id'], handle.name)
         finally:
             os.unlink(handle.name)
@@ -768,12 +768,25 @@ def comparable(app):
             'configuration': properties.get('configuration')}
 
 
+def settled(app):
+    """`comparable` without what ARM may add, reorder or recase in an answer of its own accord."""
+    view = comparable(app)
+    for entry in view['template']['containers'][0].get('env') or []:
+        if entry.get('secretRef') and not entry.get('value'):
+            entry.pop('value', None)
+    configuration = view['configuration'] or {}
+    if configuration.get('secrets'):
+        configuration['secrets'] = sorted(({**row, 'identity': str(row.get('identity')).lower()} for row in configuration['secrets']),
+                                          key=lambda row: str(row.get('name')))
+    return view
+
+
 def verify(foundation, kind, before, after, image, rid, read, wanted=None):
     if after['properties']['template']['containers'][0].get('image') != image:
         raise SafeFailure('Deployed ' + kind + ' image differs from the built digest.')
     if after['properties'].get('latestReadyRevisionName') != stem(foundation) + '-' + kind + '--' + rid:
         raise SafeFailure('The ' + kind + ' app is not serving the new revision.')
-    if wanted and comparable(wanted) != comparable(after):
+    if wanted and settled(wanted) != settled(after):
         raise SafeFailure('The ' + kind + ' app differs from its reviewed settings after the update.')
     if not wanted and comparable(before) != comparable(after):
         raise SafeFailure('The ' + kind + ' app changed beyond its image; Terraform owns configuration.')
@@ -883,7 +896,7 @@ def rollout(foundation, candidate, sha, rid, read, patch, owns, sleep=time.sleep
                 if desired:
                     restored = update(foundation, kind, wanted[kind], previous, rid + '-rb', source, read, patch, sleep,
                                       attempts, before[kind])
-                    verify(foundation, kind, before[kind], restored, previous, rid + '-rb', read)
+                    verify(foundation, kind, before[kind], restored, previous, rid + '-rb', read, before[kind])
                 else:
                     update(foundation, kind, before[kind], previous, rid + '-rb', source, read, patch, sleep, attempts)
                 log('ROLLED BACK: ' + kind)

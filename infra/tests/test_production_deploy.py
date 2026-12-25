@@ -179,9 +179,12 @@ class ReleaseChoiceTests(unittest.TestCase):
     def test_an_expired_or_foreign_record_starts_at_the_first_release_and_says_so(self):
         def gone(*_):
             raise SafeFailure('gone')
-        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), gone, git), (prod.FIRST_RELEASE, False, prod.UNKNOWN))
+        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), gone, git), (prod.FIRST_RELEASE, False, SHA))
         def download(run_id, name, directory):
             (Path(directory) / 'production.json').write_text(json.dumps({'source_sha': SHA}))
+        def foreign(run_id, name, directory):
+            (Path(directory) / 'production.json').write_text(json.dumps({'source_sha': 'd' * 40}))
+        self.assertEqual(prod.last_production_source(GitHub([], production=[run(5)]), foreign, git), (prod.FIRST_RELEASE, False, SHA))
         # A tag named `main` runs a commit that is not on main.
         tag = GitHub([], production=[run(5, head_sha='d' * 40)])
         self.assertEqual(prod.last_production_source(tag, download, git), (prod.FIRST_RELEASE, False, prod.UNKNOWN))
@@ -557,6 +560,7 @@ class CommandTests(unittest.TestCase):
             with patch.object(prod, 'verify_environment', lambda: order.append('environment')), \
                     patch.object(prod, 'latest_qa_run', lambda: order.append('latest') or '1010'), \
                     patch.object(prod, 'last_production_source', lambda: (LIVE, True, LIVE)), \
+                    patch.object(prod, 'unfinished_production_sources', lambda: []), \
                     patch.object(prod, 'settings_at', lambda sha, **target: SETTINGS), \
                     patch.object(prod, 'check_candidate', lambda c: SHA), patch.object(prod, 'describe', lambda *a, **k: ['text']), \
                     patch.object(qa, 'fetch_candidate', lambda run_id, out: order.append(run_id) or path), \
@@ -632,7 +636,7 @@ class CommandTests(unittest.TestCase):
                         crossed=forward_only({k: live_app(k) for k in ('api', 'web')}))
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), patch.object(prod, 'bind') as bound, \
-                patch.object(prod.signal, 'signal') as handler, patch.object(qa, 'rollout', rollout), patch.object(prod, 'settings_at'), \
+                patch.object(prod.signal, 'signal') as handler, patch.object(qa, 'rollout', rollout), patch.object(prod, 'settings_at'), patch.object(prod, 'check_settings'), \
                 patch.object(qa, 'forward_only_added', lambda c, live: [live]), \
                 patch.object(prod, 'live_source', side_effect=[LIVE, SafeFailure('unrelated')]):
             self.main(['rollout', *self.files(work, record())], {'SUPABASE_PROJECT_REF': PROJECT})

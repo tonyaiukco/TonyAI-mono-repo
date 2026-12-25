@@ -127,24 +127,43 @@ def latest_qa_run(read=qa.gh_api):
 
 def last_production_source(read=qa.gh_api, download=qa.download_artifact, run_git=qa.git):
     """(commit, exact, settings): the last successful production deploy, from its record, and the
-    commit of main whose settings it applied. When that record has expired or is not main's own,
-    the first release and UNKNOWN: the summary then lists too much, never too little. `check`
-    proves against production itself that nothing was left out."""
+    commit of main whose settings it applied, which GitHub keeps longer than the record. When either
+    is gone or not main's own, the first release or UNKNOWN: the summary then lists too much, never
+    too little. `check` proves against production itself that nothing was left out."""
     runs = [run for run in runs_of('deploy-production.yml', read) if run.get('status') == 'completed']
     done = [run for run in runs if run.get('conclusion') == 'success']
     if not done:
         return FIRST_RELEASE, not runs, UNKNOWN if runs else FIRST_RELEASE
     run = done[0]
+
+    def mine(commit):
+        # The run's own commit too: a tag named `main` can run a workflow that never reached main.
+        return (isinstance(commit, str) and re.fullmatch(r'[a-f0-9]{40}', commit)
+                and run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] == 0)
+    if not mine(run.get('head_sha')):
+        return FIRST_RELEASE, False, UNKNOWN
     with tempfile.TemporaryDirectory() as work:
         try:
             download(str(run['id']), 'production-release-' + str(run['run_number']) + '-' + str(run['run_attempt']), work)
             sha = json.loads((Path(work) / 'production.json').read_text())['source_sha']
         except (SafeFailure, OSError, ValueError, KeyError, TypeError):
-            return FIRST_RELEASE, False, UNKNOWN
-    # The run's own commit too: a tag named `main` can run a workflow that never reached main.
-    mine = all(isinstance(commit, str) and re.fullmatch(r'[a-f0-9]{40}', commit)
-               and run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] == 0 for commit in (sha, run.get('head_sha')))
-    return (sha, True, run['head_sha']) if mine else (FIRST_RELEASE, False, UNKNOWN)
+            sha = None
+    return (sha, True, run['head_sha']) if mine(sha) else (FIRST_RELEASE, False, run['head_sha'])
+
+
+def unfinished_production_sources(read=qa.gh_api, run_git=qa.git):
+    """Main's commits whose production deploy came after the last successful one and did not succeed,
+    newest first. Any of them may have left its settings behind. A tag's run never got that far."""
+    found = []
+    for run in runs_of('deploy-production.yml', read):
+        if run.get('status') != 'completed':
+            continue
+        if run.get('conclusion') == 'success':
+            break
+        sha = str(run.get('head_sha'))
+        if sha not in found and re.fullmatch(r'[a-f0-9]{40}', sha) and run_git('merge-base', '--is-ancestor', sha, 'HEAD')[0] == 0:
+            found.append(sha)
+    return found
 
 
 def check_candidate(candidate, run_git=qa.git, read_git=qa.git_bytes):
@@ -194,6 +213,14 @@ def settings_at(sha, foundation, project, read_git=qa.git_bytes):
     return json.loads(result.stdout)
 
 
+def attempted_settings(sha):
+    """For the summary only: what a deploy of `sha` would have applied, or None when it could not render."""
+    try:
+        return settings_at(sha, **settings.PLACEHOLDER)
+    except SafeFailure:
+        return None
+
+
 def code(value):
     """A reviewed value as inline Markdown."""
     return '`' + re.sub(r'[^ -_a-~]', '?', str(value)) + '`'
@@ -204,29 +231,45 @@ def shown(value):
     return code(value.get('value', 'secret reference') if isinstance(value, dict) else value)
 
 
-def describe_settings(before, after, start):
-    """(lines, changed) for the approver: every setting this run would change, by its rendered value."""
-    lines, changed = [], False
-    if start != UNKNOWN and before is None:
-        return ['**Settings**', '', 'No settings change. This is the first run with the settings record '
-                '(`' + RECORD + '`): it stops unless production\'s live settings already equal it.'], False
+def setting_lines(before, after):
+    """One line per setting that differs; `before` None lists all of `after`."""
+    lines = []
     for kind in settings.KINDS:
         old, new = settings.flat(before[kind]) if before else {}, settings.flat(after[kind])
         for name in settings.differences(old, new):
-            changed = True
             was, now = (shown(row[name]) if name in row else None for row in (old, new))
             if name.startswith('secret '):
                 was, now = was and 'one version', now and ('another version' if was else 'an exact version')
             text = now if before is None else 'added, ' + now if was is None else 'removed, was ' + was if now is None else was + ' → ' + now
             lines.append('- ' + settings.LABELS[kind] + ' ' + code(name) + ': ' + text)
+    return lines
+
+
+def describe_settings(before, after, start, tried=()):
+    """(lines, changed) for the approver: every setting this run would change, by its rendered value.
+    `tried`: the settings of later runs that did not succeed and may be what production has now."""
+    if start != UNKNOWN and before is None:
+        return ['**Settings**', '', 'No settings change. This is the first run with the settings record '
+                '(`' + RECORD + '`): it stops unless production\'s live settings already equal it.'], False
+    lines = setting_lines(before, after)
+    left, seen = [], [setting_lines(before, after)] if before else []
+    for state in tried if before else ():
+        rows = setting_lines(state, after)
+        if rows and rows not in seen:
+            seen.append(rows)
+            left += ['', '> [!WARNING]', '> A deploy after the last successful one did not finish and may have left its own '
+                     'settings on production. Compared with those, this run changes:', '', *rows]
+    lines = [*(lines or ['No settings change since the last successful deploy.']), *left] if left else lines
+    changed = bool(lines)
     # `1` holds every deletion of stored files. An unknown starting point counts as held.
-    hold = [state['api']['env'].get('STORAGE_CLEANUP_HOLD', {}).get('value') if state else '1' for state in (before, after)]
-    if hold[0] == '1' and hold[1] != '1':
-        lines += ['', '> [!CAUTION]', '> **This can delete data.** The storage cleanup is held today; this run releases it, and '
-                  'production then deletes the stored files its cleanup selects.']
+    hold = [state['api']['env'].get('STORAGE_CLEANUP_HOLD', {}).get('value') if state else '1' for state in (before, *tried, after)]
+    if '1' in hold[:-1] and hold[-1] != '1':
+        lines += ['', '> [!CAUTION]', '> **This can delete data.** The storage cleanup is held or may be held today; this run '
+                  'releases it, and production then deletes the stored files its cleanup selects. That starts within a minute '
+                  'of the new API, and restoring a failed deploy does not bring a file back.']
     if before is None:
         lines = ['> [!WARNING]', '> The settings of the last production deploy are not available. These are the complete '
-                 'settings this run would apply:', '', *lines]
+                 'settings this run would apply. Addresses with `placeholder` get production\'s names in the deploy:', '', *lines]
     return ['**Settings**', '', *(lines or ['No settings change.'])], changed
 
 
@@ -383,23 +426,23 @@ def check_live(foundation, candidate, project, direct_version, rid, read, descri
     return live
 
 
-def reviewed_settings(start, render, run_git=qa.git):
+def reviewed_settings(start, tried, render, run_git=qa.git):
     """The settings production may hold before this run, likeliest first: what the approver's list
-    started from, what this run applies, then those of main between them, which an earlier run may
-    have left behind when it could not restore. Without a starting point, any reviewed settings."""
+    started from, what this run applies, then those of deploys that did not succeed since. No others:
+    the summary compared with exactly these. Without a starting point it listed everything, and any
+    reviewed settings count. On the first run with the record nothing but the record itself remains."""
     first, desired = None if start == UNKNOWN else render(start), render('HEAD')
     if desired is None:
         raise SafeFailure('This commit has no production settings record.')
     if first:
         yield first
     yield desired
-    if first is None and start != UNKNOWN:
-        return  # The first run with the record: production must already equal it.
-    code, commits = run_git('rev-list', '--first-parent', ('' if start == UNKNOWN else start + '..') + 'HEAD', '--',
-                            'infra/scripts', 'infra/config')
-    if code:
-        raise SafeFailure('Cannot read the settings history of main.')
-    for commit in commits.split():
+    if start == UNKNOWN:
+        code, commits = run_git('rev-list', '--first-parent', 'HEAD', '--', 'infra/scripts', 'infra/config')
+        if code:
+            raise SafeFailure('Cannot read the settings history of main.')
+        tried = commits.split()
+    for commit in tried:
         try:
             state = render(commit)
         except SafeFailure:
@@ -409,14 +452,17 @@ def reviewed_settings(start, render, run_git=qa.git):
         yield state
 
 
-def check_settings(foundation, project, start, read, run_git=qa.git, render=None):
-    """Read-only. Production's complete live settings are reviewed ones, or a refusal that names the others."""
-    if start != UNKNOWN and (not re.fullmatch(r'[a-f0-9]{40}', start) or run_git('merge-base', '--is-ancestor', start, 'HEAD')[0] != 0):
+def check_settings(foundation, project, described, read, run_git=qa.git, render=None):
+    """Read-only. Production's live settings are ones the approver was shown, or a refusal that names the
+    others. `described`: the commit the summary started from, then those of deploys that did not succeed."""
+    start, *tried = described.split() or ['']
+    if any(not re.fullmatch(r'[a-f0-9]{40}', commit) or run_git('merge-base', '--is-ancestor', commit, 'HEAD')[0] != 0
+           for commit in ([] if start == UNKNOWN else [start]) + tried):
         raise SafeFailure('The settings the approval summary started from are not main\'s. Start a new run.')
     render = render or (lambda sha: settings_at(sha, foundation, project))
     live = {kind: settings.live(qa.show(foundation, kind, read), kind, foundation) for kind in settings.KINDS}
     closest = {}
-    for state in reviewed_settings(start, render, run_git):
+    for state in reviewed_settings(start, tried, render, run_git):
         # Per app: a run that stopped halfway leaves the two on different reviewed settings.
         for kind in settings.KINDS:
             found = settings.differences(live[kind], settings.flat(state[kind]))
@@ -424,9 +470,9 @@ def check_settings(foundation, project, start, read, run_git=qa.git, render=None
                 closest[kind] = found
         if not any(closest.values()):
             return
-    raise SafeFailure('Production\'s live settings differ from every reviewed version: '
+    raise SafeFailure('Production\'s live settings differ from every version the summary compared with: '
                       + ', '.join(settings.named(kind, name) for kind in settings.KINDS for name in closest[kind])
-                      + '. Nothing was changed (runbook 17).')
+                      + '. The apps were not changed (runbook 17).')
 
 
 # ---------------------------------------------------------------- images
@@ -514,9 +560,11 @@ def main(argv=None, env=os.environ):
         before, after = (None if commit == UNKNOWN else settings_at(commit, **settings.PLACEHOLDER) for commit in (start, 'HEAD'))
         if after is None:
             raise SafeFailure('This commit has no production settings record.')
-        summary = '\n'.join(describe(candidate, run_id, live, exact, applied=describe_settings(before, after, start))) + '\n'
+        unfinished = [] if before is None else unfinished_production_sources()
+        tried = [state for state in map(attempted_settings, unfinished) if state]
+        summary = '\n'.join(describe(candidate, run_id, live, exact, applied=describe_settings(before, after, start, tried))) + '\n'
         for name, value in (('run_id', run_id), ('source_sha', sha), ('api_digest', candidate['api_digest']), ('described', live),
-                            ('described_settings', start)):
+                            ('described_settings', ' '.join([start, *unfinished]))):
             qa.write_output(name, value, env)
         # Only to the summary: the runner acts on `##[...]` in printed text, and titles are free text.
         with open(env['GITHUB_STEP_SUMMARY'], 'a') as handle:
@@ -579,9 +627,18 @@ def main(argv=None, env=os.environ):
             return qa.forward_only_added(candidate, live_source(before))
         except SafeFailure:
             return ['(live source unknown)']
+    # Again, because the build and the migration took their time: a hand edit since then is not overwritten.
+    check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
     state = settings_at('HEAD', foundation, project)
+
+    def desired(kind, app):
+        # The readback compares with this very app, so it could not notice a setting left out here.
+        wanted = settings.applied(app, kind, state[kind], foundation)
+        if settings.differences(settings.live(wanted, kind, foundation), settings.flat(state[kind])):
+            raise SafeFailure('Cannot bring the ' + kind + ' app to its reviewed settings. Neither app was changed.')
+        return wanted
     qa.rollout(foundation, candidate, sha, rid, arm, arm.patch, arm.owns, shield=qa.shield_signals, forward_only=crossed,
-               desired=lambda kind, app: settings.applied(app, kind, state[kind], foundation))
+               desired=desired)
     print('PASS: production serves ' + sha + ' as revision suffix ' + rid + ' with the settings of this commit.')
 
 

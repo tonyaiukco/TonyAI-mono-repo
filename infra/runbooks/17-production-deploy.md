@@ -51,23 +51,28 @@ the Azure portal or with `az`: the next run stops on it.
    With no newer release, the run applies the setting to the release production already
    serves; the API is still unavailable for a few minutes.
 3. Read the **Settings** list in the summary. It must contain your change and nothing
-   else. A red box means the storage cleanup would be released, which deletes files.
-4. Approve. A failed rollout restores the previous images **and** the previous settings.
+   else. A red box means the storage cleanup would be released, which deletes files. If an
+   earlier deploy failed, the summary also compares with what that one may have left behind.
+4. Approve. A failed rollout restores the previous images **and** the previous settings. It
+   does not bring back a file the released cleanup already deleted.
 
 | Field | What it sets |
 | --- | --- |
 | `web_replicas` | how many copies of the web app run: `min` 0–2, `max` 1–2. `min` 0 lets it sleep, and the first visitor waits for it to start |
 | `storage_cleanup_hold` | `true` holds every deletion of stored files |
 | `storage_sweep_interval_seconds` | how often the API looks for files to clean up |
-| `runtime_limits` | the API's optional limits (names and ranges in `infra/scripts/runtime_limits.py`) |
+| `runtime_limits` | the API's optional limits (names and ranges in `infra/scripts/runtime_limits.py`); `SHUTDOWN_GRACE_MS` at most 300000, so that a failed deploy has time to restore |
 | `mail` | mail server, sender and the version of its password |
 | `review_ancestor_routing` | optional switch: reviews go to the next company up; leave out for the default |
 | `evidence_assistant` | optional block for the evidence assistant (`infra/scripts/evidence_assistant_settings.py`); leave out to keep it off |
 | `database_secret_version`, `backend_secret_version` | exact Key Vault versions |
 
-**Not in the record.** A run leaves these as they are and does not compare them: public
-hosts, certificates and address rules, health probes and the web app's scaling rule. The
-apps' size and the API's single copy are fixed in `infra/scripts/production_settings.py`:
+**Not in the record.** A run leaves these as they are and does not compare them: the
+ingress (public hosts, certificates, traffic and CORS rules), health probes and the web
+app's scaling rule. It stops on an address rule, and on anything these apps never had: an
+extra or init container, a volume, a start command, a service binding, Dapr, another
+registry, identity or revision mode.
+The apps' size and the API's single copy are fixed in `infra/scripts/production_settings.py`:
 a run checks and applies them, and a pull request changes them. Registration, monitoring,
 the vault and the registry belong to the foundation. When a release changes such a file, the
 summary warns; reject the run if production needs that change, because no run applies it.
@@ -125,7 +130,7 @@ yet shows up as a difference.
 | prepare (no cloud access) | `production` has no reviewer or admits another branch; the QA deploy did not succeed on `main`; its release differs from its commit; it is older than production; or, with the field empty, the last QA deploy is still running, failed, was repeated without deploying or was followed by a rollback |
 | Auth policy (before the Azure login) | the policy recorded in `PRODUCTION_AUTH_POLICY_DIGEST` is not this release's |
 | Compare with live production | the live apps serve unrelated commits, use another Supabase project or are restricted by address; the release is older than what either live app serves; or the summary started from a release newer than the live one, so changes were left out |
-| Settings | the live settings of an app equal neither the ones the summary started from, nor the ones it would apply, nor a version reviewed on `main` in between. The message names the settings, not their values |
+| Settings | the live settings of an app are none of those the summary compared with: the last successful deploy's, an unfinished later one's, or the ones this run applies. Checked again just before the rollout. The message names the settings, not their values |
 | Images | the imported API digest is not the one QA served; the browser key is wrong; the web bundle contains QA's settings |
 | Migrations | a bucket differs from its contract; the ledger is not a prefix of the release's; the database lacks a migration the approval summary did not list (nothing is applied); the owner privilege check fails |
 | Rollout | the public smoke fails: `/api/v1/health`, `/api/v1/health/ready`, the closed synthetic route and `/login` |
@@ -168,17 +173,21 @@ The new policy applies at once, before the new release serves. The first use is 
 - **In migrate:** the apps still serve the previous release. Applied migrations stay.
   An ordinary (expand-only) migration is compatible with it. A forward-only one is
   not: the previous release may fail on the new schema, so fix and run again at once.
-- **Production's live settings differ from every reviewed version:** someone changed an
-  app outside this workflow, and nothing was changed now. Find out who and why. To keep the
+- **Production's live settings differ from every version the summary compared with:** someone
+  changed an app outside this workflow, and this run did not change the apps. If the
+  **rollout** step says so, the migrations are already applied: after a forward-only one,
+  settle it at once, because the old release may fail on the new schema. Find out who and why. To keep the
   live value, put it into the record in a pull request; to drop it, set the named setting back
   in the Azure portal to the record's value and check with the command
-  [above](#compare-production-with-the-record). Then start a new run.
+  [above](#compare-production-with-the-record). Then start a new run. The very first run with
+  the record accepts only settings equal to it, so no change to the record may be merged
+  before that run is green.
 - **In rollout:** the previous images and settings are restored automatically and the message
   says `rolled back`. If it says `ROLLBACK INCOMPLETE`, one app is still on the new release:
   run the workflow again. If it says the smoke still fails after the rollback, look at
   shared services such as Supabase. A release is not restored when it crosses a migration marked
   `-- tonyai:forward-only`: production is down until a fixed
-  release is deployed. The approval summary marks such a migration. The next run accepts
+  release is deployed, and the new settings stay too. The approval summary marks such a migration. The next run accepts
   the half-updated pair and repairs it forward.
 - **The database lacks a migration the approval did not list:** nothing was applied and
   the apps are unchanged. The database is behind the release the apps already serve, for

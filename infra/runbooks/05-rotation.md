@@ -639,7 +639,7 @@ a changed secret reference with the deploy identity is proven only in tests.
 
    | Secret | Record field | Overlap |
    | --- | --- | --- |
-   | `supabase-service-role-key` | `backend_secret_version` | yes: create a second secret key in Supabase |
+   | `supabase-service-role-key` | `backend_secret_version` | yes: create a second secret key in Supabase. While two exist, the Auth policy command of runbook 17 refuses to run |
    | `smtp-password` | `mail.password_secret_version` | yes: add a second credential to the mail identity in Entra |
    | `database-url` | `database_secret_version` | no: the database role has one password, see below |
 
@@ -652,7 +652,8 @@ a changed secret reference with the deploy identity is proven only in tests.
    version. Approve, and check sign-in, a file and, for mail, a password reset.
 5. The scheduled job `tonyaiprod-production-verify` holds its own references to
    `database-url` and `supabase-service-role-key`, and no run changes them. After a change to
-   either, point the job at the new version before the old one goes away: in the portal, the
+   either, point the job at the new version, for `database-url` right after the password
+   change, or its nightly run fails and alerts: in the portal, the
    job → **Secrets** → edit the reference. Put the same version under `monitoring` in the
    private production foundation input, or a later foundation plan will put the old one back.
    Run the job once and read its result.
@@ -660,12 +661,14 @@ a changed secret reference with the deploy identity is proven only in tests.
    failed deploy goes back to the old version, so it must work until this step.
 
 **`database-url`.** The password of `tonyai_runtime` changes for the running API too, so
-this needs a quiet moment. Follow steps 1–3 with a URL that has the new password, start the
-run and wait until the summary is ready. Then set the new password with
-`\password tonyai_runtime` in a private `psql` session as the owner, check a fresh
-connection with the new URL, and approve. From the password change until the new API
-serves, about 15 minutes, requests can fail. If the run fails, the restored API holds the
-old password: set the old password again or fix forward at once.
+this needs a quiet moment. Follow steps 1–3 with a URL that has the new password. Open a
+private `psql` session as the owner and keep it ready, then start and approve the run.
+When the step that imports and builds the images is green, set the new password with
+`\password tonyai_runtime` and check a fresh connection with the new URL. Migrations run
+with the owner's own password and are not affected. From the password change until the new
+API serves, some minutes, requests can fail. The new API waits about eight minutes for a
+working password; if the run fails, the restored API holds the old one: set the old password
+again or fix forward at once.
 
 **`direct-url`** is not in the record. Store the new version as in step 2 and update
 `PRODUCTION_DIRECT_URL_SECRET_VERSION` in the GitHub environment `production`.
