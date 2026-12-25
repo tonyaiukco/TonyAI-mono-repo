@@ -7,11 +7,11 @@ Where the project stands, read at the start of every session. The orchestrator r
 - Production is open on `app.tonyai.io` (`p4-1`; LP2-04 accepted) and released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)). Hosted QA serves the same source as `ci216-1` (routing switch on).
 - Production's app settings change through a reviewed file and an approved run ([D-20261225-04](../decisions/log/2026-12.md#d-20261225-04)). One copy of the web app now stays running.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
-- Twelve records in review are `calculation_stale` after the errata: refused at approval until returned and saved again by the author.
+- Twelve records in review are `calculation_stale` after the errata: refused at approval until saved again; waits for the new specification.
 
 ## In flight
 
-- Specification v2.1 (#374): live; the owner's retest passed, the QA team's is open. The owner brings a new calculation specification, a new bug list and the Scope 3 documents.
+- Specification v2.1 (#374): live; the owner's retest passed, QA's round is closed (D-20261225-11). The owner brings a new calculation specification, a new bug list and the Scope 3 documents.
 - QA's acceptance of the v4 sprint, no result recorded yet: the real-file tests and a short screen pass; the invoice reader waits until the assistant is on. Checklist: [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live; T1–T11 owed ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
