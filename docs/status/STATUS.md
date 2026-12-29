@@ -11,8 +11,9 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## In flight
 
-- Specification v2.1 (#374): live; the owner's retest passed, QA's round is closed (D-20261225-11). The owner brings a new calculation specification, a new bug list and the Scope 3 documents.
-- All QA rounds count as done for now, the retests of Rounds 3–7 and O7 included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)); the product manager's new documents bring the findings and the next plan.
+- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -05). Nothing is built yet; 09–13 are blocked.
+- Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
+- All QA rounds count as done for now, the retests of Rounds 3–7 and O7 included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)); the findings are in LP4-10.
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
 - Phase 3 Rounds 2–5 (items 18–39; 24 deferred): #411–#426 live; D-20261206-01 to -05, D-20261207-01, -02; follow-ups per PR in the [open-questions index](../plan/open-questions/README.md).
@@ -37,6 +38,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Next
 
+- LP4-10, change 01 (company selection), then 02–08 in the plan's order.
 - LP5-01 (integrated regression and sign-off), LP5-03 (capacity and recovery) and LP5-04 (release manifest and handover) toward G5, without LP5-02.
 - Then LP6-01 (controlled opening) and LP6-02 (first close and pilot review).
 
