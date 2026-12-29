@@ -12,7 +12,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## In flight
 
 - Specification v2.1 (#374): live; the owner's retest passed, QA's round is closed (D-20261225-11). The owner brings a new calculation specification, a new bug list and the Scope 3 documents.
-- QA's tests of the v4 sprint are done and the checklist is closed ([D-20261230-01](../decisions/log/2026-12.md#d-20261230-01)); the findings come with the new bug list.
+- All QA rounds count as done for now, the retests of Rounds 3–7 and O7 included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)); the product manager's new documents bring the findings and the next plan.
 - Bug Report v5, LP4-09: #379 and #381 (items 01–17) live ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
 - Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
 - Phase 3 Rounds 2–5 (items 18–39; 24 deferred): #411–#426 live; D-20261206-01 to -05, D-20261207-01, -02; follow-ups per PR in the [open-questions index](../plan/open-questions/README.md).
@@ -24,11 +24,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## Owed
 
 - **Owner:** whether the real-file tests passed: two removals wait for it ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)).
-- **QA:** Round 3's retest of items 20–23, 26, 28 and 30 (#418's checklist); S7 stays open.
-- **QA:** Rounds 4 and 5's retest (items 31–39), once the owner settles the company declarations (entry is refused outside a year's declaration); #425's four owner checks are in its [follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md).
-- **QA:** the retest of Round 6 (items 40, 41) and Round 7 (42–45).
-- **QA/Owner:** O7 acceptance; eight approval-dependent steps need the owner's written report.
 - **Owner:** on QA, a personnel row for the staff screen, then the test organisation's deletion after a fresh preview (item 45.6).
+- **Owner/QA:** the cause of S7 and #425's data checks ([follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md)).
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.
 - **Owner:** whether production's storage cleanup hold is released: eleven due deletions wait behind it, and new ones queue ([follow-ups](../plan/open-questions/2026-12-16-lp2-04-production-foundation.md)).
 - **Owner:** when LP5-02 (the external penetration test and the lawyer) is planned ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)).

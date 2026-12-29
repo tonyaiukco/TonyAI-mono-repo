@@ -4,7 +4,7 @@
 
 ## Owner and team
 
-- **Retest:** items 31–39, with items 35, 37 and 38 from PR 1 ([follow-ups](2026-12-07-phase3-round5-pr1.md)), are retested on QA on the revision that serves #426.
+- **Retest:** *(Counted as done for now, [D-20261230-02](../../decisions/log/2026-12.md#d-20261230-02).)* items 31–39, with items 35, 37 and 38 from PR 1 ([follow-ups](2026-12-07-phase3-round5-pr1.md)), are retested on QA on the revision that serves #426.
 - **Checks left with the QA owner in #425:** a scoped, read-only QA query for historical network-gas records priced with a company composition; the QA audit sequence behind Round 2 S7's access removal on 6 December; restoring test access by manual category selection with before/after evidence; and each QA company-year's last prior boundary against its current declaration.
 - **Live and issued figures:** Dashboard, Emissions and live Reports still count submitted and under-review manual records, while a report dataset captured from schema 8 counts approved and locked records only. Until those records are approved, a screen and an issued report of the same selection can show different totals. Aligning the screens would be a separate decision.
 - **Bulk packages and the matrix:** a cell whose only data sits in a pending bulk package shows no records and reads as missing until the package is approved ([D-20261207-01](../../decisions/log/2026-12.md#d-20261207-01)).

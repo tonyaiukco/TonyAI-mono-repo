@@ -4,7 +4,7 @@
 
 ## Hosted acceptance (owed)
 
-- **Owner and QA acceptance on hosted QA.** Eight acceptance steps depend on approvals and are owed as a written report on `ci185-1`: group and holding totals with a filtered parent (1.4.1), one documented credit across thirteen sites (AC2), approval increments and refresh (AC3), dark green 156 / 156 at year end (AC4), zeros before and after approval with a documented positive control (AC5), one documented Mobile company-month (AC6), the first Refrigerants approval and two approved periods in one annual source counting once (AC7), amber 12 / 13 with the missing leakage item (AC8). AC5's undocumented nonzero half stays blocked: no integration assertion proves that an approved nonzero record without evidence earns no credit.
+- **Owner and QA acceptance on hosted QA.** *(Counted as done for now, [D-20261230-02](../../decisions/log/2026-12.md#d-20261230-02).)* Eight acceptance steps depend on approvals and are owed as a written report on `ci185-1`: group and holding totals with a filtered parent (1.4.1), one documented credit across thirteen sites (AC2), approval increments and refresh (AC3), dark green 156 / 156 at year end (AC4), zeros before and after approval with a documented positive control (AC5), one documented Mobile company-month (AC6), the first Refrigerants approval and two approved periods in one annual source counting once (AC7), amber 12 / 13 with the missing leakage item (AC8). AC5's undocumented nonzero half stays blocked: no integration assertion proves that an approved nonzero record without evidence earns no credit.
 
 ## Security
 
