@@ -2,7 +2,7 @@
 
 **Written:** 2026-11-24 (Claude Code) · **QA handover:** 2026-11-29 · **Acceptance run:** 2026-11-30
 
-> **Archive (2026-12-25, [D-20261225-05](../decisions/log/2026-12.md#d-20261225-05)).** Every package is merged. Only QA's acceptance is open, tracked in [`STATUS.md`](../status/STATUS.md) and LP4-08; the text below is the plan as it stood.
+> **Archive (2026-12-25, [D-20261225-05](../decisions/log/2026-12.md#d-20261225-05)).** Every package is merged and LP4-08 is done ([D-20261230-01](../decisions/log/2026-12.md#d-20261230-01)); the text below is the plan as it stood.
 
 This file was the working plan for one sprint: the UAT round 4 bug list and the four increment specs under
 `docs/uat/v4/` (since removed, see [Removed documents](../README.md#removed-documents)). It exists on the owner's instruction (2026-11-24). Status lives in
@@ -199,7 +199,7 @@ moves INC-2.8 §7's "before every release" gate to QA. A difference QA finds com
 
 **Handover (11-29, Claude Code):** every package merged; the fix after WP10 (#371) and a fuel batch's history
 (#372, QA `ci108-1`) merged too; the whole e2e suite passed 345/345 on built servers; QA's checklist for the
-11-30 acceptance test is [`docs/uat/v4_qa_handover.md`](../uat/v4_qa_handover.md).
+11-30 acceptance test is `docs/uat/v4_qa_handover.md` (since removed, see [Removed documents](../README.md#removed-documents)).
 
 **After the handover (11-29, Claude Code): specification v2.1.** The reviewer's corrected calculation specification
 (`TONY-CALC-ENGINE-SPEC-V2.1`, then in `docs/uat/v4/`) is followed as the v4 documents state it (owner, Decisions
@@ -210,6 +210,6 @@ decimals on a record's figure and six fire suppression evidence documents. Merge
 errata were loaded in order and `draft-reprice` applied on hosted QA the same evening; the owner's retest passed 11-30,
 and the package awaits the QA team's approval without holding the plan.
 
-**After this ledger.** The ledger stops at the handover. What is still open (QA's acceptance and the v2.1 round)
-is tracked in [`STATUS.md`](../status/STATUS.md) under In flight, against QA's checklist
-[`v4_qa_handover.md`](../uat/v4_qa_handover.md); the work that followed is LP4-09 in [`backlog.md`](backlog.md).
+**After this ledger.** The ledger stops at the handover. QA's tests were closed on the owner's statement
+([D-20261230-01](../decisions/log/2026-12.md#d-20261230-01)) and the v2.1 round by
+[D-20261225-11](../decisions/log/2026-12.md#d-20261225-11); the work that followed is LP4-09 in [`backlog.md`](backlog.md).
