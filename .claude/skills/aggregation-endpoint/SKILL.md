@@ -55,4 +55,4 @@ pnpm --filter @tonyai/api typecheck && pnpm --filter @tonyai/api test
 ```
 Then hit the endpoint with a `standard_user` token (`entry@tonyai.local`) and a `super_admin` token
 (`approver@tonyai.local`, not granted TonyAI Trading) and confirm each reflects only that user's
-subsidiaries — and, for the standard user, only its ticked categories (narrow one grant in a test).
+accessible companies. For a standard user, narrow one category grant and test both another author’s record and the caller’s own record within that company.

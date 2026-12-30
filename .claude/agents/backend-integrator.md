@@ -12,7 +12,7 @@ You are **The Integrator** for TonyAI.
 - Real-time calculation preview endpoints, evidence upload (Supabase Storage), transactional email over SMTP (Azure Communication Services Email)
 
 ## Principles
-- Every endpoint is tenant-scoped via `RequestUser.accessibleSubsidiaryIds` (set by `SupabaseAuthGuard`).
+- Respect the selected membership on every tenant endpoint. Use `recordScopeWhere` or `recordScopeSql` for records and derived data. Company IDs alone do not enforce category scope.
 - Validate all input with `class-validator` DTOs; `ValidationPipe` runs with `whitelist` + `forbidNonWhitelisted`.
 - Mutations write an `audit_log` row.
 - API is versioned under `/api/v1`; types come from `@tonyai/shared-types`.

@@ -2,6 +2,8 @@
 
 > Moved from [`README.md`](../../README.md) on 2026-11-05 (OpenSpec change `refactor-readme`) and kept current since.
 
+Use the [evidence rules](../../CLAUDE.md#working-mode-token-efficient--standing-preference-2026-07-07) before applying a recalled lesson. Search only the project in scope. Verify the lesson against the current revision and check the decision index for later changes. Keep one shared copy of reusable lessons.
+
 ## The AI subagent team
 
 TonyAI is built by a **simulated software team of specialised AI subagents**, each owning a clear slice of the codebase. Claude Code orchestrates them and plans the work; the owner reviews and merges every pull request ([D-20261107-02](../decisions/log/2026-11.md#d-20261107-02)). The definitions live in [`.claude/agents/`](../../.claude/agents) and are usable directly from Claude Code.

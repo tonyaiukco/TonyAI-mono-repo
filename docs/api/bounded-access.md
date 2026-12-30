@@ -171,7 +171,7 @@ in `infra/config/runtime-limits.json`. Configuration changes require a restart.
 | `MUTATION_CONCURRENCY`, `MUTATION_USER_CONCURRENCY` | 2 / 1 | Mutations globally and per verified user — never the read-only preview, which would otherwise refuse the same user's save or submit |
 | `HTTP_HEADER_BYTES` | 16,384 | HTTP parser header bytes |
 | `HTTP_HEADERS_TIMEOUT_MS`, `HTTP_BODY_TIMEOUT_MS`, `HTTP_KEEPALIVE_MS` | 10,000 / 30,000 / 5,000 | Header reception, body reception, idle keep-alive |
-| `BODY_MAX_BYTES`, `BODY_MAX_PARAMETERS` | 102,400 / 100 | JSON/form body bytes and flat form parameters (LP3-04's declaration `PUT` reads up to its own 1 MB, set in code — "The write path"; the public CSP report receiver reads up to 16 KiB of `application/csp-report`, `application/reports+json` or `application/json`, under a quota of 30 bodies a minute per client address taken instead of `RATE_IP_PER_MINUTE`, all set in code, so the test-only `RATE_*` overrides do not raise them — `pre-g5-security-hardening`) |
+| `BODY_MAX_BYTES`, `BODY_MAX_PARAMETERS` | 102,400 / 100 | JSON/form body bytes and flat form parameters (bulk choices allow 24 MiB, user access PUT allows 512 KiB and the retired declaration PUT retains a 1 MiB parser limit; the public CSP report receiver reads up to 16 KiB of `application/csp-report`, `application/reports+json` or `application/json`, under a quota of 30 bodies a minute per client address taken instead of `RATE_IP_PER_MINUTE`, all set in code, so the test-only `RATE_*` overrides do not raise them — `pre-g5-security-hardening`) |
 | `IMPORT_CONCURRENCY`, `IMPORT_PARSE_TIMEOUT_MS` | 1 / 5,000 | Import work after body reception; parsing checkpoints |
 | `BULK_DEADLINE_MS` | 60,000 | Deadline for starting additional batch rows |
 | `REPORT_CONCURRENCY`, `PDF_TIMEOUT_MS` | 1 / 30,000 | Export admission before assembly; PDF renderer |
@@ -222,8 +222,7 @@ unsupported/compressed and timed-out request bodies receive controlled 4xx
 responses. An uncertain mutation failure is never relabelled as safe to retry.
 API responses, CORS preflights included (the headers are set before CORS), carry CSP, frame denial, nosniff, referrer/permissions policies,
 `Cross-Origin-Resource-Policy: same-site`, and production HSTS. Multipart has finite files/parts/fields plus a complete
-request-byte ceiling; existing 2 MiB import, 10 MiB evidence, 1,000-row and
-16 MiB XLSX expansion ceilings remain. Multipart ceilings are inclusive; fixed parser allowances are one file, four
+request-byte ceiling. The template import allows 2 MiB, 1,000 rows and 16 MiB XLSX expansion. General bulk upload allows 32 MiB, 60,000 rows and 128 MiB XLSX expansion. Evidence allows 10 MiB. Multipart ceilings are inclusive. Fixed parser allowances are one file, four
 16 KiB fields (shared evidence: two 64 KiB fields), and `UPLOAD_CONCURRENCY` simultaneous
 multipart requests (default two). The whole request is additionally capped at the file ceiling
 plus 64 KiB, including framing. Parser time is checked between bounded

@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Production is open on `app.tonyai.io` (`p4-1`; LP2-04 accepted) and released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)). Hosted QA serves `main` at #493 as `ci226-1` (routing switch on).
+- Latest read-back releases ([releases](releases.md)): production `p4-1` on `app.tonyai.io` (#491; LP2-04 accepted), released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)); hosted QA serves `main` at #493 as `ci226-1` (routing switch on).
 - Production's app settings change through a reviewed file and an approved run ([D-20261225-04](../decisions/log/2026-12.md#d-20261225-04)). One copy of the web app now stays running.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until saved again; waits for the new specification.
@@ -13,18 +13,16 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 - LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -05). Nothing is built yet; 09–13 are blocked.
 - Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
-- All QA rounds count as done for now, the retests of Rounds 3–7 and O7 included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)); the findings are in LP4-10.
-- Bug Report v5, LP4-09: #379 and #381 (items 01–17) live ([follow-ups](../plan/open-questions/2026-12-01-phase3-memberships-and-bulk-upload.md)). Its groups A (#383) and B (#388) are live; item 27 is cancelled (D-20261214-01).
-- Phase 3 Fixes v3, QA's 17 items ([D-20261204-01](../decisions/log/2026-12.md#d-20261204-01)): #400–#407; [follow-ups](../plan/open-questions/2026-12-04-phase3-fixes-v3.md).
-- Phase 3 Rounds 2–5 (items 18–39; 24 deferred): #411–#426 live; D-20261206-01 to -05, D-20261207-01, -02; follow-ups per PR in the [open-questions index](../plan/open-questions/README.md).
-- Phase 3 Round 6: #428–#434, #437 live; D-20261209-01 to -03; follow-ups: [PR 1](../plan/open-questions/2026-12-09-phase3-round6-pr1.md), [PR 2](../plan/open-questions/2026-12-09-phase3-round6-pr2.md), [PR 3](../plan/open-questions/2026-12-09-phase3-round6-pr3.md).
-- Phase 3 Round 7 (items 42–45): #438, #440, #442–#445, #447, #448 live; D-20261210-01, -02, -04; follow-ups: [PR 1](../plan/open-questions/2026-12-10-phase3-round7-pr1.md), [PR 3](../plan/open-questions/2026-12-10-phase3-round7-pr3.md).
-- O7, dashboard completeness and location closure (brief sections 1–2): #450–#452 live; [D-20261215-01](../decisions/log/2026-12.md#d-20261215-01); [follow-ups](../plan/open-questions/2026-12-15-o7-dashboard-completeness.md). Section 3 (the assistant) waits for the provider and KVKK ruling.
+- QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
+- Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.
+- LP4-09, Phase 3 (Bug Report v5, Fixes v3, Rounds 2–7, O7 sections 1–2): merged and live on QA (#379–#452).
+- Item 24 is deferred; item 27 is cancelled ([D-20261214-01](../decisions/log/2026-12.md#d-20261214-01)). O7 section 3 (the assistant) waits for the provider and the KVKK ruling.
+- Phase 3 follow-ups: one file per PR in the [open-questions index](../plan/open-questions/README.md).
 - Cards in progress: LP4-09, LP3-04, LP4-05, LP0-02. Rows: [backlog](../plan/backlog.md).
 
 ## Owed
 
-- **Owner:** whether the real-file tests passed: two removals wait for it ([D-20261202-02](../decisions/log/2026-12.md#d-20261202-02)).
+- **Owner:** QA's real-file round (T1–T11) is finished, but whether it passed is not recorded; the two removals of [D-20261202-02](../decisions/log/2026-12.md#d-20261202-02) wait for that word.
 - **Owner:** on QA, a personnel row for the staff screen, then the test organisation's deletion after a fresh preview (item 45.6).
 - **Owner/QA:** the cause of S7 and #425's data checks ([follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md)).
 - **Owner/QA:** Round 2 S7, S9, S11 answered from QA data in #412; S11's legacy items: run `pnpm onboarding routing` as a dry run on QA (owner-authorised) before any reconciliation.

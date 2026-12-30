@@ -10,42 +10,14 @@
 
 ### First‑time setup
 
+Use a local stack reserved for this checkout. `pnpm setup` rewrites the local environment files for web, API and database, changes the runtime login password, applies pending migrations, generates the client and seeds demo data. Preserve any local overrides and coordinate with other users of the stack before repeating it.
+
 ```bash
-# Option A — one command (recommended). Idempotent; safe to re-run anytime.
-pnpm setup          # deps -> Supabase up -> sync .env -> migrate -> generate -> seed
-pnpm dev            # web :3000 · api :3001
-
-# ---------------------------------------------------------------------------
-# Option B — manual, step by step:
-
-# 1. Install dependencies
-pnpm install
-
-# 2. Start local Supabase (Postgres, Auth, Storage in Docker)
-supabase start
-
-# 3. (If the printed keys differ from the defaults) copy them into env files:
-#    supabase status -o env
-#      apps/web/.env.local  -> NEXT_PUBLIC_SUPABASE_ANON_KEY
-#      apps/api/.env        -> SUPABASE_JWT_SECRET, SUPABASE_SERVICE_ROLE_KEY
-#      packages/db/.env     -> SUPABASE_SERVICE_ROLE_KEY
-#    (copy each app's .env.example to the real file first)
-
-# 4. Create the schema and seed demo data
-pnpm db:migrate     # applies Prisma migrations (incl. RLS policies)
-pnpm db:seed        # 1 org as a group tree (root, 5 companies, a sector group, a child company, an associate), 8 locations, 8 users (every role), the placeholder factor library for DEMO_YEAR (2026) — insert-if-absent
-                    # + 96 approved Scope 1&2 records (90 subsidiary-level monthly, 6 location-level),
-                    # one demo evidence file each, 3 targets + 12 intensity denominators
-                    # A month reported per site is NOT also reported company-wide: the two
-                    # attribution levels coexist across the year, never for the same month.
-                    # Jan-Mar for TonyAI Energy (Electricity) and TonyAI Logistics (Fuel) are
-                    # therefore reported per site ONLY, by one site of two — so those months
-                    # are deliberately incomplete at company level. The company figure is
-                    # withdrawn, not redistributed; the coverage grid shows the open slots.
-
-# 5. Run everything
-pnpm dev            # web -> http://localhost:3000   api -> http://localhost:3001/api/v1
+pnpm setup
+pnpm dev
 ```
+
+For manual diagnosis follow [the bootstrap script](../../scripts/bootstrap.sh) in order. After installing dependencies, starting Supabase and synchronising the environment, use `pnpm db:deploy` for existing migrations. Provision the runtime login with the script’s matching local credentials before client generation, seeding and the final login check. Creating a development migration is a separate task.
 
 ### Seed users
 

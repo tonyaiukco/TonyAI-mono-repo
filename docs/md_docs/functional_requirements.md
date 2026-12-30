@@ -16,63 +16,33 @@ Changing the reporting context (company, year, scope, category) must refresh and
 - subsidiaries
 
 ### 1.3 Data Isolation
-A masterkey and an auditor read the whole organisation; a super_admin works in the company of its selected membership and every company and location beneath it in the current tree (Phase 3 Round 6 item 40); a standard user works only in the companies it is granted, narrowed to the categories ticked on each grant. A standard user's or central reporter's grant never passes down the group tree.
+A masterkey and an auditor read the whole organisation; a super_admin works in the company of its selected membership and every company and location beneath it in the current tree (Phase 3 Round 6 item 40); a standard user works only in the companies it is granted, with access to the categories ticked on each grant. Within accessible companies, a standard user can also read their own records after a category is withdrawn. This read exception grants no authority to submit. A standard user's or central reporter's grant never passes down the group tree.
 
 ---
 
 ## 2. Tracking Matrix Logic
 
 ### 2.1 Purpose
-The Tracking Matrix must provide a subsidiary level view of category completeness for the selected reporting period.
+
+The dashboard reads annual progress from `dashboardCompleteness`. It compares obligations due as of the server date with obligations for the whole selected year. The separate [reporting matrix](../api/reporting-context.md) still supplies reporting data. Its three colours do not define annual progress.
 
 ### 2.2 Cell Status Rules
 
-#### Red: Missing
-Show red when:
-- no data record exists for the selected category, reporting period, and organisation or subsidiary
-- or every record in the cell has been **withdrawn** (`voided`). A withdrawn figure counts towards nothing, so the cell reports what is actually there. The withdrawn rows are still reported as a count, so the cell can say what happened rather than look like it lost track
+Apply [dashboardState](../../packages/shared-types/src/dashboard-completeness.ts) in this order.
 
-#### Yellow: Incomplete
-Show yellow when:
-- a data record exists but is still in `draft` or `rejected` status
-- or required evidence is missing
-- or a record carries an **anomaly flag** — this is what "flagged for review" means here: the automated variance check in [`validation_anomaly_rules.md`](validation_anomaly_rules.md), not the human review queue
-- or any committed record in the cell is still **awaiting review** (`submitted` or `under_review`)
+| State | Condition |
+|---|---|
+| `not_applicable` | No obligation is expected this year. |
+| `missing` | Nothing has been completed for the year, or obligations are due and none of those is complete. |
+| `incomplete` | Some due obligations remain incomplete. |
+| `complete` | All annual obligations are complete and the year has ended. December 31 is still in the selected year. |
+| `current` | All other applicable cells, including a company up to date during the year. |
 
-#### Green: Complete
-Show green when:
-- a valid data record exists
-- required evidence is attached where applicable
-- and **every** committed record in the cell has been accepted by a person — status `approved` or `locked`
-
-The completion percentage therefore answers how much has been accepted, not how much
-has been keyed in. `submitted` records still count towards the emissions **inventory**:
-completeness and inventory are separate claims, computed separately.
-
-#### The invoice rule — an additional condition, not a different one
-A cell measured **by invoice** must also have every required monthly invoice in place
-before it can be green. That measurement applies when all three of these hold:
-
-- the subsidiary's `trackingGranularity` is `location`, **and**
-- the category is Electricity, Natural Gas or Water, **and**
-- the matrix is scoped to a single reporting year
-
-Required invoices = `locations × 12` per category. A cell failing any one of the three is judged by the rules
-above alone — which is most of the matrix rather than a rare edge, because a subsidiary
-measured as a whole has no per-site denominator to count against. Any statement of this
-rule as "the three utility categories are stricter" is wrong: the category is only one
-of its three conditions.
+Electricity, Natural Gas and Water use location-month obligations. Mobile Combustion uses company-month obligations. Fuel, Refrigerants, Fire Suppression and Fugitive Gas use company-year obligations. Apply the declaration, location operating months and membership scope before counting. Inventory totals and progress answer different questions.
 
 ### 2.3 Drill Down
-Clicking a matrix cell must open a targeted drawer or route that passes:
 
-- `organisationId`
-- `subsidiaryId` where relevant
-- `categoryKey`
-- `reportingYear`
-- `reportingPeriod`
-
-This must allow users to inspect history or enter data directly into the relevant category workflow.
+An actionable cell opens the annual detail sheet for the selected row, category and reporting context. Inapplicable cells are inert. Closing the sheet returns focus to its trigger. See [annual tracking](../architecture/localisation.md#annual-tracking-12-and-14) for labels and colours.
 
 ---
 
@@ -115,7 +85,7 @@ Each calculated result must store or display:
 ## 4. Data Integrity and Audit Rules
 
 ### 4.1 Evidence Linking
-For categories configured as evidence required, a record cannot reach complete status unless at least one supporting file is linked.
+Apply [the evidence rule](data_entry_page.md#validation-rule) at submission and approval. A proven true zero is exempt. A zero emissions total alone does not prove zero activity.
 
 Examples of evidence may include:
 - invoice

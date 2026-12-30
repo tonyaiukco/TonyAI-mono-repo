@@ -4,6 +4,8 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 
 **Classes.** *living* — describes the system or the plan as it is, and is kept current; *source record* — an original input that is cited and stays unchanged (a correction is a new edition); *archive* — a finished round or plan kept for the record.
 
+**How to resolve conflicting information.** Check the current code and tests for implemented behaviour, the [decision index](decisions/README.md) including later amendments for intended behaviour, and [release evidence](status/releases.md) for deployment. A plan does not establish delivery. Archived text, closed findings and memory entries are historical leads. Read them only for a specific reference, never as current instructions. Keep private acceptance material out of Git and general indexing.
+
 ## Where planning knowledge lives
 
 | Kind | Home | Read |
@@ -29,10 +31,10 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`plan/backlog.md`](plan/backlog.md) | living | The assignment ledger and the LP0–LP7 task cards; finished cards reduced to one line. |
 | [`plan/execution-rules.md`](plan/execution-rules.md) | living | Start-here steps, fixed pilot scope and rules, working agreement, phase map, definition of done, assignment and handoff templates. |
 | [`plan/open-questions/README.md`](plan/open-questions/README.md) | living | Index of the review follow-up groups; each group file is listed there. |
-| [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) | archive | The architecture assessment of 2026-09-27 (findings F01–F18, cited by the task cards). |
+| [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) | archive | Historical finding IDs F01–F18. Check current task cards for status. |
 | [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md) | living | Design constraints already decided for post-pilot features, cited by the LP7 cards. |
 | [`plan/hosted-roadmap.md`](plan/hosted-roadmap.md) | living | The hosted route: Supabase Cloud and Azure Container Apps for QA and the pilot — environments, work packages, operation records. |
-| [`plan/Pilot_launch_v4.md`](plan/Pilot_launch_v4.md) | archive | The UAT v4 sprint plan and its package ledger; cited by decisions and a migration. |
+| [`plan/Pilot_launch_v4.md`](plan/Pilot_launch_v4.md) | archive | Historical sprint evidence and migration reference. No current work instructions. |
 | [`decisions/README.md`](decisions/README.md) | living | Index of every decision by identifier; the monthly logs under `decisions/log/` are listed there. |
 | [`api/bounded-access.md`](api/bounded-access.md) | living | API contract: pagination, limits and bounded reads. |
 | [`api/endpoints.md`](api/endpoints.md) | living | API contract: the endpoint reference. |
@@ -61,29 +63,7 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 
 ## Where the former planning file went
 
-`docs/roadmap_docs/project_status_roadmap_phases.md` (1,906,117 bytes, 3,972 lines) was retired on 2026-11-30 ([D-20261130-05](decisions/log/2026-11.md#d-20261130-05)). Line numbers are those of the tagged file. *Verbatim*: moved unchanged except recomputed link targets (and an anchor line before each decision). *Reduced*: finished cards and DONE ledger rows cut to one line. *Rebuilt*: rewritten against the rules in force. *Dropped*: only in the tag.
-
-| Lines | Section | Mode | Now |
-|---|---|---|---|
-| 1–43 | Title, preamble, update rules | dropped | this file and `CLAUDE.md` |
-| 44–240 | Current status (ten pull-request narratives), Next up | dropped | [`status/STATUS.md`](status/STATUS.md) written new; [`status/releases.md`](status/releases.md) seeded from them |
-| 241–276 | Launch plan | rebuilt | [`plan/launch-plan.md`](plan/launch-plan.md) |
-| 277–299 | Two-tool lanes (superseded) | dropped | — |
-| 300–348 | Assignment ledger | reduced | [`plan/backlog.md`](plan/backlog.md) |
-| 349–486 | Part B heading; B1–B4 | rebuilt | [`plan/execution-rules.md`](plan/execution-rules.md) |
-| 487–821 | B5 task cards | reduced | [`plan/backlog.md`](plan/backlog.md) |
-| 822–847 | B6 parallel dispatch, B7 dates | dropped | — |
-| 848–969 | B8–B9 | rebuilt | [`plan/execution-rules.md`](plan/execution-rules.md) |
-| 970–1386 | Part C, appendices | verbatim | [`plan/architecture-assessment-2026-09-27.md`](plan/architecture-assessment-2026-09-27.md) |
-| 1387–1404 | Part D heading; What works today | dropped | — |
-| 1405–1416 | Known gaps / placeholders | verbatim | [`plan/open-questions/known-gaps.md`](plan/open-questions/known-gaps.md) |
-| 1417–1483 | Roadmap intro, Phases 0–2 | dropped | — |
-| 1484–1636 | Phase 3 | verbatim | [`plan/post-pilot-design-notes.md`](plan/post-pilot-design-notes.md), cut down on 2026-12-25 |
-| 1637–1664 | Phase 4 | dropped | each open box mapped to a task card first |
-| 1665–1682 | Phase 5; Post-launch operations | verbatim | [`plan/backlog.md`](plan/backlog.md), "Post-pilot" |
-| 1683–2245 | Open questions | verbatim | [`plan/open-questions/`](plan/open-questions/README.md), one file per group |
-| 2246–2719 | Decisions log | verbatim | [`decisions/log/`](decisions/README.md), one file per month |
-| 2720–3972 | Delivered (pull-request history), session log, archive of superseded status entries | dropped | — |
+The former planning file was retired under [D-20261130-05](decisions/log/2026-11.md#d-20261130-05). The [planning homes](#where-planning-knowledge-lives) replace it. The historical line mapping is available with `git show 08f57e64:docs/README.md`.
 
 ## Removed documents
 

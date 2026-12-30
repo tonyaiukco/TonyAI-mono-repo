@@ -1,10 +1,10 @@
 # Open questions — UAT round 2 / UI quick fixes notes
 
-<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 2004–2016 at tag planning-file-final; only relative link targets were recomputed. -->
+<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 2004–2016 at tag planning-file-final; done text reduced 2026-12-30, full text at 08f57e64. -->
 
 **UAT round 2 / UI quick fixes notes (2026-11-11; filed per the pre-pilot rule):**
 
-- ~~**UK is still offered in the geography pickers** (`SELECTABLE_GEOGRAPHY_CODES = ['UK','TR']`) although no authoritative UK factor exists for the pilot. The legend now says so; removing UK is a contract and behaviour change, outside "legend only".~~ → **done** in WP7 `inc26-group-tree` (`7a0ee06f`): the pickers offer only geographies the library prices and the API refuses another (422 `geography_without_factors`); a stored UK geography is kept (confirmed in the readiness audit, 2026-11-30).
+- **UK in the geography pickers** — done in WP7 `inc26-group-tree` (`7a0ee06f`): the pickers offer only geographies the library prices and the API refuses another (422 `geography_without_factors`); a stored UK geography is kept.
 - **The sealed edition label `TONYAI-EF-TR-UK-2026.11-AR6-SEALED`** shows on Data Entry and reads as if UK were covered. It is a sealed identifier; a correction is a new edition.
 - **No link from a matrix cell to the Review page:** Review takes no URL filters; a filtered review link is its own change.
 - **The coverage legend is coarse:** geography × year. A category missing inside a covered year still surfaces only as the preview's `no_factor`; under the permissive (local/CI) policy a pair holding authoritative and placeholder releases reads as authoritative although one category may be priced from the placeholder (architect P3-8).

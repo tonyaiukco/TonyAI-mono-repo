@@ -16,7 +16,7 @@ A draft is saved without evidence or a variance reason, but never malformed: the
 ### 2.2 Submit Validation
 Before a record enters review the API also checks that:
 - the period is open and the caller is the record's author
-- required evidence is attached
+- required evidence is attached unless the inputs [prove a true zero](data_entry_page.md#validation-rule)
 - the anomaly verdict, recomputed at that moment, is clear or carries a variance reason
 
 ---
@@ -60,7 +60,7 @@ window holds decides the verdict's basis:
 A limited-history verdict is a weaker claim than a full one, and *not evaluated*
 is a different claim from *not anomalous*. Every surface must say which of the
 three it is showing, with the number of periods for a limited verdict. The
-record carries `baselinePriorCount` (0–3) and `baselineTCo2e` (the average, or
+record carries `anomalyBaselinePriorCount` (0–3) and `anomalyBaselineTCo2e` (the average, or
 null when the rule did not run) beside `anomalyFlag` for exactly that reason.
 
 An average of **zero** yields no ratio, whatever the count, so history cannot
@@ -192,7 +192,7 @@ An anomaly is triggered when the current calculated result differs by more than 
 ### 4.3 System Response
 If an anomaly is triggered:
 
-1. the form shows a warning: `This value deviates significantly from historical average. Please verify.`, with the average it was compared with
+1. the form displays the appropriate warning from the [anomaly catalogue](../../apps/web/messages/en/anomaly.json) with the average when available
 2. the Reason for Variance (`varianceReason`) becomes mandatory before submit
 3. the API computes and stores `anomalyFlag` itself; a client never sends it
 
@@ -210,7 +210,7 @@ If a user changes the selected unit, the calculation preview refreshes and never
 
 ## 6. Checks at Approval
 
-Approve recomputes the figure from the current library and refuses a mismatch (`calculation_stale`) or, for a category that requires evidence, a missing evidence file (`approval_evidence_missing`).
+Approval rechecks the same [evidence rule](data_entry_page.md#validation-rule) as submission. A proven true zero is exempt. Otherwise, a missing required file blocks approval (`approval_evidence_missing`). The API also recomputes the figure from the current library and refuses a mismatch (`calculation_stale`).
 
 ---
 

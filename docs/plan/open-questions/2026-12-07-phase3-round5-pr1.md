@@ -4,8 +4,8 @@
 
 ## Owner and team
 
-- **Declarations on QA (owed, before the team's retest):** since `ci156-1`, a Scope 1 or 2 record is refused with `category_outside_boundary` in a company-year whose declaration does not include its category, and bulk rows there are not taken. The owner reviews open work in undeclared company-years and settles the companies' declarations. No inclusion was made automatically.
-- **Retest:** *(Counted as done for now, [D-20261230-02](../../decisions/log/2026-12.md#d-20261230-02).)* items 35, 37 and 38 are retested on QA after PR 2 (the screens for Rounds 4 and 5) is live, not on `ci156-1`.
+- **Declarations on QA (owed):** since `ci156-1`, a Scope 1 or 2 record is refused with `category_outside_boundary` in a company-year whose declaration does not include its category, and bulk rows there are not taken. The owner reviews open work in undeclared company-years and settles the companies' declarations. No inclusion was made automatically.
+- **Retest:** counted done for now under [D-20261230-02](../../decisions/log/2026-12.md#d-20261230-02); no pass is claimed. Scope: items 35, 37 and 38 on a QA revision serving PR 2 (the screens for Rounds 4 and 5).
 
 ## Bulk fuel pricing (items 37, 38)
 

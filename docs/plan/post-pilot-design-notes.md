@@ -35,11 +35,11 @@ Design constraints already decided for features that wait for G6, cited by the L
 
 ## Reading electricity, water and gas invoices (INC-2.9 §4.2, LP7-04)
 
-The evidence assistant reads fuel invoices only and is off. For the other categories the rules below are decided and not built.
+The existing assistant reads fuel invoices only. [LP4-10 change 04](product-package-plan.md#04--evidence-compliance-check) covers planned digital electricity and gas checks before G6. Water belongs to blocked change 11. Treat these earlier design notes as context and resolve conflicts against the approved plan and its decision register.
 
 - **Every invoice:** the product and the quantity come from the same table row, never a neighbouring one. The consumption row is read, not the total to pay. A PDF with several invoices is split by invoice number.
 - **Electricity:** the "Aktif enerji" row's `Tüketim(kWh)` value, which is the import from the grid. Reactive energy and distribution rows are not consumption. "Tüketiciler için Dağıtım Bedeli" is also in kWh but is net of solar export, so it is never used. "GES Hatta Verilen Elektrik Üretimi" (solar export) neither enters Scope 2 nor reduces the consumption. The consumption column is read, not the meter index.
 - **Water:** the mains meter row's `Tüketim(m³)`. The "Toplam Tüketim" column is labelled in tonnes and is not read. Waste water, contribution and solid waste rows are separate.
-- **Natural gas:** no sample invoice has been supplied yet. The kWh on the invoice is on the gross basis.
+- **Natural gas:** distinguish gross billed kWh from metered volume. See the [gas decision](../decisions/log/2026-12.md#d-20261230-05) for change 02.
 - Subscriber number, meter number, invoice number and period are read beside the value. The buyer is shown and never used as a check; a future check goes by tax number, not by name.
 - **Other channels, later:** importing the customer's data request form sheet by sheet, reading meter photographs, and files of unknown layout.

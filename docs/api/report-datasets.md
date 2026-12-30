@@ -6,18 +6,10 @@ Pass the current declaration ID as `boundaryId`. An existing version ID from the
 
 ## Dataset contracts and historical lineage
 
-The version-based editing and capture workflow below describes datasets created before the declaration cutover. New edits use the current declaration. Existing captured datasets and issued files retain their original lineage and fingerprints. The live report shows declaration coverage. The captured dataset list identifies the reporting year and fingerprint.
+Edit the current declaration. Manual version editing and confirmation are historical. New captures still read a frozen boundary version created or reused from the current declaration. See [dataset capture](#dataset-capture) for the two transactions. Existing captured datasets and issued files retain their original lineage and fingerprints. The live report shows declaration coverage. The captured dataset list identifies the reporting year and fingerprint.
 
 `ReportDataset`, `InventoryBoundarySnapshot` and `ReportIssuance` are additive
-contracts exported by `@tonyai/shared-types`. LP4-03 changed the live side
-("Live reports and issued reports", below): `ReportMetaDTO` carries the
-report's own summary, its Scope 3 disclosure and the boundary's coverage, and
-live assembly reads in one snapshot. The boundary's
-storage and its reader are shipped (LP3-04 PR B, below), its routes write and
-serve it ("The write path", below), a dataset is captured, retained and
-served ("The capture", below), and a retained dataset is issued as a retained
-PDF through the final gate ("The issuance", below). The live "approved" badge
-is review status and says so; it certifies nothing: only an issuance's `final` does.
+contracts exported by `@tonyai/shared-types`. [Live reports](reports-and-issuance.md) read one snapshot. Their approval badge describes record review. Only an issuance through the final gate can produce a final report.
 
 The dataset records one bounded, consistent capture of the declared boundary,
 records and their unchanged calculation snapshots, evidence references, period
@@ -258,13 +250,7 @@ reportable companies and their surviving sites. The organisation's own
 deletion removes its versions (W10). RLS is on (never FORCE) with
 SELECT-only policies — a row with its subsidiary (LP1-03's predicate), the
 header for its organisation's org-wide readers or a user granted a subsidiary
-it declares (W3) — and the client roles, the service role included, hold
-SELECT alone; the runtime role reads them and writes them through the routes
-below — rows inserted, never updated, and deleted only a subsidiary's whole
-declaration at a time (its keys cascade); a header inserted open and
-undecided, changed only in its decision and freeze, deleted while open
-(`20261018120000_lp3_04_boundary_write_grants`, grants only). The seed declares no boundary
-until D05's source list arrives (W11); `rls:probe` plants and removes its own.
+it declares (W3). Clients, including the service role, have SELECT only. Earlier runtime grants do not make version editing available. The [writer cutover](../../packages/db/prisma/migrations/20261206175000_declaration_writer_cutover/migration.sql) fences legacy writes. Capture creates or reuses immutable versions. Edit the current annual declaration through the [API](endpoints.md).
 
 **One capture snapshot, one factor lookup.** `readInventoryBoundary` reads a
 version whole and answers it as `InventoryBoundarySnapshot`, bound to the
@@ -284,155 +270,43 @@ calculation and its releases' standing now, and recalculates nothing
 (Decisions 2026-10-15 (ninth), V4). A source scan
 (`factor-lookup.single-source.spec.ts`) lists every other read of the library's
 rows — the catalogue, the loader's re-read, the seed's accepted second copy —
-and fails on a new one. Issuance with its storage recovery (PR D) and the
-editor's screen (LP4-03 PR C, "The boundary editor") came later; the routes read through their own
-reader (below), which answers an empty version and a granted user's part —
-the capture's reader reads none.
+and fails on a new one.
 
-**The write path (LP3-04 W1, W13; Decisions 2026-10-15 (fifth), E1–E9).** The
-contract — the request and response types
-(`packages/shared-types/src/inventory-boundary.ts`), the DTOs that hold a body
-to them (`apps/api/src/inventory-boundary/dto/`), five error codes and the audit
-taxonomy — and the routes and their service
-(`apps/api/src/inventory-boundary/inventory-boundaries.{controller,service}.ts`);
-the screen's `api.ts` functions came with LP4-03 (the list in PR B, the rest in PR C). The routes, under `/api/v1`:
+### Reading historical boundary versions
+
+Only the following reads remain available under `/inventory-boundaries`. Its five write operations return **410 Gone** after the applicable guard. Use [current declarations](endpoints.md) for changes.
 
 | Method | Route | Does |
 | --- | --- | --- |
 | `GET` | `/inventory-boundaries?reportingYear=` | One year's versions, newest first (summaries) |
 | `GET` | `/inventory-boundaries/:id` | A version: its snapshot, its `boundaryGaps` and its `view` |
-| `POST` | `/inventory-boundaries` | A new open version, empty or a copy (`copyOf`, any year — a rollover starts from last year's) |
-| `PUT` | `/inventory-boundaries/:id/subsidiaries/:subsidiaryId` | One subsidiary's whole declaration — months, sites, policies, cells, sources — replacing the stored one |
-| `DELETE` | `/inventory-boundaries/:id/subsidiaries/:subsidiaryId` | Removes its declaration and dependent rows from an open version |
-| `POST` | `/inventory-boundaries/:id/confirm` | Confirms and freezes it |
-| `DELETE` | `/inventory-boundaries/:id` | An open version only |
 
-The `masterkey` alone writes and confirms (`boundary.write`; E2, D12's matrix is
-theirs; a `super_admin`'s own company arrives with `inc26-group-tree`); an
-`auditor` reads the whole of it; a `super_admin` or `standard_user` reads only its
-granted subsidiaries' part (`view: 'granted_subsidiaries'`, W3), never captured
-— as the boundary's RLS does, its list holds only the versions declaring a
-subsidiary it is granted, and a version declaring none of them is
-`boundary_not_found`, byte for byte as a missing one.
-One body per subsidiary is one validation unit — every rule the database holds
-sits inside one subsidiary — so the DTOs refuse (`validation_failed`) whatever
-the CHECKs, keys and guard would: months outside 1–12 or reversed, a site
-outside its subsidiary's months, an entry twice, a cell or source at an
-undeclared site, free text outside the library's rule, a mapped source sending
-a scope or cadence (both derived) or naming another category's activity type,
-an included mapped source without its category's policy, two included mapped
-sources on one key (a site that is not the route's subsidiary's own is
-`location_not_found`). What is stored but blocks a final is reported in
-`boundaryGaps`, each gap at its entity (`InventoryBoundaryGap` lists the
-rules): a missing policy, a `sites` policy with no site, a missing or
-`undetermined` cell, a mapped source left `undetermined`
-(`applicability_undetermined`); an unsupported source not excluded
-(`unsupported_source`); an included cell with no included source — never a
-covered zero — or an included source no selected included cell holds
-(`attribution_conflict`). A year has one open version at most, the
-newest: a create takes the highest version + 1 and answers
-`boundary_draft_open` while one is open (E4); deleting it frees its number.
-A copy takes its source's declarations as they are, months included, read
-under the source's header lock. Edits serialise on the header's
-row lock with no revision precondition — the last writer of a subsidiary wins,
-and each audit row holds what it replaced (E5). **Confirm** (`masterkey`)
-refuses `boundary_frozen` when already confirmed,
-`boundary_confirm_requires_copy` when the version froze unconfirmed in a capture
-(copy it, confirm the copy), and `boundary_incomplete` when it declares no
-subsidiary or has any `boundaryGaps` (E3) — under the `declaration` rules since
-Phase 3 (design D10), so a version whose companies are declared by ticks alone
-confirms; the refusal's wording names what to complete and never says that
-cells or sources "do not match". Every write to a frozen version is
-`boundary_frozen`; another organisation's version is `boundary_not_found`.
-The service checks all of this before it writes, so a `TA014` that still
-reaches it is a defect — `internal_error`, logged (E7). `decidedBy` and
-`createdBy` are profile ids the API writes from the verified token, never a
-body field, with no foreign key (E6: every delete action would break W10 or
-D20/D21's erasure). Audit: entity `inventory_boundary` (`entityId` the
-version); `create` (a copy names `copyOf`), `update` (a subsidiary's
-declaration, before and after), `delete`, and the new action `confirm` — each in
-its write's transaction.
-
-How the service holds it. Every write runs in READ COMMITTED — the only
-isolation the guard admits a row write or a freeze in — and takes the
-version's header `FOR UPDATE` as its first statement (`boundary-lock.ts`; PR
-B's (6): a later freeze in the same transaction would otherwise wait on
-another writer's share lock and deadlock); a copy reads its source under the
-source header's `FOR SHARE`. A `PUT` deletes the subsidiary's row — its keys
-cascade to its sites, policies, cells and sources — and inserts the new
-declaration (`boundary-declaration.ts` derives the company entity's key, a
-mapped source's scope and cadence and its claim key, by the CHECKs' own rules);
-nothing is ever updated, so no key changes and no policy carries its sources
-along. The guard's other rules are the DTOs' (a site within its subsidiary's
-months). Two creates of a year's
-next version are decided by its key — the loser answers `conflict` — as is a
-subsidiary or site deleted between the check and the write (`conflict`, by the
-key that broke; any other key's failure is a defect). `boundaryGaps(snapshot)`
-(`boundary-gaps.ts`) is pure, one step per rule `InventoryBoundaryGap` lists,
-each gap at its entity and a source's naming that source; a version's routes
-report them, `confirm` refuses on them, and PR C's dataset starts from them.
+The version reader restricts granted views to accessible subsidiaries. A version with no visible subsidiaries for a granted reader returns `boundary_not_found`. Historical gaps, frozen names, source identities and audit events remain part of the original evidence.
 Reads run in one REPEATABLE READ snapshot through the routes' own reader
 (`boundary-version.ts`, on `buildBoundarySnapshot`): a `masterkey` and an
 `auditor` get the whole declared inventory; a granted role's view filters every
 collection and gap to its granted subsidiaries — the gaps are the whole
 version's, which equals its part's alone, since every rule stays inside one
-subsidiary. The `PUT`'s body has a cap of its own, **1 MB, set in code**
-(`INVENTORY_DECLARATION_BODY_MAX_BYTES`, never an environment value): one
-subsidiary is one body, and the global 100 KB held only about a hundred sites
-attributed per site, below the DTOs' limits (500 sites, 2,000 sources) — those
-fit at ordinary name lengths. Every other route, the boundary's included,
-keeps `BODY_MAX_BYTES`; the declaration's parser is registered before the
-global one, which then passes the read body by. A body is parsed before
-authentication, but a write is refused before it is validated — the global
-pipe's work grows with a body's rows — by guards (`boundary-writer.guard.ts`):
-anyone but a `masterkey` is `forbidden`, and a declaration's list past the
-DTO's limits is `validation_failed` by its count alone.
+subsidiary.
 
-**The capture (LP3-04 PR C; Decisions 2026-10-15 (ninth), V1–V12).** A
-`ReportDataset` is captured from one boundary version, retained as its exact
+### Dataset capture
+
+The API retains each frozen dataset as its exact
 `JSON.stringify` text — from which its fingerprint is recomputed: parse it,
 canonicalise it ("Fingerprint encoding"), SHA-256; the stored bytes themselves
 are not what is hashed — and served back as stored (`apps/api/src/report-datasets/`):
 
 | Method | Path | What | Who |
-|---|---|---|---|
-| `POST` | `/report-datasets` | Capture a version (`boundaryId`) — the whole declared inventory, or an extract by `subsidiaryId`, `scope` and/or `category`; 201 with a `ReportDatasetSummary` | `masterkey` |
+| --- | --- | --- | --- |
+| `POST` | `/report-datasets` | Capture the current declaration (`boundaryId`) or an extract by `subsidiaryId`, `scope` or `category`. Returns 201 with a `ReportDatasetSummary`. | `masterkey` |
 | `GET` | `/report-datasets?year=` | A year's datasets the caller may read, newest first (at most 50) | `masterkey`, `auditor` |
 | `GET` | `/report-datasets/:id` | One dataset, its retained text byte for byte (`application/json`) | `masterkey`, `auditor` |
 
 Schema 7 adds `provenance.releases[].sealedAt` to schema 6. Each captured factor or conversion release carries its database seal timestamp in UTC, or null when unknown. The issuance gate checks the field against the dataset version. Versions 1 through 6 omit it and retain their original bytes and fingerprints.
 
-**Two transactions.** The first, READ COMMITTED — the only isolation the
-boundary guard freezes in (TA014) — locks the version's header FOR UPDATE and
-makes every refusal the request decides before anything changes: another
-organisation's or an unknown version and one declaring no subsidiary or one
-outside the caller's access (`boundary_not_found`, W3), an extract's
-subsidiary the version does not declare or outside access (`subsidiary_not_found`
-— of an undeclared one no source is selected, and every scope would read
-covered over nothing), a capture certain to read
-more than `REPORT_RECORD_LIMIT` records or `REPORT_EVIDENCE_LINK_LIMIT` evidence
-links (`query_too_broad`; only the 20 MB text cap is known after the freeze),
-and a capturer without `dataset.capture_open_boundary`
-before an open version (`forbidden`: freezing is a header write, E2's; today
-the only capturer, the `masterkey`, holds it). Then,
-if the version is open, it **freezes it unconfirmed** — conditionally
-(`frozenAt: null`; none changed means it was frozen already) — and audits the
-freeze (`inventory_boundary` / `freeze`). The second, REPEATABLE READ
-(`CaptureSnapshot`), asserts the version frozen, reads the boundary, the
-records, their evidence, the year's locks and the named releases in **one
-snapshot**, assesses and fingerprints the dataset and retains it with its audit
-row (`report_dataset` / `capture`), atomically. **A capture that fails after its
-freeze leaves the version frozen and audited, with no dataset**: a retry
-captures it as it stands (no second freeze), and an unconfirmed version, once
-captured, is confirmed only as a copy (`boundary_confirm_requires_copy`).
+**Two transactions.** `freezeDeclaration` resolves the year within the organisation, validates access and creates or reuses a frozen copy of the effective declaration. A new freeze records an audit event. The current declaration remains the editing surface. In the capture transaction, `verifyDeclarationFreeze` checks the freeze and the reader assembles the dataset from one snapshot. The retained dataset and its audit event commit together. If capture fails after a committed freeze, retry against the current declaration. There is no manual version confirmation step.
 
-**What is captured.** The year is the version's; `selection` is derived — no
-filter is an `inventory`, any filter an `extract`, which still embeds the whole
-boundary (W3) but assesses only the selection's sources, obligations and gaps,
-an unselected scope reading `partial` with no amount. An inventory resolves the
-version's declared subsidiaries (`resolvedSubsidiaryIds`), a subsidiary extract
-that declared one: every Scope 1/2 record of them in the year, every status (the review
-sets exhaust them). A record counts only where it attaches to an obligation of
+**What is captured.** The frozen copy supplies the reporting year. Without filters, `selection` is `inventory`. Any filter makes it an `extract`. An extract embeds the whole boundary (W3) and assesses only the selected sources, obligations and gaps. An unselected scope reads `partial` with no amount. By default, `resolvedSubsidiaryIds` contains all declared subsidiaries. A subsidiary filter restricts it to that one accessible, declared subsidiary. The reader includes Scope 1 and 2 records across all statuses for the resolved companies and year. A record counts only where it attaches to an obligation of
 an included, mapped source named by no attribution conflict — exactly on entity,
 category and activity type (null is null) and on its period; every other live
 record is an `unmapped_record`, beside an `overlapping_periods` when it holds

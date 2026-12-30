@@ -28,7 +28,7 @@ The Docker smoke job installs Chromium and its system dependencies from the lock
 
 The root lint config ignores nested `.claude/worktrees`, `.codex/worktrees`, `.worktrees` copies and root `worktrees/` copies while retaining application paths named `worktrees`.
 
-**QA deploys on every merge.** `.github/workflows/deploy-qa.yml` starts on each push to `main` and builds both images while CI runs; nothing touches the database or the apps until `ci.yml` (`build`, `docker-build`, `rls-probe`, `migration-diff`) has passed for that exact commit. There is no approval step: it applies the pending migrations, then rolls out the API and the web app, and rolls back when the post-rollout smoke fails. See [runbook 11](../../infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge).
+**QA deployment.** The [QA workflow](../../.github/workflows/deploy-qa.yml) checks eligibility on pushes to `main`. Automatic rollout skips changes with no image-relevant files in the full diff from the known deployed ancestor. A documentation-only tip can still ship earlier changes. An unknown deployed source also triggers deployment. For eligible commits, CI on that commit must pass before migrations and rollout. Verify the rollout, published candidate and served revision before recording a deployment. See [runbook 11](../../infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge).
 
 **Production deploys by hand.** `.github/workflows/deploy-production.yml` takes a release QA has served, waits for the owner's approval, and applies the same migration, rollout, smoke and restore code to production. Its offline tests are `infra/tests/test_production_deploy.py` and the production cases of `test_workflow_security.py`. See [runbook 17](../../infra/runbooks/17-production-deploy.md).
 
@@ -43,32 +43,13 @@ The per-PR web unit suite exercises the same idle watcher with a controlled
 clock, cookie jar and session lock. It also checks the first protected render
 and the proxy redirect when Auth rejects a saved session.
 
-### Upgrade check for the Round 2 foundation
+### Historical Round 2 upgrade checks
 
-`phase3-round2-foundation` proves its migration against legacy data, not only on an empty database. On an **isolated** stack (a Supabase project of its own, never the one other worktrees share):
-
-1. Migrate to the last migration before the foundation (`20261204090000_reporter_mapping_company_category`), provision the runtime login and seed.
-2. With that commit's application code, build the legacy state: `pnpm --filter @tonyai/api exec vitest run --config vitest.upgrade.config.ts` (`apps/api/test/upgrade/round2-legacy.fixture.ts`: two organisations; enabled, disabled, invited, revoked, company-less and central reporter accounts; a removal through the access writer; pending records and a package; two years of boundary versions with an issued dataset on the older one; an exact annual lock). Its tenants are named `Upgrade fixture org …`, so the integration suite's sweep leaves them.
-3. `DIRECT_URL=… node packages/db/scripts/round2-upgrade.mjs measure --out before.json` records every legacy table's digest over its current columns and the facts read back (roles, grants, pending items, calculations, datasets, issuances, invitations, locks).
-4. `pnpm db:deploy`, then `node packages/db/scripts/round2-upgrade.mjs compare --before before.json`: every legacy digest and fact unchanged, every foundation invariant held (memberships equal the profiles, removals only from legacy rows with nothing guessed, one issuance per invitation and none extended, each declaration equal to its year's highest version, no closure, no assignment invented), the back-fill re-run inside a rolled-back transaction changing nothing, and the count of legacy pending items left on today's review path. Read-only.
-
-`apps/api/test/int/round2-foundation.int.spec.ts` covers the new behaviour on a migrated database: one identity in two organisations through the API and through the read policies, offboarding one of them, the identity-wide disable, withdrawn access, invitation generations and their races, receipts, review assignments (routing, resubmission, rollback, races, packages, legacy items), the declaration's sync and the closure and retirement constraints.
-
-### Upgrade check for Round 2 PR2
-
-`phase3-round2-access-tree-and-upload` adds three migrations on top of the foundation. On an isolated stack (as above):
-
-1. Build the legacy state at the foundation (`91b32a0c`): migrate to `20261205120000_phase3_round2_foundation`, provision the runtime login, seed, run the foundation's upgrade fixture with that commit's code, and add invitations in every legacy status if the fixture lacks them.
-2. Measure with the foundation's `round2-upgrade.mjs measure`; `pnpm db:deploy` with this branch (exactly the three PR2 migrations apply).
-3. `round2-upgrade.mjs compare --before …`: every legacy digest and fact must be unchanged. Its foundation back-fill re-run is valid only directly after the foundation migration — after PR2 it stops at `invitation_issuances.audience` (NOT NULL, no default) and its foundation invariants read rows the PR1 application wrote meanwhile; read its digests and facts, not those checks.
-4. `node packages/db/scripts/round2-pr2-upgrade.checks.mjs` (read-only): the bridge gone and `invitations_retired` in force, acceptance back-filled from facts only, no legacy link extended or given a verifier, the legacy language and open delivery state carried, every profile mirroring its home membership's role, nothing invented (no intake, retirement or restore), the slot index present, and the runtime role's new grants.
-5. As the runtime role, inside a rolled-back transaction: an insert or update of `invitations` and an update of `profiles.role` are refused; as the owner, `invitations_retired` (55000) and `home_role_write_refused` (23514).
-
-**Recovery boundary.** Right after the migrations no PR2-only row exists (no non-home membership, `issuance` generation, verifier, intake, retirement or restore). The previous revision then still reads everything, but its invitation and role writes are refused (they fail closed rather than writing beside the API); serving it again for writes needs a reverse maintenance migration (restore those grants, drop `invitations_retired` and the home mirror, recreate the bridge), and once PR2-only rows exist recovery is a forward fix. Rehearsed on 2026-12-06 for this PR (its description has the evidence).
+The foundation and PR2 rehearsals used pinned baselines, a disposable database and the migration chain at each PR. Their exact procedures are in `git show 08f57e64:docs/development/testing.md` under the two Round 2 headings. For a new rehearsal, compare the actual base and candidate migration lists first. Use an isolated local stack and capture both measurements before the integration suite cleans synthetic tenants. See [the comparison helper](../../packages/db/scripts/round2-upgrade.mjs) and [foundation tests](../../apps/api/test/int/round2-foundation.int.spec.ts).
 
 ### Documentation structure test
 
-`infra/tests/docs_knowledge.test.mjs` guards what [`docs/README.md`](../README.md) and `CLAUDE.md` promise about the planning knowledge. It uses Node built-ins only and reads the file list from `git ls-files`, so a new document counts once it is staged. Its seven checks:
+`infra/tests/docs_knowledge.test.mjs` guards what [`docs/README.md`](../README.md) and `CLAUDE.md` promise about the planning knowledge. It uses Node built-ins only and reads the file list from `git ls-files`, so a new document counts once it is staged. It checks the following properties.
 
 1. **Status snapshot.** `docs/status/STATUS.md` stays within its budget (80 lines, 6,000 bytes, 300 characters a line), keeps its sections in order (Release, In flight, Owed, Next, Sequence, Where to look), and neither it nor `docs/plan/launch-plan.md` states a calendar date.
 2. **Links.** Every relative link in the Markdown under `docs/`, `infra/`, `.claude/`, `.github/` and the root resolves; a link into `docs/README.md`, `docs/status/`, `docs/plan/` or `docs/decisions/`, or to a decision anchor, must name a fragment the target defines.
@@ -76,7 +57,12 @@ and the proxy redirect when Auth rejects a saved session.
 4. **Decision chain.** Every identifier in `docs/decisions/README.md` links the log of its month at its own anchor, the entry there starts with its date, and every anchor in a log has exactly one index row.
 5. **Sources.** The frozen source paths that sealed releases, seed rows or tests cite (`FROZEN_PATHS`) stay where they are, and the redacted copy of the reviewer-signed TR package source keeps its approved SHA-256 (`SIGNED_DIGESTS`) and names its signed original's (`ORIGINAL_DIGESTS`).
 6. **Instruction surfaces.** `CLAUDE.md`, `AGENTS.md`, `README.md`, the status snapshot, the launch plan, the execution rules, `.claude/agents/`, `.claude/skills/`, `.github/` and `docs/development/` name only `docs/` paths that exist and never the retired planning file; the rule files also never name a retired role.
-7. **Retired file.** The retired planning file stays absent; its content lives in `docs/status/`, `docs/plan/` and `docs/decisions/`, its history in the tag `planning-file-final`.
+7. **Retired file.** The retired planning file stays absent. Its history is in the tag `planning-file-final`.
+8. **Private material.** The owner’s acceptance inputs stay ignored and untracked.
+9. **Boundary API.** The endpoint table separates annual edits from retired version writers.
+10. **Release dependencies.** The LP5-04 card and ledger agree on prerequisites.
+11. **Decision amendments.** Key earlier rules link to their replacements in the index.
+12. **Production releases.** Operator guidance points to runbook 17.
 
 Run it with `node --test infra/tests/docs_knowledge.test.mjs`. CI runs it in the `build` job's existing `node --test infra/tests/*.test.mjs` step, so it gates every pull request.
 
@@ -105,11 +91,7 @@ stack, a hosted URL or a customer export. Keep both flags unset in CI.
 TONYAI_LOCAL_PG_REHEARSAL=1 TONYAI_LOCAL_GOTRUE_REHEARSAL=1 python3 -B -m unittest discover -s infra/tests -p 'test_production_*.py' -v
 ```
 
-The release evidence comes from the candidate-bound rehearsal in [runbook 14](../../infra/runbooks/14-production-release.md).
-Use the owner command `rehearse` from the reviewed clean helper checkout.
-It checks the source, helper, image IDs and exact suite transcripts.
-A successful local test run cannot clear the hosted mail stop or grant
-permission to copy data or open the service.
+For an existing production environment use [runbook 17](../../infra/runbooks/17-production-deploy.md) for release evidence and approval. The first-copy rehearsal in [runbook 14](../../infra/runbooks/14-production-release.md) is historical. Never repeat the QA copy on current production. Local tests cannot authorise a deployment.
 
 ## Choosing a local check
 

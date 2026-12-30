@@ -5,27 +5,18 @@ The interface must convey trust, precision, and control. It is designed for data
 
 ## 2. Visual Identity and Color Palette
 
-### Backgrounds
-- Primary background: `Slate 50` `#F8FAFC`
-- Surface and cards: `White` `#FFFFFF`
+### Backgrounds and borders
 
-### Borders
-- Default border: `Slate 200` `#E2E8F0`
+Use the semantic background, card and border tokens in [globals.css](../../apps/web/app/globals.css). Keep the palette there so a theme change applies across screens.
 
 ### Typography
 - One font for every page: `Inter`, for headings, text and figures alike. Figures use tabular numerals (`tabular-nums`) so columns of numbers align.
 - Monospace (`JetBrains Mono`) only for machine identifiers and raw source text: record IDs, invoice, plate and account numbers, country and geography codes, error digests, language codes and values quoted as spelled in an uploaded file.
 - Page title: `text-2xl font-semibold`; the line beneath it: `mt-1 text-sm text-muted-foreground`; a section heading: `text-lg font-semibold`. Headings use the `foreground` colour token, never a fixed hex.
 
-### Action Colors
-- Primary and success: `Emerald 600` `#059669`
-- Warning and pending: `Amber 500` `#F59E0B`
-- Critical and missing: `Red 600` `#DC2626`
+### Action and scope colours
 
-### Scope Colors
-- Scope 1: `Blue 600`
-- Scope 2: `Cyan 500`
-- Scope 3: `Indigo 500`
+Use the semantic primary, destructive and chart tokens from the theme. For annual progress use the [five-state matrix](../../apps/web/components/dashboard/annual-matrix.tsx) and its accessible labels. Keep state meaning visible without colour.
 
 ## 3. Layout Architecture
 - **Sidebar:** left, `280px`, collapsible to icons; primary navigation with Lucide icons.
@@ -72,7 +63,7 @@ The interface must convey trust, precision, and control. It is designed for data
 ## 6. Interaction Patterns
 
 ### Hover
-- A tracking-matrix cell opens a popover on click or Enter (not a hover tooltip): the cell's summary and two links, "Open in Data Entry" and "View record history" (Emissions, History tab, filtered to the pair). Text styled as a link must be one (UAT round 2, BUG-R2-06)
+- Clicking or using the keyboard on an actionable annual cell opens the detail sheet. Closing it restores focus to the trigger.
 - Clickable cards and rows should have clear hover feedback
 
 ### Loading
@@ -132,18 +123,7 @@ Use for:
 The platform should feel credible, calm, structured, and professional. It should look like enterprise reporting software rather than a consumer dashboard.
 
 ## 11. Terminology
-Every screen, report, issuance and the bulk template names the three tiers of a tenant's data the same way. Only the copy follows this table: message keys, API fields, error codes and identifiers (`wholeCompany`, `locations.*`, `location_not_found`, `locationId`) keep their names.
 
-| Tier | TR heading, column or label | TR running text | EN |
-|---|---|---|---|
-| Tenant organisation | "Ana Şirket" | "ana şirket" | "Parent company" |
-| Subsidiary | "Bağlı Şirket" | "bağlı şirket" | "Subsidiary" |
-| Location row | "İşletme / Tesis" (plural "İşletmeler / Tesisler") | "tesis", with its own suffixes ("tesisi", "tesiste", "tesisten") | "Facility" (plural "Facilities") |
-| Subsidiary as a whole, no facility | "Bağlı şirketin tamamı" | "bağlı şirketin tamamı" | "Whole subsidiary" |
-| Subsidiary's free-text place field | "Adres / Konum" | — | "Address" |
+Use the [screen terminology decision](../decisions/log/2026-12.md#d-20261201-03) and [bulk upload clarification](../decisions/log/2026-12.md#d-20261209-03). A location row is **Konum** in Turkish UI copy and **Location** in English. Reports retain their separate facility terminology. Keep the GHG Protocol location-based Scope 2 method distinct from a physical location.
 
-Terms that keep their meaning:
-- The GHG Protocol's location-based Scope 2 stays "konum bazlı" ("Kapsam 2 (konum bazlı)"), EN "location-based". It is a method, not a facility.
-- The GHG reporting company in the marine gas oil note is "şirketiniz", EN "your company". It is the reporting company, not the parent company tier.
-- Never use "Kuruluş", "Lokasyon", "Saha" or "Konum" (for a facility), nor "Organisation", "Location", "Site" or "Whole company" (EN), for a tier.
-- Rewrite Turkish by hand, never by search and replace: the suffixes change with the word ("lokasyondan" becomes "tesisten").
+Use the corresponding TR/EN catalogue for each surface. Preserve message keys, API fields and identifiers such as `locationId` and `location_not_found`. Review translations in context, including Turkish suffixes.

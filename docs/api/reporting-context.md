@@ -66,8 +66,7 @@ TR/EN `reportingContext` catalogue) never decides access: a selection outside th
 caller's set stays selected as *Unavailable subsidiary*, and every context route
 answers it empty.
 
-The screens: the dashboard's Emissions Overview (summary and tracking matrix; its
-deep links into Data Entry carry the selected year); the emissions summary,
+The dashboard reads annual progress separately through `dashboardCompleteness`. Its five-state annual grid uses the selected year. The summary and company drawer also consume the reporting matrix. Deep links into Data Entry carry the year. Other consumers include the emissions summary,
 breakdown and ledger (the selected year and subsidiary; scope and category filter
 the ledger too); intensity (`reportingIntensity`, each metric disclosing how many
 selected subsidiaries contribute and how many committed records have no usable
@@ -95,7 +94,7 @@ denominators) instead of leaving them under the new bar; a mutation's follow-up
 refresh (a target or denominator saved or removed, a withdrawal) reads the
 selection on screen when it completes, not the one it started in; and the
 dashboard's subsidiary drawer closes on a new selection, its row always read
-from the matrix on screen. Data Entry deep links read their year by the same rule; an invalid one
+from the reporting matrix for that selection. Data Entry deep links read their year by the same rule; an invalid one
 refuses the whole link with a visible message and applies none of it (the form
 keeps its own defaults). Screens export through `downloadReportingReport` alone.
 

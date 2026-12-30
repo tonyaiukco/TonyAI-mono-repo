@@ -92,10 +92,10 @@ The evidence API needs a record id, so on a new record (or a copy) the vault **h
 - remove action where permitted. On a shared file it reads `Remove from this record` and takes the file off this record only; the toast says whether the file is gone (`Evidence removed`) or still backs others (`Removed from this record — q1.pdf still backs 2 other records.`)
 
 ### Validation Rule
-Every Scope 1 and Scope 2 category requires evidence: Electricity, Natural Gas, Fuel, Mobile Combustion, Refrigerants, Fire Suppression and Fugitive Gas (Mobile Combustion, Refrigerants and Fugitive Gas since K3, 2026-11-10, QA finding BUG-R2-02; Fire Suppression since UAT round 4, BUG-12). Water does too, because its invoice is the only check its reading gets. The other Scope 3 categories do not. For an evidence-required record:
-- completion status cannot become complete unless at least one evidence file is attached;
-- **Submit** saves the record first, then uploads any file held for it. With still no file, the form keeps the saved draft open with this vault on screen and asks for a file (`Saved. Attach at least one evidence file below, then submit again.`) instead of sending the submit. The API refuses such a submit anyway (`evidence_required`);
-- **Approve** refuses a record that reached review without a file, which records of the three K3 categories could do before 2026-11-10 (`approval_evidence_missing`). Files are locked after submit, so the reviewer rejects the record and its author attaches one and submits again.
+Scope 1 and 2 categories and Water normally require evidence. The [shared evidence rule](../../packages/shared-types/src/index.ts) exempts a proven true zero. Activity value must equal zero. Refrigerants and Fire Suppression also require a nonempty equipment list with zero refill on every line. Electricity must have no self-generation. A calculated zero alone does not qualify.
+
+- **Submit** saves the draft and uploads pending files first. When a document is required and none is linked, the form keeps the draft open and the API refuses submission (`evidence_required`).
+- **Approve** checks evidence again (`approval_evidence_missing`). If evidence is required and missing, return the record so the author can attach a document and resubmit.
 
 A refrigerant record without a file lists its four accepted documents: the equipment inventory list, the authorised service form, the nameplate photo or specification page, and the annual refill or maintenance invoice. A fire suppression record without a file, the no-greenhouse-gas option included, lists its own six (INC-2.9 §2; specification v2.1 §2.5 B 4): the equipment tracking sheet, the system drawings, photographs of the equipment or its label, the signed fire equipment inventory list, the periodic pressure or maintenance inspection form, and the refill or drill service report. It says no invoice is asked for, because the figure comes from the installed capacity. Every other category shows the general note.
 
@@ -120,9 +120,7 @@ The right side panel provides live calculation visibility and anomaly feedback.
 This appears conditionally.
 
 #### Trigger
-Calculated result differs by more than 50 percent from the rolling average of the previous 3 comparable periods for the same reporting entity (subsidiary + location) and category, at the same granularity.
-
-**One earlier period is enough for the rule to run (since 2026-11-11, BUG-R2-07).** With one or two the record is checked on *limited history*; with none it is *not evaluated* — which is not the same claim as *not anomalous*. The screen must say which, rather than render nothing: rendering nothing tells the author "fine" about a value nobody checked, or checked against less than it looks. `validation_anomaly_rules.md` §4.1 is the normative statement of the rule.
+Apply the [baseline calculation](validation_anomaly_rules.md#41-baseline-calculation). One or two comparable periods with a figure give limited history. With no history or a zero average, evaluate the applicable typo ceiling instead of a percentage deviation.
 
 | `anomalyBaselinePriorCount` | What the form shows |
 |---|---|
@@ -139,7 +137,7 @@ The normative statement of the rule is `validation_anomaly_rules.md` §4.1. This
 - right panel alert card border turns amber
 - warning message becomes visible
 - `Reason for Variance` field appears
-- `Reason for Variance` becomes required before submit is enabled
+- A flagged variance needs a reason for submission. The draft can be saved before this check.
 
 ---
 
@@ -216,13 +214,13 @@ The server-side rules behind this section, and the reasons for them, are in [`do
 - the result is a verdict plus a per-record failure list in the server's own words. The anomaly verdict is recomputed at submit time, so the screen never tries to predict it
 
 #### The Entered Records Table (BUG-R2-05)
-- one row per record of the selected subsidiary: period and year (the open control, named `Q1 2026 Electricity, Whole subsidiary`), category with activity type, location or `Whole subsidiary`, value and unit, tCO₂e or `Not calculated`, evidence (`N files`, or `Missing` where the category requires a file and a live record has none), status, and the row's `Edit`, `Recall` and `Copy to new draft`
+- one row per record of the selected subsidiary: period and year (the open control, named `Q1 2026 Electricity, Whole subsidiary`), category with activity type, location or `Whole subsidiary`, value and unit, tCO₂e or `Not calculated`, evidence (`N files`, or `Missing` for a non-voided row when [the shared evidence rule](#validation-rule) requires a file and none is attached), status, and the row's `Edit`, `Recall` and `Copy to new draft`
 - a voided row's value and tCO₂e are struck through. The table shows **no total**: a sum over drafts, submitted and approved records would read as a figure it is not; totals live on Emissions
 - filters for `Reporting year`, `Status` and `Category`, applied by the API so every page, Load more included, honours them. The year starts at the form's reporting year and follows it until the user picks a year (or `All years`); a subsidiary switch resets them. With a filter on and nothing found, the table says `No record matches these filters.`
 - `Showing N of M` counts the filtered set
 
 #### From Entered Records
-- a row gets a checkbox only when every gate the client can check passes. The list applies the server's gates in the server's order — role, status, authorship, period lock — plus the evidence rule: an evidence-required category with no file attached, so a draft whose invoice is attached qualifies. The anomaly verdict is left to the server, so a ticked draft can still come back refused, e.g. for a missing variance reason
+- the list checks role, fuel batch membership, draft status, authorship, period lock and evidence in that order. A fuel batch member must be submitted with its package. For other eligible drafts, `needsEvidenceBeforeSubmit` applies the [true-zero exemption](#validation-rule) before blocking selection for a missing file. The server checks anomalies at submission and may still require a variance reason.
 - a `draft` or `rejected` row that cannot be ticked shows a one-line reason instead, e.g. `Sent back by a reviewer — open it on its own, so the note gets read.`, `Entered by someone else.` or `Needs an evidence file.`; rows in other statuses rely on their status badge
 - no checkboxes appear until the current user has loaded
 - `Select all N` and individual checkboxes offer only the current user's own eligible drafts, up to 1,000 selected records. Submit is author-only (decision D02), including for `super_admin`; someone else's draft cannot be ticked or submitted.

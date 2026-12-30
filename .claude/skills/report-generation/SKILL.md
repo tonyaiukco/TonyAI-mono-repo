@@ -69,7 +69,7 @@ Produce audit-ready file artifacts from live data. The **canonical exemplar** is
 1. Shared types: params/DTOs in `@tonyai/shared-types` (template enum, filter
    params mirroring FR §5.3, meta DTO), build the package.
 2. Service: `assemble(user, query)` → tenant-scope via `accessibleSubsidiaryIds`
-   intersection (out-of-scope → empty, never 403-after-leak), pull summary +
+   intersection and `recordScopeWhere` or `recordScopeSql` for activity data. Pull summary +
    ledger (+ evidence names) + deduped factor snapshots; `meta()` for the status
    badge. Then one `generateX` per format + the shared `audit()`.
 3. Controller: `GET /reports/{meta,pdf,excel,csv}` with a validated query DTO.
