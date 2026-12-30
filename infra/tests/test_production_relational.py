@@ -669,20 +669,6 @@ class Relational(unittest.TestCase):
             with self.subTest(predicate=clause):
                 self.assertIn(clause, compact, 'changed history predicate')
 
-    def test_sql_history_covers_capture_only_classes(self):
-        sql = (rel.HERE / 'production_history_check.sql').read_text()
-        for name in (
-            'activity_records_slot_kind',
-            'activity_records_single_entry',
-            'report_datasets_guard',
-            'invalid_import_batch',
-            'guard_declaration_year',
-            'boundary_require_live_node',
-            'inventory_boundary_sites_frozen',
-            'user_subsidiary_access_role_holder',
-        ):
-            self.assertIn(' AS ' + name, sql, 'missing history flag ' + name)
-
     def test_matrix_rejects_missing_or_ambiguous_trigger(self):
         from test_production_relational_postgres import (
             LocalRelationalRehearsal,

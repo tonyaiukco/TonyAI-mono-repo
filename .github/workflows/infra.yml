@@ -16,10 +16,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - &node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           package-manager-cache: false
@@ -27,13 +29,12 @@ jobs:
         with:
           terraform_version: 1.13.3
           terraform_wrapper: false
-      - name: Install the pinned workflow parser
+      - &install
+        name: Install the pinned workflow parser
         run: |
           python3 -m venv "$RUNNER_TEMP/infra-tests"
           "$RUNNER_TEMP/infra-tests/bin/python" -m pip install --only-binary=:all: --require-hashes -r infra/tests/requirements.txt
           echo "$RUNNER_TEMP/infra-tests/bin" >> "$GITHUB_PATH"
-      - name: Infrastructure baseline and regression mutation checks
-        run: python3 infra/tests/check_mutations.py
       - name: State security and writer policy
         run: python3 infra/scripts/check_terraform_policy.py
       - name: Validate Terraform without a backend or cloud credentials
@@ -54,11 +55,43 @@ jobs:
       - name: Docker context excludes infrastructure secrets and state
         run: python3 infra/tests/check_docker_context.py
 
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - name: Mail suppression checks and full infrastructure baseline
+        run: python3 infra/tests/check_mutations.py --baseline-only
+
+  # Separate job IDs let the final gate verify every shard individually.
+  mutations_1: &mutations
+    needs: baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      shard: ${{ steps.regression.outputs.shard }}
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - name: Run regression mutations
+        id: regression
+        shell: bash
+        run: |
+          shard="${GITHUB_JOB#mutations_}"
+          python3 infra/tests/check_mutations.py --shard "$shard"
+          echo "shard=$shard" >> "$GITHUB_OUTPUT"
+  mutations_2: *mutations
+  mutations_3: *mutations
+  mutations_4: *mutations
+
   # Preserve the required check name; failed/cancelled/skipped prerequisites
   # must never turn a partial run into a green Infrastructure check.
   infra:
     if: ${{ always() }}
-    needs: [validation]
+    needs: [validation, baseline, mutations_1, mutations_2, mutations_3, mutations_4]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -69,8 +102,12 @@ jobs:
           python3 - <<'PYTHON'
           import json, os
           results = json.loads(os.environ['RESULTS'])
-          if set(results) != {'validation'} or any(
+          shards = {f'mutations_{n}': str(n) for n in range(1, 5)}
+          if set(results) != {'validation', 'baseline', *shards} or any(
               job['result'] != 'success' for job in results.values()
           ):
               raise SystemExit('Infrastructure validation did not succeed.')
+          for job, number in shards.items():
+              if results[job].get('outputs', {}).get('shard') != number:
+                  raise SystemExit(f'Missing or incorrect shard result for {job}.')
           PYTHON

@@ -827,6 +827,7 @@ class CommandTests(unittest.TestCase):
                 patch.object(prod, 'bind'), patch.object(prod.signal, 'signal'), patch.object(prod, 'settings_at', lambda *a: released), \
                 patch.object(prod.check_settings, '__defaults__', (base.git, None)), patch.object(qa.Arm, 'patch', lambda self, *a: azure.patch(*a)), \
                 patch.object(qa.Arm, '__call__', lambda self, *a: azure(*a)), patch.object(qa, 'show', held(qa.show)), \
+                patch.object(qa, 'smoke', side_effect=AssertionError('unexpected smoke after a hold change')), \
                 self.assertRaisesRegex(SafeFailure, "api app's settings changed while this run was working"):
             prod.main(['rollout', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': LIVE})
         self.assertEqual((reads[:4], azure.bodies), (['api', 'api', 'web', 'api'], []))

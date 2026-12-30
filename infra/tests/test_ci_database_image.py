@@ -82,7 +82,7 @@ class DatabaseImageTests(unittest.TestCase):
         image.prepare(self.root)
         pull = ('docker', 'pull', '--platform', 'linux/amd64', image.REGISTRY + '/' + self.policy['image'])
         tag = ('docker', 'tag', image.REGISTRY + '/' + self.policy['image'], image.REGISTRY + '/' + self.policy['image_tag'])
-        self.assertIn(pull, self.calls)  # an assertion, never a ValueError from index (check_mutations)
+        self.assertEqual([argv for argv in self.calls if argv[:2] == ('docker', 'pull')], [pull])
         self.assertIn(tag, self.calls)
         self.assertLess(self.calls.index(pull), self.calls.index(tag))
         image.verify(self.root)
@@ -106,11 +106,6 @@ class DatabaseImageTests(unittest.TestCase):
         with self.assertRaises(ValueError): image.prepare(self.root)
         self.assertIn(('docker', 'pull', '--platform', 'linux/amd64', image.REGISTRY + '/' + self.policy['image']), self.calls)
         self.assertFalse(any(argv[:2] == ('docker', 'tag') for argv in self.calls))
-
-    def test_without_a_cached_image_the_reviewed_digest_is_pulled(self):
-        image.prepare(self.root)
-        self.assertEqual([argv for argv in self.calls if argv[:2] == ('docker', 'pull')],
-                         [('docker', 'pull', '--platform', 'linux/amd64', image.REGISTRY + '/' + self.policy['image'])])
 
     def test_non_ci_or_wrong_registry_refuses_before_any_command(self):
         self.assertEqual(image.REGISTRY, 'ghcr.io')
