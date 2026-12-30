@@ -11,7 +11,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## In flight
 
-- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -05). Nothing is built yet; 09–13 are blocked.
+- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -05). Nothing is built yet; 09–14 are blocked. Process emissions are now change 14: specification v1.0 arrived, its first-release scope is open.
 - Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
 - QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.

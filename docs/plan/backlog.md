@@ -185,7 +185,7 @@ Every card states dependencies, suggested owner, edit area, deliverables and acc
 - [ ] 06 reporting periods and consumption
 - [ ] 07 help and feedback
 - [ ] 08 equipment inventory
-- Changes 09–13 are blocked and not in this card's scope yet; Scope 3 stays LP7-01.
+- Changes 09–14 are blocked and not in this card's scope yet; Scope 3 stays LP7-01.
 - **Done when:** changes 01–08 are merged, live on hosted QA and accepted by the owner.
 
 **G4:** LP4 tasks meet their acceptance criteria with real authoritative pilot examples. Final UI/export verification follows the last integrated feature change. D15's CSV interpretation preview and F09's bulk-path tests are part of G4 (LP4-04; owner, 2026-10-08). **"Real authoritative pilot examples" (owner, 2026-11-09):** one example per D05 source on the loaded releases, from record through approval, lock and capture to a counted final, with PDF, XLSX and CSV reconciled to an independently checked figure; synthetic records on the real sources with anonymised bill values, no holding data on QA. **Met (owner, 2026-11-24; Decisions 2026-11-24 (second)):** on the owner's attestation; the evidence is held by the owner. The audit of 2026-11-09 had found it not met.

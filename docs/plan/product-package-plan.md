@@ -4,9 +4,9 @@
 
 Base reviewed on local `main` at `5ddc1a108a5dc47c427c99ca7e43f10ec289ca04`.
 
-The proposed delivery unit is a working feature with its tests and documentation. The first four changes deliver company selection and the digital evidence workflow. Changes 05–08 cover tracking, periods, support and equipment. Changes 09–13 wait for domain or privacy decisions. The numbers are local to this plan.
+The proposed delivery unit is a working feature with its tests and documentation. The first four changes deliver company selection and the digital evidence workflow. Changes 05–08 cover tracking, periods, support and equipment. Changes 09–14 wait for domain or privacy decisions. The numbers are local to this plan and give no order for 09–14.
 
-**The 13-PR target is conditional.** [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) grants the workflow exceptions for 01–08. With the same exceptions for 09–13, the planning maximum is 17 if each of four contingencies adds one PR. These are late clearance of item 55, separate AI approvals, separate delivery of corrections and processes in 09, and separate upload and consolidation delivery in 12. None is scheduled as a split. If they are declined for 09–13, re-estimate those changes under the existing rule. Changes 01–08 may start in order, each once its “Start” decisions are settled. The approval covers no blocked change, release or historical correction.
+**The 14-PR target is conditional.** The plan was approved with 13. Process emissions left 09 and became 14 when the calculation reviewer's process specification v1.0 arrived, which used one of the four contingencies counted then. [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) grants the workflow exceptions for 01–08. With the same exceptions for 09–14, the planning maximum stays 17 if each of the three remaining contingencies adds one PR. These are late clearance of item 55, separate AI approvals, and separate upload and consolidation delivery in 12. None is scheduled as a split. Industry modules left out of the first release of 14 are later work outside this count. If the exceptions are declined for 09–14, re-estimate those changes under the existing rule. Changes 01–08 may start in order, each once its “Start” decisions are settled. The approval covers no blocked change, release or historical correction.
 
 ## Delivery principles
 
@@ -14,15 +14,15 @@ The proposed delivery unit is a working feature with its tests and documentation
 
 **Deployment.** An eligible merge to main automatically deploys hosted QA after CI. The [workflow](../../.github/workflows/deploy-qa.yml) applies migrations before rolling out API and web. Keep migrations additive and compatible with the previous image through that window and any automatic restore. Forward-only migrations suppress automatic restore. After a successful rollout the [QA rollback tool](../../infra/scripts/qa_autodeploy.py) refuses to cross any migration. For migrated changes stop affected writers where possible and fix forward. Never undo a migration or delete history to restore service.
 
-**Release controls.** In the first PR that needs a switch (normally 02), introduce one closed list of enabled capabilities following `REVIEW_ANCESTOR_ROUTING` and the release reader-capability check. Later PRs extend the same list. Require default-off switches only for incompatible writers, private or external processing and Scope 3 activation. Cover entry, imports and jobs. Deploy readers first. Prove the fallback image can read persisted data before enabling an incompatible writer. For 05, 06, 09, 11 and 12, replace the single capture constant in `report-datasets.service.ts:267–270` with the enabled writer version for both assessment and capture. Keep prior formats readable and issuable. Refuse capture of data the enabled version cannot represent.
+**Release controls.** In the first PR that needs a switch (normally 02), introduce one closed list of enabled capabilities following `REVIEW_ANCESTOR_ROUTING` and the release reader-capability check. Later PRs extend the same list. Require default-off switches only for incompatible writers, private or external processing and Scope 3 activation. Cover entry, imports and jobs. Deploy readers first. Prove the fallback image can read persisted data before enabling an incompatible writer. For 05, 06, 09, 11, 12 and 14, replace the single capture constant in `report-datasets.service.ts:267–270` with the enabled writer version for both assessment and capture. Keep prior formats readable and issuable. Refuse capture of data the enabled version cannot represent.
 
 A shadow comparison is a read-only operator command with no stored result.
 
 **Storage.** For every new bucket below, register its owner in `storage/buckets.ts`, extend reconciliation, deletion, the hosted MIME and size contract, probes and preflight. The owner provisions each private bucket in each environment before deploying the first image that lists it. Start an upload intent before writing bytes and adopt it in the owning row's transaction within the 15-minute grace period. Long builds start upload only when ready. Queue deletion transactionally on expiry and verify physical removal.
 
-**Workflow.** The [execution rules](execution-rules.md#b33-shared-resources-that-need-coordination) and [D-20261202-05](../decisions/log/2026-12.md#d-20261202-05) require a migration or shared contract change to merge alone and first. [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) grants each of 01–08 its own named exception for migrations, `packages/shared-types/src/index.ts`, `apps/web/lib/api.ts` and the error registry as applicable. Add 09–13 by name as they unblock. Serialise shared writes and migration generation. Use one isolated checkout per change. Define DTOs in shared types, use the web API client, localise UI and registered errors in TR/EN and update the appropriate API and architecture documents.
+**Workflow.** The [execution rules](execution-rules.md#b33-shared-resources-that-need-coordination) and [D-20261202-05](../decisions/log/2026-12.md#d-20261202-05) require a migration or shared contract change to merge alone and first. [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) grants each of 01–08 its own named exception for migrations, `packages/shared-types/src/index.ts`, `apps/web/lib/api.ts` and the error registry as applicable. Add 09–14 by name as they unblock. Serialise shared writes and migration generation. Use one isolated checkout per change. Define DTOs in shared types, use the web API client, localise UI and registered errors in TR/EN and update the appropriate API and architecture documents.
 
-The [launch plan](launch-plan.md) limits pre-G6 follow-ups. [D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) places 01–08 in pre-G6 scope. Changes 09–13 need their own scope decision. Keep the [backlog](backlog.md) authoritative for assignment. Owner approval of scope, merge, production release and each manual cloud operation are separate decisions. Claude Code records each later decision in the log and updates the register here. When the package closes, reclassify this file as archive in the index.
+The [launch plan](launch-plan.md) limits pre-G6 follow-ups. [D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) places 01–08 in pre-G6 scope. Changes 09–14 need their own scope decision. Keep the [backlog](backlog.md) authoritative for assignment. Owner approval of scope, merge, production release and each manual cloud operation are separate decisions. Claude Code records each later decision in the log and updates the register here. When the package closes, reclassify this file as archive in the index.
 
 ## Proposed PRs
 
@@ -36,11 +36,12 @@ The [launch plan](launch-plan.md) limits pre-G6 follow-ups. [D-20261230-03](../d
 | 06 | `feat/reporting-periods-consumption` | Half years, custom ranges and consumption | 05, plus 02 for gas | May swap with 07 |
 | 07 | `feat/help-feedback-center` | Support channel | None | May swap with 06 |
 | 08 | `feat/equipment-inventory` | Equipment and optionally annual leakage | 05 for refill entry | None |
-| 09 | `feat/engine-domain-corrections` | Blocked · engine corrections and process emissions | None | Coordinate with 02, 05 and 08 |
+| 09 | `feat/engine-domain-corrections` | Blocked · engine corrections | None | Coordinate with 02, 05 and 08 |
 | 10 | `feat/scope3-foundation` | Blocked · taxonomy, reference data and calculation | 02 for sold gas | After 05 |
 | 11 | `feat/scope3-entry` | Blocked · boundaries, entry and results | 10 and 05, plus 04 for water | None |
 | 12 | `feat/scope3-bulk-consolidation-reports` | Blocked · bulk entry, consolidation and reports | 11 | None |
 | 13 | `feat/ai-evidence-dashboard-assistant` | Blocked · semantic reading and dashboard assistance | 04 and 05 | None |
+| 14 | `feat/process-emissions` | Blocked · Scope 1 process emissions | None | After 02 and 05, coordinate with 09 |
 
 ### 01 — Dynamic company selection
 
@@ -147,17 +148,16 @@ The [launch plan](launch-plan.md) limits pre-G6 follow-ups. [D-20261230-03](../d
 
 **Acceptance and tests.** Test duplicate codes, tenant isolation, concurrent retirement, inline add, gram conversion, repeated refills, exemptions and unchanged old records. For 55 prove exactly the approved annual contribution with and without refills.
 
-### 09 — Engine corrections and process emissions
+### 09 — Engine corrections
 
-**Scope** — B2, B4, B5, B11, B14, B16, P1–P4. **Risk** — High, inventory boundaries and factor provenance. **Hard dependencies** — None. **Preferred order** — Coordinate with 02, 05 and 08. **Reviewers** — data-factors, architect, security-rls, qa-auditor. Blocked by source and calculation decisions for each affected item.
+**Scope** — B2, B4, B5, B11, B14, B16. **Risk** — High, inventory boundaries and factor provenance. **Hard dependencies** — None. **Preferred order** — Coordinate with 02, 05 and 08. **Reviewers** — data-factors, architect, security-rls, qa-auditor. Blocked by source and calculation decisions for each affected item.
 
 1. **Database and contract.** Group approved corrections into one sealed successor per affected edition with source, years, units and provenance. Correct the superseded gas text at the first applicable publication. Extend validation, selection, category contracts, snapshots and dataset readers. Superseding one row withdraws its entire edition. Before publication list all affected open records, approved calculations and future finals, including those using unchanged factors in the edition.
 2. **Corrections.** Separate LNG from NGL and verify mass versus volume. Separate controlled gases from counted emissions, reconcile refrigerant names and GWP bases, distinguish coal grades, reconcile B16 against the sealed mass-based `tr-mgo-2026-11/ipcc-mgo.json` release before adding any missing parameters and define the Scope 2 market-based result and evidence alongside location-based reporting. Reconcile D08 and D-20261120-01 D7 before adding market results. Keep the two bases separate and enforce D09.
-3. **Processes.** Decide classification, initial sources, allowed overrides and reference cases. Assess carbonates, lubricant oxidation, urea additives, released purchased CO₂ and acetylene against combustion and fugitive boundaries. Implement approved sources only, including boundary, inputs, units, evidence, review, tracking, calculation trace and separate reporting. Prevent duplicate classification.
 
 **Rollout and rollback.** Compare editions in shadow mode. Ship the approved subset only. Leave unresolved additions unavailable and existing methods unchanged. Revalidate stale open records. The owner must choose retained approval with withdrawal disclosure or audited void and re-entry. Counting a withdrawn reference in a new capture forces partial issuance under the current gate. Preserve issued reports. Fix a defective publication with another edition. Never restore a withdrawn release by rewriting history.
 
-**Acceptance and tests.** Require source reconciliation, approved synthetic counterparts and private reference checks, invalid-unit refusals, exclusion and double-count tests, override provenance and stable prior snapshots, whole-edition impact and capture-version fallback.
+**Acceptance and tests.** Require source reconciliation, approved synthetic counterparts and private reference checks, invalid-unit refusals, exclusion tests, stable prior snapshots, whole-edition impact and capture-version fallback.
 
 ### 10 — Scope 3 foundation
 
@@ -208,6 +208,21 @@ The [launch plan](launch-plan.md) limits pre-G6 follow-ups. [D-20261230-03](../d
 
 **Acceptance and tests.** Use synthetic adversarial documents, inaccessible-company prompts, unsupported questions, provider timeout, redaction and all flag combinations. Prove absence of write tools, cross-tenant context and sensitive logging.
 
+### 14 — Process emissions
+
+**Scope** — Decisions P1–P4 and process specification v1.0. **Risk** — High, a new inventory category, factor provenance and double counting with combustion. **Hard dependencies** — None. **Preferred order** — After 02 for the shared switches and 05 for tracking. Coordinate GWP rows with 09. **Reviewers** — architect, data-factors, security-rls, qa-auditor. Blocked on the first-release scope and the open method questions in the [register](#calculation-reviewer-decisions).
+
+The specification calls its engine cores P1, P2 and P3. This plan names them the carbonate, mass-balance and production-factor cores, because P1–P4 are decision IDs here.
+
+1. **Database and contract.** Give the disabled process heading of `CATEGORY_PRESENTATION` one stored category. Extend the category checks, grants, boundary declarations, units, evidence requirement, tracking, dashboards and dataset version. Reuse activity records and their scope, locks, review, audit and frozen snapshots. The specification suggests separate record and factor tables. Do not add them, since they would need a second copy of those controls. Store material and flow lines as versioned record parameters, following the refrigerant equipment lines, with the origin of every value. Publish factors as a sealed supplementary edition that supersedes nothing. Decide how to disclose perfluorocarbons, HFC-23, SF₆ and NF₃, which `FACTOR_GASES` cannot name separately.
+2. **Calculation.** Implement only the cores the approved scope uses. Keep full precision and 44/12. State a gas and a unit on every factor row, and never apply the production-factor core's kilogram conversion to a factor given in tCO₂ per tonne. Model cullet, kiln dust and similar terms as named inputs. Refuse a missing material, purity, carbon content or factor, a fraction outside its range and a negative carbon balance.
+3. **First release.** Proposed: the carbonate core and the five basic sources of the decision file (carbonates, lubricants, urea additives, purchased CO₂ that is released, acetylene). Entering carbonates by material also covers glass, ceramics and flue-gas treatment. Add other industry modules later as factor and form additions when a customer needs them.
+4. **Boundaries.** Warn in stationary combustion when the site also reports processes. Where the same fuel, site and period appear in both, require the authorised approver to confirm before approval. Keep CO₂ extinguishers and breaker SF₆ in Fire Suppression. Leave measured stack emissions out until the reviewer settles how their combustion share is separated.
+
+**Rollout and rollback.** Keep the category off until its factors are sealed and its dataset version is readable. Switching it off keeps existing records readable and issuable. Correct a factor only with another edition.
+
+**Acceptance and tests.** Reproduce the accepted reference vectors for the approved scope. Test moisture, partial calcination, supplier values with evidence, several lines in one record, each refusal, the duplicate-use warning and confirmation, role and category scope, period locks, and unchanged totals and snapshots in every existing category.
+
 ## Coverage matrix
 
 The private briefs remain the detailed specification. Each matching PR includes the brief's full acceptance list and TR/EN copy even when omitted here. If a brief conflicts with this plan or a recorded decision, stop the affected work and ask the owner. Requirement numbers are local to their briefs. Unqualified S numbers in the calculation register refer to the Scope 3 screens. The combined rounds replace the earlier rounds. Engine v3.1 is the candidate reference, subject to the decisions below. The earlier engine's §7 is a data-model reference only.
@@ -221,6 +236,7 @@ The private briefs remain the detailed specification. Each matching PR includes 
 | Help | §§1–6, copy and S1–S4 → 07. |
 | Dashboard | Existing O7 §§1–2 → regression and revised acceptance in 05. Revisit A1–A8, updating A6 for monthly entry and count assertions for tooltips. §3 → 13. |
 | Scope 3 | §1 → 10–11, §2 → 10–11, §§3–6 → 11 with cores in 10, §7 → 12, §8 → 11 screens and 12 consolidation and issuance. Methods table S1–S3 and S6 → 10, S4 deferred with vehicle methods, S5 → initial category set in 10–11. |
+| Process specification v1.0 | §§1–2 cores, §3 industry modules, §5 duplicate-use guard, §6 vectors and §7 evidence, entry and review → 14 within the approved first-release scope. §4 measured emissions → deferred. §7.1 separate tables → replaced by the existing record and release model. |
 | Engine | §1 precision and §6 references → all calculation PRs. §2.1 → 02, §§2.2–2.4 → 05 tracking, 09 corrections and 10–11 reuse. §2.5 → 05, 08 and 09. §3 → 09 and upstream use in 10–11. §4 → 10–11, §5 → 12. All grouped review questions are assigned below. |
 | Reviewer observations | G1 combustion methane rationale → 09–10. G2 default leakage sources and rationale → 08–09. G3 physical and spend GWP bases → 10–12. G4 diesel assumption for commuting allowances, G5 wastewater equal to water supplied and G6 limits of applying US spend factors at market FX → 11 trace and 12 disclosure. G7 document mineral versus average biofuel blend → 10. G8 preserve the hazardous-waste asterisk → 11–12. |
 
@@ -232,6 +248,7 @@ The private briefs remain the detailed specification. Each matching PR includes 
 | Bulk equipment import | Establish identity, validation and retirement in 08 before importing inventories. |
 | Bulk electricity, gas and water | Require separate package identity, evidence and duplicate rules. Reuse checks without autofill when commissioned. |
 | Later methods and categories | Defer distance freight, flight and survey methods, vehicle lifetime assumptions, automatic investment lookup and other later methods until factors and input contracts exist. Keep 3.8–3.10 and 3.12–3.14 unavailable. |
+| Process emissions beyond the first release of 14 | Industry modules need a customer case, checked factors and their own vectors. Measured stack emissions need a rule for their combustion share. |
 | 3.3(d) | B15 lacks an approved method and data. Show uncalculated where relevant. |
 | Location matching by meter number | Requires governed identifiers and matching rules. Keep manual selection. |
 | Excel ZIP manifest, previous and next file controls, consumption drill-down | Keep the first download and consumption views bounded pending separate product acceptance. |
@@ -245,9 +262,9 @@ Rows marked “Settled” name their decision. Every other change to an existing
 | Decision maker | Gate | Question | Default while pending |
 |---|---|---|---|
 | Owner | Settled, 01–08 | [D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) places 01–08 in pre-G6 scope. | Not applicable. |
-| Owner | Start, 09–13 | Does each blocked change enter pre-G6 scope when it clears? | No implementation of 09–13 authorised. |
+| Owner | Start, 09–14 | Does each blocked change enter pre-G6 scope when it clears? | No implementation of 09–14 authorised. |
 | Owner | Settled, 01–08 | [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) names a D-20261202-05 exception for each of 01–08. | Not applicable. |
-| Owner | Start, 09–13 | Add each blocked PR to the named exceptions when it clears. | Standalone foundation first. Recount if declined. |
+| Owner | Start, 09–14 | Add each blocked PR to the named exceptions when it clears. | Standalone foundation first. Recount if declined. |
 | Owner | Settled, 02 | [D-20261230-05](../decisions/log/2026-12.md#d-20261230-05) adopts the v3.1 direction in code only. It replaces D-20261130-02 (1), which accepted the current direction because specification v2.1 states that the assured file applies it. Billed-GCV results differ from that file wherever the billed GCV is not the reference value. | Not applicable. |
 | Owner | Start, 02 | Confirm that legacy interpretations are display-only and that the author confirms and resaves ambiguous open records. | No automatic change to a stored record. |
 | Owner | Start, 03 | Decide archived download audit inserts, reviewer-only first attachment, its refusal in a locked period as well as a closed year, fuel-package exclusion and wrong-file correction. Accept loss of the nonzero-average guard when retiring the 50% rule. | Preserve existing restrictions and anomaly rules. |
@@ -260,7 +277,7 @@ Rows marked “Settled” name their decision. Every other change to an existing
 | Owner | Before deployment and activation, 03 if stored, 04 and 07 | Provision each bucket before the image. Authorise archived intake expiry and clear the hold after verification or approve equivalent physical deletion before activation. | No new temporary storage with unenforceable expiry. |
 | Owner | Start, 07 | Help S2 dedicated support permission, separate record access, private history and mail exception. | No tenant access through support, no archive or deletion powers, no new mail. |
 | Owner | Before publication, 09 | After reviewing whole-edition impact, retain approvals with disclosure and accept partial future reports, or authorise audited void and re-entry? | Do not supersede the edition. |
-| Owner | Start, 09–13 affected scope | Decide D08 market reporting, D09 basis compatibility, separate Scope 3 reporting and each external purpose and provider. | No new reporting basis or external processing. |
+| Owner | Start, 09–14 affected scope | Decide D08 market reporting, D09 basis compatibility, separate Scope 3 reporting and each external purpose and provider. | No new reporting basis or external processing. |
 | Product manager | Release, 02 | How to explain approved inverse-formula records and mixed years? | Preserve approvals. No silent restatement. |
 | Product manager | Start, 03 | Background ZIP jobs with notifications or capped synchronous export only? | No unlimited export. A cap alone reduces the requested scope. |
 | Product manager | Start, 05–06 | Effective year, company-wide plus location overlap, and warning-only declarations versus TA026. | Keep current obligations and prohibitions. Propose warning at entry with mandatory resolution before counting. |
@@ -268,6 +285,7 @@ Rows marked “Settled” name their decision. Every other change to an existing
 | Product manager | Release, 04, 05, 11, 13 | Supply private digital and handwritten samples securely and sign off revised O7 scenarios and remaining known limits. | Synthetic checks only. Hold acceptance of affected paths. |
 | Product manager | Release, 07 | Help S1 text for entry, queue, dashboard, companies and reports. Help S4 user mail. | Panel can use form and personal threads only. No user mail. |
 | Product manager | Start, 10–12 | S6 water boundary, S7 derived approval, S8 completeness, S9 sector suggestions with calculation reviewer. | No assumed inclusion, inherited approval, credit or mapping. |
+| Product manager and calculation reviewer | Start, 14 | Is the first release the basic sources, or does it include industry modules, and which? The decision file defers industry modules. Specification v1.0 covers them in full. | Basic sources only, once their method is confirmed. |
 | Counsel | Release, 07 collection | Help S3 lawful basis, separate retention periods, erasure, backup and access policy. | No collection. |
 | Counsel | Start, 13 | Provider, processing and storage location, retention, transfer terms and clearance per feature. | Both flags off. |
 
@@ -282,7 +300,9 @@ The Scope 3 draft remains blocked as a group until its decision set is resolved.
 | B3 | Before changing annual pricing in 05 or implementing 55 in 08 | Confirm how existing annual records are priced on recomputation under D-20261129-01 and how to treat refill, estimated leakage and service time by device type. Preserve the current annual rule and approved snapshots. Defer 55 alone pending answers. |
 | B2, B4, B5 | 09 affected items only | LNG basis, controlled-gas exclusion and GWP catalogue. Retain existing editions until approved. |
 | B11, B14, B16 | 09 affected items only | Coal types, market electricity hierarchy subject to D08 and D7, and any gaps in the existing mass-based marine gas oil release. No inferred factors. |
-| P1, P2, P3, P4 | 09 process module only | Classification and reporting, source list, factor and override policy, then signed test cases. No process module before specification. |
+| P1, P2, P3, P4 | 14 start | Specification v1.0 settles the category (Scope 1, separate), the carbonate method, laboratory values for purity and carbon content, and six reference vectors. Still open: where acetylene is reported, whether lubricants, urea additives and purchased CO₂ join the specification, which other values a user may replace, and whether the decision file's six vectors also stand. Default: the decision file's proposals, unapplied until confirmed. |
+| Process factors | 14 for the affected rows | Name the source table, gas, unit and edition (2006 or 2019 Refinement) of each factor. Confirm the GWP of fossil process methane: v1.0 gives 27.0, while the [GHG Protocol](https://ghgprotocol.org/sites/default/files/2024-08/Global-Warming-Potential-Values%20%28August%202024%29.pdf) assigns 29.8 to industrial processes whose methane carbon is fossil, and the engine already uses 29.8 for network leakage. Confirm whether the glyoxal and glyoxylic acid factors are before abatement, since the [US EPA](https://www.epa.gov/system/files/documents/2024-08/ghgrp_subpartyy_infosheet.pdf) lists higher generation factors for both, the source of the barium, potassium, lithium and strontium carbonate factors, and the dolomitic lime factor for Türkiye. No unconfirmed row is published. |
+| Process options | 14, affected option only | Measured stack emissions and the optional 3.664 carbon ratio. Both stay out by default. |
 | B12 | 05 and 08–12 before changing affected methods | Identify supersession by module. The owner's gas decision covers 02. |
 | B13, B19 | 05, 06 and 08–12 before affected reference releases | Confirm mapping, precision, tolerance and sanitised machine-readable sources. For 02 use its two named vectors at six decimals independently of these answers. |
 | B1, S1, B8 | 10–11 start | Resolve `GV-S3-11`, its unit interpretation, sales type and purchased, distributed and sold quantities. No assumed sales basis. |
@@ -319,10 +339,10 @@ Arrows denote hard integration dependencies only for the indicated behaviour. De
 06 → extended period options wherever applicable
 ```
 
-**Preferred coordination.** Land 01 before 03, 03 and 04 before 05, and 05 before 10. Coordinate 09 with 02, 05 and 08. These preferences allow independent work. The first of 06 and 10 owns day proration and the second reuses it. Either sequence permits 06 and 07 to swap. Include devops-cloud in whichever PR introduces the shared switches.
+**Preferred coordination.** Land 01 before 03, 03 and 04 before 05, and 05 before 10. Coordinate 09 with 02, 05 and 08, and 14 with 02, 05 and 09. These preferences allow independent work. The first of 06 and 10 owns day proration and the second reuses it. Either sequence permits 06 and 07 to swap. Include devops-cloud in whichever PR introduces the shared switches.
 
-- **Default order** — 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08. Then 09–13 as unblocked, keeping 10 → 11 → 12.
-- **Early Scope 3 clearance** — 01 → 02 → 03 → 04 → 05 → 10 → 11 → 12 → 06 → 07 → 08. Fit 09 and 13 when cleared. Use existing periods in 11 until 06.
+- **Default order** — 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08. Then 09–14 as unblocked, keeping 10 → 11 → 12.
+- **Early Scope 3 clearance** — 01 → 02 → 03 → 04 → 05 → 10 → 11 → 12 → 06 → 07 → 08. Fit 09, 13 and 14 when cleared. Use existing periods in 11 until 06.
 
 In either sequence the second of 06 and 11 activates water consumption reporting. Reserve each new dataset version against the latest merged reader.
 
@@ -346,7 +366,7 @@ The following checks describe the base commit. Line references use repository fi
 
 | Review | Source evidence and consequence |
 |---|---|
-| 1 | The package decision list includes six engine corrections and P1–P4 outside the screen briefs. PR 09 closes that planning gap. The process specification remains pending. |
+| 1 | The package decision list includes six engine corrections and P1–P4 outside the screen briefs. Changes 09 and 14 close that planning gap. Process specification v1.0 has since arrived. An independent recalculation reproduced its six vectors at the stated precision. Its AR6 GWPs match the GHG Protocol table, apart from the methane choice in the register. Its factor values were not checked against the IPCC tables, which could not be opened during the review. `packages/shared-types/src/category-presentation.ts` holds a process heading with no stored category. |
 | 2–3 | `tr-rules.ts:183–203` and `packages/shared-types/src/index.ts:3167` add leak and refill for current calculations. Older marked snapshots retain their own semantics. `calculations.service.ts:836–850` rejects nonannual TR capacity input. Monthly refill-only is a calculation change with a possible Scope 1 shortfall. |
 | 4 | `calculations.service.ts:558–610` dispatches energy and volume to distinct chains. See `tr-rules.ts:68,120` and `tr-2026-11-v2-1/ipcc.json:3130–3150`. The inverse methodology and the accepted GCV interval (8,100–10,427, including 8,250) require separate, potentially overlapping impact lists. `snapshot-staleness.ts:161–177` compares the entire snapshot. `draft-reprice.service.ts:94–145` can rewrite open rows without confirmation. |
 | 5 | `auth.controller.ts:104–136` and `auth.guard.ts:321–322` both depend on assignment. Follow `selector-preferences.controller.ts:39–48`, `company-branch.ts:39–50`, `access-admin.service.ts:1773–1778`, `record-approver.ts:364–422,488–512` and `record-lifecycle-view.ts:35–44`. `activity-records.service.ts:1296–1297` and `20261209150000_selected_branch_entry_party:44–72` require the assigned root. Recheck `record-entities.ts:261–272`, `access-admin.service.ts:1794–1811`, `upload-membership.ts:26–46` and `current-reader.ts:27`. A migration-free promise depends on the direct-read decision in 01. See `20261210180000_round7_node_cleanup_and_selector_scope:90–110`. |
