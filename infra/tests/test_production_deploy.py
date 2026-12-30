@@ -574,6 +574,8 @@ class CommandTests(unittest.TestCase):
     def test_every_step_after_approval_refuses_another_release(self):
         for operation in ('auth-policy', 'check', 'images', 'migrate', 'rollout'):
             with self.subTest(operation), tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), \
+                    patch.object(prod, 'auth_policy_at', side_effect=AssertionError('unapproved policy lookup')), \
+                    patch.object(qa, 'Arm', side_effect=AssertionError('unapproved Azure access')), \
                     self.assertRaisesRegex(SafeFailure, 'after it was described'):
                 self.main([operation, *self.files(work, record())], {'APPROVED_API_DIGEST': OLD['api']})
 
@@ -625,6 +627,7 @@ class CommandTests(unittest.TestCase):
             for operation in ('migrate', 'rollout'):
                 with self.subTest((operation, change)), tempfile.TemporaryDirectory() as work, \
                         patch.object(prod, 'check_candidate', lambda c: SHA), \
+                        patch.object(qa, 'show', side_effect=AssertionError('unapproved app lookup')), \
                         patch.object(qa, 'migrate', side_effect=AssertionError), patch.object(qa, 'rollout', side_effect=AssertionError), \
                         self.assertRaisesRegex(SafeFailure, 'not the QA release that was approved'):
                     self.main([operation, *self.files(work, record(**change))], {'SUPABASE_PROJECT_REF': PROJECT})

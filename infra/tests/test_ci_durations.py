@@ -1,11 +1,11 @@
 """CI parallelism must preserve complete mutation and actual-image gates."""
 import importlib.util
-import itertools
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 import yaml
 
@@ -19,21 +19,56 @@ def workflow(name):
 
 
 class WorkflowGateTests(unittest.TestCase):
+    shards = {f'mutations_{n}': str(n) for n in range(1, 5)}
+
     def test_required_gate_rejects_every_partial_result(self):
-        for name, gate, needs in (('infra.yml', 'infra', ('validation',)),):
-            with self.subTest(workflow=name):
-                job = workflow(name)['jobs'][gate]
-                self.assertEqual(job['if'], '${{ always() }}')
-                self.assertEqual(set(job['needs']), set(needs))
-                step = job['steps'][0]
-                self.assertEqual(step['env'], {'RESULTS': '${{ toJSON(needs) }}'})
-                outcomes = ('success', 'failure', 'cancelled', 'skipped')
-                for combo in itertools.product(outcomes, repeat=len(needs)):
-                    results = dict(zip(job['needs'], ({'result': value} for value in combo)))
-                    self.check_gate(step['run'], results, set(combo) == {'success'})
-                self.check_gate(step['run'], {}, False)
-                self.check_gate(step['run'], {needs[0]: {'result': 'failure'}}, False)
-                self.check_gate(step['run'], {key: {'result': 'success'} for key in (*job['needs'], 'extra')}, False)
+        job = workflow('infra.yml')['jobs']['infra']
+        self.assertEqual(job['if'], '${{ always() }}')
+        results = {key: {'result': 'success'} for key in ('validation', 'baseline')}
+        for key, number in self.shards.items():
+            results[key] = {'result': 'success', 'outputs': {'shard': number}}
+        self.assertCountEqual(job['needs'], results)
+        step, = job['steps']
+        self.assertEqual(step['env'], {'RESULTS': '${{ toJSON(needs) }}'})
+        command = step['run']
+        self.check_gate(command, results, True)
+        self.check_gate(command, {**results, 'extra': {'result': 'success'}}, False)
+        for key in results:
+            with self.subTest(job=key):
+                self.check_gate(command, {k: v for k, v in results.items() if k != key}, False)
+                for value in ('failure', 'cancelled', 'skipped'):
+                    self.check_gate(command, {**results, key: {**results[key], 'result': value}}, False)
+                if key in self.shards:
+                    for output in ({}, {'shard': '2' if key == 'mutations_1' else '1'}):
+                        self.check_gate(command, {**results, key: {'result': 'success', 'outputs': output}}, False)
+
+    def test_shard_commands_are_distinct_and_report_success_only_after_completion(self):
+        jobs = workflow('infra.yml')['jobs']
+        self.assertNotIn('needs', jobs['baseline'])
+        self.assertNotIn('needs', jobs['validation'])
+        baseline = jobs['baseline']['steps']
+        self.assertEqual(baseline[-1]['run'], 'python3 infra/tests/check_mutations.py --baseline-only')
+        for key, number in self.shards.items():
+            job = jobs[key]
+            self.assertEqual(job['needs'], 'baseline')
+            self.assertEqual(job['outputs'], {'shard': '${{ steps.regression.outputs.shard }}'})
+            self.assertEqual(job['steps'][:-1], baseline[:-1])
+            step = job['steps'][-1]
+            self.assertEqual(step['id'], 'regression')
+            self.assertEqual(step['shell'], 'bash')
+            # Exercise the workflow's actual shell expansion without running the suite recursively.
+            command = 'python3() { echo "$@"; return "$STATUS"; }\n' + step['run']
+            for status in (0, 1):
+                with self.subTest(key=key, status=status), tempfile.TemporaryDirectory() as work:
+                    output = Path(work) / 'outputs'
+                    run = subprocess.run(['bash', '-eo', 'pipefail', '-c', command], capture_output=True, text=True,
+                        env={**os.environ, 'GITHUB_JOB': key, 'GITHUB_OUTPUT': str(output), 'STATUS': str(status)})
+                    self.assertEqual(run.returncode, status, run.stderr)
+                    self.assertEqual(run.stdout.strip(), 'infra/tests/check_mutations.py --shard ' + number)
+                    if status:
+                        self.assertFalse(output.exists())
+                    else:
+                        self.assertEqual(output.read_text(), f'shard={number}\n')
 
     def test_infra_gate_is_complete_and_the_selfhost_route_is_retired(self):
         # The self-hosted Supabase route was retired (D-20261210-03): its
@@ -42,17 +77,20 @@ class WorkflowGateTests(unittest.TestCase):
                          {'ci.yml', 'deploy-production.yml', 'deploy-qa.yml', 'e2e.yml', 'infra.yml', 'integration.yml',
                           'rollback-qa.yml'})
         active = workflow('infra.yml')
-        self.assertEqual(set(active['jobs']), {'validation', 'infra'})
+        self.assertEqual(set(active['jobs']), {'validation', 'baseline', 'infra', *self.shards})
         for event in ('pull_request', 'push'):
             self.assertIn('infra/**', active['on'][event]['paths'])
             self.assertIn('.github/workflows/**', active['on'][event]['paths'])
         for job in active['jobs'].values():
             self.assertNotIn('continue-on-error', job)
+            for step in job['steps']:
+                self.assertNotIn('continue-on-error', step)
+                self.assertNotIn('if', step)
         validation = active['jobs']['validation']['steps']
         self.assertTrue(any(step.get('uses', '').startswith('hashicorp/setup-terraform@') for step in validation))
         commands = '\n'.join(step.get('run', '') for step in validation)
         self.assertNotIn('unittest discover -s infra/tests', commands)
-        self.assertEqual(commands.count('python3 infra/tests/check_mutations.py'), 1)
+        self.assertNotIn('check_mutations.py', commands)
         for command in (
                         'python3 infra/scripts/check_terraform_policy.py',
                         'terraform fmt -check -recursive infra/terraform',
@@ -60,10 +98,12 @@ class WorkflowGateTests(unittest.TestCase):
                         'terraform -chdir="infra/terraform/$root" init -backend=false -input=false -lockfile=readonly',
                         'terraform -chdir="infra/terraform/$root" validate -no-color',
                         'terraform -chdir="infra/terraform/$root" test -no-color',
+                        'python3 infra/tests/check_hosted_terraform.py',
                         'python3 infra/tests/check_runtime_terraform_mutations.py',
                         'python3 infra/tests/check_grant_mutations.py', 'python3 infra/tests/check_docker_context.py'):
             self.assertIn(command, commands)
         everything = '\n'.join(step.get('run', '') for job in active['jobs'].values() for step in job['steps'])
+        self.assertEqual(everything.count('python3 infra/tests/check_mutations.py'), 1 + len(self.shards))
         for retired in ('selfhost', 'ci_mutation_shard', 'replacement'):
             self.assertNotIn(retired, everything)
 

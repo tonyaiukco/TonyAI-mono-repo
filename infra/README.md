@@ -157,13 +157,12 @@ pnpm build
 pnpm test
 ```
 
-`check_mutations.py` runs a full infrastructure baseline once, then uses the
-relevant test module for each of its regression mutants, retaining a clean
-control in every disposable copy. This avoids repeatedly invoking unrelated
-loader mutations and subprocess fixtures. Progress includes the mutant name,
-test selector and control/mutant/total durations, flushed as each result arrives.
-Syntax failures, process failures and test errors are invalid evidence; a mutant
-must cause an assertion failure. The separate Terraform checks still run.
+`check_mutations.py` checks mail suppression, then runs the full infrastructure
+suite once. Each regression mutation runs a clean control and the changed code in
+a disposable copy. Both runs select the same test method or module. Only assertion
+failures count as detections. The [testing guide](../docs/development/testing.md)
+explains how to choose a selector and reproduce one of the four CI shards.
+Terraform and Docker checks run in parallel with the Python baseline.
 
 For a checkout already bound to a live backend, run offline init/validate/test
 in a disposable source copy with a separate local `TF_DATA_DIR` and
