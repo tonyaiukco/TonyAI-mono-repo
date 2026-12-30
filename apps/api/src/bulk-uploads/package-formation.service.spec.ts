@@ -103,6 +103,7 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
       return [...groups.values()].sort((x, y) => (`${x.subsidiaryId}|${x.locationId}` < `${y.subsidiaryId}|${y.locationId}` ? -1 : 1));
     }),
     count: vi.fn(async () => live().length),
+    findFirst: vi.fn(async ({ where }: { where: { subsidiaryId: { in: string[] } } }) => live().find((r) => where.subsidiaryId.in.includes(r.subsidiaryId)) ?? null),
   };
   const tx = {
     bulkRow,
@@ -115,6 +116,12 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
         for (const r of hit) Object.assign(r, { state: 'skipped', skipReason: 'outside_access' });
         return [{ rows: hit.length, quantity: hit.length ? String(hit.reduce((s, r) => s + Number(r.quantity), 0)) : null }];
       }
+      if (sql.includes("skip_reason = 'skipped_by_user'")) {
+        const [, subsidiaryId, locationId] = values as [string, string, string | null];
+        const hit = live().filter((r) => r.subsidiaryId === subsidiaryId && r.locationId === locationId);
+        for (const r of hit) Object.assign(r, { state: 'skipped', skipReason: 'skipped_by_user' });
+        return [{ rows: hit.length, quantity: hit.length ? String(hit.reduce((sum, r) => sum + Number(r.quantity), 0)) : null }];
+      }
       if (sql.includes('pg_try_advisory_xact_lock_shared')) { order.push('hierarchy'); return [{ held: options.treeBusy !== true }]; }
       if (sql.includes('FROM bulk_rows') && sql.includes('FOR UPDATE')) {
         const [, subsidiaryId, locationId] = values;
@@ -123,12 +130,6 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
           .map(({ id, fuel, usage, period_kind, year, month, quantity }) => ({ id, fuel, usage, period_kind, year, month, quantity }));
       }
       if (sql.includes('tonyai.fuel_batch_step')) order.push('declare');
-      if (sql.includes("skip_reason = 'skipped_by_user'")) {
-        const [, subsidiaryId, locationId] = values as [string, string, string | null];
-        const hit = live().filter((r) => r.subsidiaryId === subsidiaryId && r.locationId === locationId);
-        for (const r of hit) Object.assign(r, { state: 'skipped', skipReason: 'skipped_by_user' });
-        return [{ rows: hit.length, quantity: hit.length ? String(hit.reduce((sum, r) => sum + Number(r.quantity), 0)) : null }];
-      }
       return [];
     }),
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -148,6 +149,7 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
         order.push('package');
         return data;
       }),
+      findMany: vi.fn(async () => batches.map((b) => ({ id: b.id, subsidiaryId: b.subsidiaryId, locationId: b.locationId, status: b.status, submissionCount: b.submissionCount, category: b.category, createdBy: b.createdBy }))),
     },
   };
   const prisma = {
@@ -159,7 +161,6 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
     bulkRow,
     fuelBatch: {
       count: vi.fn(async () => batches.filter((b) => b.status === 'draft' && b.submissionCount === 0).length),
-      findMany: vi.fn(async () => batches.map((b) => ({ id: b.id, subsidiaryId: b.subsidiaryId, locationId: b.locationId, status: b.status, submissionCount: b.submissionCount, category: b.category, createdBy: b.createdBy }))),
     },
     $queryRaw: vi.fn(async () => []),
     $executeRaw: vi.fn(async () => 1),
@@ -461,7 +462,7 @@ describe('an upload continued under a company below its authority root (LP4-10, 
   });
 
   it.each([
-    ['still below the root: refused, its rows staged for a step there', [R, A, B], [], 'staged', null, ['bulk_upload_outside_selected_company']],
+    ['still below the root: the step is refused, its rows staged for one there', [R, A, B], [], 'staged', null, 'bulk_upload_outside_selected_company'],
     ['outside the root as well: skipped', [R, B], [], 'skipped', 'outside_access', []],
     ['and back before the skip: its rows wait', [R, A, B], [A], 'staged', null, ['access_changed']],
   ] as const)('a company moved out while its package is formed, %s', async (_label, root, selected, state, skipReason, codes) => {
@@ -470,19 +471,22 @@ describe('an upload continued under a company below its authority root (LP4-10, 
       ...upload,
       refuse: () => { reached = new Set(root); authorised = new Set(selected); return new ResourceNotFoundError('subsidiary_not_found'); },
     });
-    // At the skip A is in the selected branch again, or outside it.
-    vi.mocked(lockedReader).mockImplementationOnce(async (_tx, user) => ({ ...user, accessibleSubsidiaryIds: [...selected] }));
-    const out = await h.service.formPackages(inA, UPLOAD);
-    expect(out.refused.map((r) => r.code)).toEqual(codes);
+    // At the package A is still in the selected branch; at the skip it is there again, or outside it.
+    vi.mocked(lockedReader).mockImplementationOnce(async (_tx, user) => user)
+      .mockImplementationOnce(async (_tx, user) => ({ ...user, accessibleSubsidiaryIds: [...selected] }));
+    const out = await h.service.formPackages(inA, UPLOAD).then((r) => r.refused.map((g) => g.code), (error: unknown) => errorCodeOf(error));
+    expect(out).toEqual(codes);
     expect(h.rows[0]).toMatchObject({ state, skipReason });
     expect(h.batches).toHaveLength(0);
   });
 
   it('the root assignment withdrawn, or the read failed, while a package is formed: the step is refused and nothing is skipped', async () => {
     const down = new Error('pool timeout');
-    for (const error of [new ForbiddenException(), down]) {
+    // Before the package is formed, and before its rows are skipped.
+    for (const [error, atSkip] of [[new ForbiddenException(), false], [new ForbiddenException(), true], [down, true]] as const) {
       under([R, A, B]);
       const h = harness([diesel(A)], { ...upload, refuse: () => new ResourceNotFoundError('subsidiary_not_found') });
+      if (atSkip) vi.mocked(lockedReader).mockImplementationOnce(async (_tx, user) => user);
       vi.mocked(lockedReader).mockRejectedValueOnce(error);
       await expect(h.service.formPackages(inA, UPLOAD)).rejects.toBe(error);
       expect([h.rows[0]!.state, h.batches.length]).toEqual(['staged', 0]);

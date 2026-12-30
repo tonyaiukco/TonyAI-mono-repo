@@ -164,7 +164,7 @@ import {
 } from "@tonyai/shared-types";
 import { endingSessionHere } from "./session-watch";
 import { SELECT_COMPANY_PATH, isSelectCompanyPath } from "./select-company-view";
-import { answersSelection, membershipKeyFor, organisationIdFor, sameSelection, useReportingContextStore } from "./store";
+import { answersSelection, membershipKeyFor, organisationIdFor, sameSelection, useReportingContextStore, type SelectedMembership } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
 import type { BulkChoicesRequest, BulkMappingUpdate, BulkSendRequest, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
 
@@ -177,11 +177,13 @@ const BASE_URL =
 /**
  * The session's bearer token, and the selected membership as
  * `X-TonyAI-Membership` (phase3 design D3) when this session's user selected
- * one — never another person's selection left in the tab.
+ * one — never another person's selection left in the tab. With `by`, only
+ * while that person is the one signed in: the request is theirs or nobody's.
  */
-async function authHeaders(): Promise<Record<string, string>> {
+async function authHeaders(by?: string): Promise<Record<string, string>> {
   const supabase = getSupabaseBrowserClient();
   const { data } = await supabase.auth.getSession();
+  if (by !== undefined && data.session?.user?.id !== by) throw new ApiError("The session that asked for this has ended.", 401);
   const token = data.session?.access_token;
   if (!token) return {};
   const selected = useReportingContextStore.getState().membership;
@@ -387,6 +389,8 @@ function toCompanyPicker(): void {
 
 const isUnknownSelection = (code: ApiErrorCode | undefined) => code === "subsidiary_not_found" || code === "organisation_not_found";
 let confirmingSelection = false;
+/** The selection a request was refused under while a confirmation was out. */
+let refusedMeanwhile: SelectedMembership | null = null;
 
 /**
  * A request refused as an unknown company or organisation: the one it asked
@@ -394,23 +398,34 @@ let confirmingSelection = false;
  * it names nothing but the selection — and drops a lost one (`readAccount`),
  * on which the gate opens the picker from any screen. A selection that stands
  * changes nothing, so a screen is not read again. One read at a time, however
- * many calls fail; the refusal itself stays the caller's.
+ * many calls fail; the refusal itself stays the caller's. A refusal that comes
+ * while one is out may be later than what that read saw, so it is confirmed
+ * once more afterwards, if the selection is still the one it was refused under.
  */
 function confirmSelection(): void {
   const { membership } = useReportingContextStore.getState();
-  if (confirmingSelection || typeof window === "undefined" || !membership || (membership.key === null && !membership.organisationId)) return;
+  if (typeof window === "undefined" || !membership || (membership.key === null && !membership.organisationId)) return;
+  if (confirmingSelection) {
+    refusedMeanwhile = membership;
+    return;
+  }
   confirmingSelection = true;
   void readAccount()
     .catch(() => undefined)
-    .finally(() => { confirmingSelection = false; });
+    .finally(() => {
+      confirmingSelection = false;
+      const refused = refusedMeanwhile;
+      refusedMeanwhile = null;
+      if (refused && sameSelection(refused, useReportingContextStore.getState().membership)) confirmSelection();
+    });
 }
 
 const sessionUserId = async () => (await getSupabaseBrowserClient().auth.getSession()).data.session?.user?.id;
 const readMe = () => accountFetch("/me");
 
 /** An account answer, asked with the inherited companies this web can open and lose safely. */
-function accountFetch(path: string, options: RequestInit = {}): Promise<AuthUser> {
-  return apiFetch<AuthUser>(path, { ...options, headers: { [INHERITED_COMPANIES_HEADER]: "true" } }, { accountRead: true });
+function accountFetch(path: string, options: RequestInit = {}, by?: string): Promise<AuthUser> {
+  return apiFetch<AuthUser>(path, { ...options, headers: { [INHERITED_COMPANIES_HEADER]: "true" } }, { accountRead: true, by });
 }
 
 /**
@@ -422,9 +437,12 @@ function accountFetch(path: string, options: RequestInit = {}): Promise<AuthUser
  * itself is gone, both. An answer read for a selection, or a session, that was
  * replaced meanwhile is read again: it would show, and could select, the
  * previous company. Each further read follows such a change, never a failure.
+ *
+ * `write` is a change answered with the account. It is made again only when it
+ * was refused with the selection and `mayRepeat` still holds.
  */
-async function readAccount(request: () => Promise<AuthUser> = readMe): Promise<AuthUser> {
-  for (let read = request; ;) {
+async function readAccount(write?: { send: () => Promise<AuthUser>; mayRepeat: () => boolean }): Promise<AuthUser> {
+  for (let read = write?.send ?? readMe; ;) {
     const askedBy = await sessionUserId();
     const asked = useReportingContextStore.getState().membership;
     let me: AuthUser;
@@ -441,6 +459,13 @@ async function readAccount(request: () => Promise<AuthUser> = readMe): Promise<A
         // current companies are then listed.
         store.dropMembership(userId, error.code === "subsidiary_not_found" ? organisationId : undefined);
       }
+      if (askedBy !== await sessionUserId()) {
+        // A refused change was the previous person's: the one signed in now neither repeats nor answers it.
+        if (write && read === write.send) throw error;
+        read = readMe;
+      } else if (write && read === write.send && !write.mayRepeat()) {
+        read = readMe;
+      }
       continue;
     }
     const stillAskedBy = await sessionUserId();
@@ -454,10 +479,22 @@ async function readAccount(request: () => Promise<AuthUser> = readMe): Promise<A
   }
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}, refusal: { accountRead?: boolean } = {}): Promise<T> {
+let preferenceWrites = 0;
+
+/** Saves the caller's own preferences: as the person who asked, and never over a choice they made since. */
+async function savePreferences(body: UpdatePreferencesRequest): Promise<AuthUser> {
+  const turn = ++preferenceWrites;
+  const by = await sessionUserId();
+  return readAccount({
+    send: () => accountFetch("/me/preferences", { method: "PATCH", body: JSON.stringify(body) }, by),
+    mayRepeat: () => turn === preferenceWrites,
+  });
+}
+
+async function apiFetch<T>(path: string, options: RequestInit = {}, { by, ...refusal }: { accountRead?: boolean; by?: string } = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(await authHeaders()),
+    ...(await authHeaders(by)),
     ...((options.headers as Record<string, string>) ?? {}),
   };
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
@@ -759,8 +796,7 @@ export const api = {
   /** `GET /me`, for the selection the tab holds (`readAccount`). */
   me: (): Promise<AuthUser> => readAccount(),
   /** The caller's own preferences (today the UI language); answers the updated user. */
-  updateMyPreferences: (body: UpdatePreferencesRequest) =>
-    readAccount(() => accountFetch("/me/preferences", { method: "PATCH", body: JSON.stringify(body) })),
+  updateMyPreferences: savePreferences,
 
   // --- Users and invitations (LP4-01; a masterkey for the organisation, a
   // super_admin for the standard users of its own companies) ---

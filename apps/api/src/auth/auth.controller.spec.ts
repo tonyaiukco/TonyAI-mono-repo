@@ -17,7 +17,8 @@ function prismaFor(
 ) {
   const rows = data.rows ?? [];
   const companies = data.companies ?? rows.map((r) => r.subsidiary);
-  return {
+  const client: Record<string, any> = {
+    $transaction: vi.fn(async (read: (tx: unknown) => Promise<unknown>, _options?: { isolationLevel?: string }) => read(client)),
     // The authority snapshot: the tree with the caller's rows, in one read.
     $queryRaw: vi.fn(async () => authorityRows(companies, rows.map((r) => ({ kind: r.kind, role: r.role, subsidiaryId: r.subsidiary.id })))),
     reviewedNotice: { findMany: vi.fn(async () => []) },
@@ -38,6 +39,7 @@ function prismaFor(
         : [])),
     },
   };
+  return client;
 }
 
 describe('POST /me/password-set (pre-g5-security-hardening)', () => {

@@ -109,20 +109,19 @@ export class AuthController {
    */
   private async memberships(user: RequestUser, accountRole: UserRole, inherited: boolean): Promise<MembershipDTO[]> {
     if (!user.organisationId) return [];
-    const companies = await this.prisma.subsidiary.findMany({
-      where: { organisationId: user.organisationId },
-      select: { ...AUTHORITY_NODE_SELECT, tradingName: true, legalName: true, logo: { select: { subsidiaryId: true } } },
-      orderBy: { legalName: 'asc' },
-    });
+    const { organisationId } = user;
     const organisationWide = can(accountRole, 'scope.organisation');
-    // The rows and the tree they are judged on, in one snapshot; the names are the read's above.
-    const { nodes: tree, access: rows } = organisationWide
-      ? { nodes: companies, access: [] } : await readAuthoritySnapshot(this.prisma, user.id, user.organisationId);
-    const placed = new Map(tree.map((n) => [n.id, n]));
-    const nodes = companies.flatMap((c) => {
-      const at = placed.get(c.id);
-      return at ? [{ ...c, ...at }] : [];
-    });
+    // The names, the tree and the rows are of one moment: a company renamed as
+    // it moves into the branch is never shown under the name it had outside it
+    // (Codex review round 2, F17).
+    const { nodes, rows } = await this.prisma.$transaction(async (tx) => ({
+      nodes: await tx.subsidiary.findMany({
+        where: { organisationId },
+        select: { ...AUTHORITY_NODE_SELECT, tradingName: true, legalName: true, logo: { select: { subsidiaryId: true } } },
+        orderBy: { legalName: 'asc' },
+      }),
+      rows: organisationWide ? [] : (await readAuthoritySnapshot(tx, user.id, organisationId, { companies: 'held' })).access,
+    }), { isolationLevel: 'RepeatableRead', maxWait: 5_000 });
     const selected = membershipKey(user.membership);
     const offered = offeredCompanies(nodes, accountRole, rows).filter(({ node, authorityRootId }) =>
       inherited || authorityRootId === null || authorityRootId === node.id || node.id === selected);

@@ -176,6 +176,37 @@ test('a refresh in a company that has left the branch leads to the picker, and n
   await page.waitForURL((url) => url.pathname === '/subsidiaries');
 });
 
+test('a company marked inactive is still selected and takes entry; a retired one does neither (D-20261230-07)', async ({ page, request }) => {
+  const name = `E2E Test Co Inherited S ${run}`;
+  const id = await addCompany(request, name, SUB.energy);
+  const admin = bearer(await getAccessToken(request, ADMIN_EMAIL));
+  await login(page, APPROVER_EMAIL, { membership: SUB.energy });
+
+  /** Whether the selection screen, then Data Entry with TonyAI Energy selected, offer the company. */
+  const offered = async () => {
+    await openSelection(page);
+    await expect(tile(page, SUB.energy)).toBeEnabled();
+    const selectable = await tile(page, id).count();
+    await tile(page, SUB.energy).click();
+    await page.waitForURL((url) => url.pathname === '/subsidiaries');
+    await page.goto('/data-entry');
+    const field = page.locator('div.space-y-2', { has: page.getByText('Subsidiary', { exact: true }) });
+    await field.getByRole('combobox').click();
+    await expect(page.getByRole('option', { name: 'TonyAI Energy (TR)', exact: true })).toBeVisible();
+    const entry = await page.getByRole('option').filter({ hasText: name }).count();
+    await page.keyboard.press('Escape');
+    return [selectable, entry];
+  };
+
+  const inactive = await request.patch(`${API_BASE}/subsidiaries/${id}`, { headers: admin, data: { reportingStatus: 'inactive' } });
+  expect(inactive.status(), await inactive.text()).toBe(200);
+  expect(await offered()).toEqual([1, 1]);
+
+  const retired = await request.post(`${API_BASE}/company-tree/retire`, { headers: admin, data: { target: { kind: 'company', id } } });
+  expect(retired.status(), await retired.text()).toBe(200);
+  expect(await offered()).toEqual([0, 0]);
+});
+
 test('in Turkish and by keyboard alone; masterkey and auditor see the new company too', async ({ page, request }) => {
   const below = await addCompany(request, `E2E Test Co Inherited T ${run}`, SUB.energy);
   for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL]) {

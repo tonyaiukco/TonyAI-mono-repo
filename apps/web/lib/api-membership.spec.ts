@@ -8,10 +8,14 @@ import { INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, ORGANISATION_HEADER } fr
  * longer recognises is dropped and the account read again.
  */
 
-const session = vi.hoisted(() => ({ userId: 'user-a' }));
+/** `then`: another person's session from the n-th read of it on. */
+const session = vi.hoisted(() => ({ userId: 'user-a', then: null as { reads: number; userId: string } | null }));
 vi.mock('./supabase', () => ({
   getSupabaseBrowserClient: () => ({
-    auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: session.userId } } } }) },
+    auth: { getSession: async () => {
+      if (session.then && (session.then.reads -= 1) <= 0) session.userId = session.then.userId;
+      return { data: { session: { access_token: `token-of-${session.userId}`, user: { id: session.userId } } } };
+    } },
   }),
 }));
 
@@ -34,6 +38,7 @@ afterEach(() => {
   vi.clearAllMocks();
   fetchMock.mockReset();
   session.userId = 'user-a';
+  session.then = null;
   store().clear();
 });
 
@@ -42,7 +47,7 @@ describe('authHeaders names the selected membership', () => {
     store().selectMembership('user-a', 'central_reporter');
     fetchMock.mockImplementation(async () => answer({ id: 'me' }));
     await api.me();
-    expect(sent(0)).toMatchObject({ Authorization: 'Bearer fixture-token', [MEMBERSHIP_HEADER]: 'central_reporter' });
+    expect(sent(0)).toMatchObject({ Authorization: 'Bearer token-of-user-a', [MEMBERSHIP_HEADER]: 'central_reporter' });
   });
 
   it('nothing when none is selected, or the selection is another person\'s', async () => {
@@ -189,6 +194,67 @@ describe('an account answer is the one of the selection the tab holds when it ar
     ]);
   });
 
+  describe('a language change refused late as an unknown company (Codex review round 2, F20)', () => {
+    const gone = () => answer({ statusCode: 404, code: 'subsidiary_not_found', message: 'Not found' }, 404);
+    const saved = () => fetchMock.mock.calls.filter(([, init]) => init.method === 'PATCH').map(([, init]) => [
+      init.headers[MEMBERSHIP_HEADER] ?? null, JSON.parse(init.body).language,
+    ]);
+
+    it.each([
+      ['another person signed in and chose a company', () => { store().clear(); session.userId = 'user-b'; store().selectMembership('user-b', 'company-q', 'org'); }],
+      ['the person signed out', () => { store().clear(); session.userId = undefined as unknown as string; }],
+      ['another person signed in as the retry was made', () => { queueMicrotask(() => { session.userId = 'user-b'; }); }],
+    ] as const)('%s: it is not sent again', async (_what, meanwhile) => {
+      store().selectMembership('user-a', 'company-a', 'org');
+      fetchMock.mockImplementationOnce(async () => { meanwhile(); return gone(); }).mockImplementation(async () => answer({ id: session.userId, selectedMembership: 'company-q' }));
+      const kept = () => (store().membership?.userId === 'user-b' ? store().membership : null);
+      await expect(api.updateMyPreferences({ language: 'tr' })).rejects.toBeInstanceOf(ApiError);
+      expect(saved()).toEqual([['company-a', 'tr']]);
+      if (_what.startsWith('another person signed in and')) expect(kept()).toEqual({ userId: 'user-b', key: 'company-q', organisationId: 'org' });
+    });
+
+    it('another person signs in at any point: no change goes out in their name', async () => {
+      for (let reads = 2; reads <= 8; reads += 1) {
+        fetchMock.mockReset();
+        store().clear();
+        session.userId = 'user-a';
+        store().selectMembership('user-a', 'company-a', 'org');
+        session.then = { reads, userId: 'user-b' };
+        const inName: string[] = [];
+        fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+          if (init.method === 'PATCH') inName.push((init.headers as Record<string, string>).Authorization!);
+          return init.method === 'PATCH' && inName.length === 1 ? gone() : answer({ id: session.userId, selectedMembership: null });
+        });
+        await api.updateMyPreferences({ language: 'tr' }).catch(() => undefined);
+        session.then = null;
+        expect(inName.filter((bearer) => bearer !== 'Bearer token-of-user-a'), `from read ${reads}`).toEqual([]);
+      }
+    });
+
+    it('the person\'s newer choice is not overwritten by the older one', async () => {
+      store().selectMembership('user-a', 'company-a', 'org');
+      let release!: (late: Response) => void;
+      fetchMock
+        .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }))
+        .mockImplementation(async () => answer({ ...at(store().membership?.key ?? null), language: 'en' }));
+      const older = api.updateMyPreferences({ language: 'tr' });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      store().selectMembership('user-a', 'company-b', 'org');
+      await api.updateMyPreferences({ language: 'en' });
+      release(gone());
+      await expect(older).resolves.toMatchObject({ language: 'en', selectedMembership: 'company-b' });
+      expect(saved()).toEqual([['company-a', 'tr'], ['company-b', 'en']]);
+    });
+
+    it('the person\'s own company was lost: saved once more, with none selected', async () => {
+      store().selectMembership('user-a', 'company-a', 'org');
+      fetchMock.mockImplementationOnce(async () => gone()).mockImplementation(async () => answer(at(null)));
+      await api.updateMyPreferences({ language: 'tr' });
+      expect(saved()).toEqual([['company-a', 'tr'], [null, 'tr']]);
+      expect(store().membership?.dropped).toBe(true);
+    });
+  });
+
   it('a late failure is the caller\'s and drops nothing of the company chosen since', async () => {
     store().selectMembership('user-a', 'company-a', 'org');
     fetchMock.mockImplementationOnce(async () => {
@@ -248,6 +314,43 @@ describe('a screen\'s request refused as an unknown company (Codex review, F11)'
     await expect(api.listSubsidiaries()).rejects.toMatchObject({ code: 'subsidiary_not_found' });
     await settled(1);
     expect(store().membership).toBe(before);
+  });
+
+  it('the selection is lost after a confirmation began: the later refusal is confirmed too, once (Codex review round 2, F22)', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    let release!: (late: Response) => void;
+    const first = new Promise<Response>((resolve) => { release = resolve; });
+    let lost = false;
+    let reads = 0;
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (!String(url).endsWith('/me')) return gone();
+      reads += 1;
+      // The first confirmation: judged while B stood, answered last.
+      if (reads === 1) return first;
+      const key = (init.headers as Record<string, string>)[MEMBERSHIP_HEADER];
+      return key && lost ? gone() : answer({ id: 'user-a', selectedMembership: key ?? null });
+    });
+    await expect(api.listSubsidiaries()).rejects.toMatchObject({ code: 'subsidiary_not_found' });
+    await vi.waitFor(() => expect(reads).toBe(1));
+    lost = true;
+    // Any number of them, while the first is out: one read at a time.
+    await Promise.allSettled([api.listSubsidiaries(), api.listSubsidiaries(), api.listSubsidiaries()]);
+    expect(reads).toBe(1);
+    release(answer({ id: 'user-a', selectedMembership: 'company-b' }));
+    // The refused confirmation and the account with none selected.
+    await settled(3);
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org', dropped: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reads).toBe(3);
+  });
+
+  it('a screen that keeps being refused for its own target confirms once more, and no further', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    fetchMock.mockImplementation(async (url: string) => (String(url).endsWith('/me') ? answer({ id: 'user-a', selectedMembership: 'company-b' }) : gone()));
+    await Promise.allSettled(Array.from({ length: 5 }, () => api.listSubsidiaries()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(paths().filter((p) => p === '/me').length).toBeLessThanOrEqual(2);
+    expect(store().membership).toMatchObject({ key: 'company-b' });
   });
 
   it('nothing is read when nothing was selected', async () => {

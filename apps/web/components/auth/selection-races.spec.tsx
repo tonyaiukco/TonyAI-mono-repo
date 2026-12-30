@@ -2,11 +2,11 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
+import { CENTRAL_REPORTER_MEMBERSHIP, MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SelectCompanyPage from '@/app/select-company/page';
 import { api } from '@/lib/api';
-import { MEMBERSHIP_STORAGE_KEY, useAuthStore, useReportingContextStore } from '@/lib/store';
+import { MEMBERSHIP_STORAGE_KEY, forgetOnSessionChange, useAuthStore, useReportingContextStore } from '@/lib/store';
 import type { AuthUser, MembershipDTO } from '@/lib/types';
 import { MESSAGES } from '@/messages';
 import { OnboardingGate } from './onboarding-gate';
@@ -25,10 +25,11 @@ const showError = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/i18n/hooks', () => ({ useStableErrorToast: () => showError }));
 // jsdom has no full navigation: crossing organisations opens through the router too.
 vi.mock('@/lib/select-company-view', async (load) => ({ ...(await load<typeof import('@/lib/select-company-view')>()), crossesOrganisation: () => false }));
+const session = vi.hoisted(() => ({ userId: 'u' }));
 vi.mock('@/lib/supabase', () => ({
   getSupabaseBrowserClient: () => ({
     auth: {
-      getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: 'u' } } } }),
+      getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: session.userId } } } }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => undefined } } }),
     },
   }),
@@ -53,7 +54,7 @@ function account(organisation: string | null, key: string | null): Response {
   const stored = memberships.filter((m) => m.authorityRootId === m.key);
   const selected = key ?? (stored.length === 1 ? stored[0]!.key : null);
   return json({
-    id: 'u', role: 'super_admin', organisationId: at, selectedOrganisationId: at, memberships, selectedMembership: selected, accessibleSubsidiaryIds: selected ? [selected] : [],
+    id: session.userId, role: 'super_admin', organisationId: at, selectedOrganisationId: at, memberships, selectedMembership: selected, accessibleSubsidiaryIds: selected ? [selected] : [],
     organisations: names.map((organisationId) => ({ organisationId, legalName: `Org ${organisationId.toUpperCase()}`, tradingName: null, role: 'super_admin', selected: organisationId === at })),
   } as unknown as AuthUser);
 }
@@ -115,6 +116,7 @@ beforeEach(() => {
   held = { x: [company('a', 'a'), company('b', 'a'), company('c', 'a')], y: [company('y1', 'y1')] };
   asked.length = 0;
   hold = null;
+  session.userId = 'u';
   useAuthStore.setState({ user: null, loaded: false });
   useReportingContextStore.getState().selectMembership('u', 'b', 'x');
   mount();
@@ -180,6 +182,65 @@ describe('an organisation lost while a choice is read is not brought back', () =
     expect(showError).toHaveBeenCalledTimes(1);
     expect(stored()).toEqual({ userId: 'u', key: null, dropped: true });
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('the company worked in is chosen again and is lost, the account read after it fails: it stays lost, also after a reload (Codex review round 2, F19)', async () => {
+    await load('/select-company');
+    held.x = held.x!.filter((m) => m.key !== 'b');
+    const release = holdNext();
+    await press(at('membership-tile-b'));
+    hold = Promise.resolve(failure());
+    await release();
+    expect(showError).toHaveBeenCalledTimes(1);
+    const lost = { userId: 'u', key: null, organisationId: 'x', dropped: true };
+    expect(stored()).toEqual(lost);
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    await reload('/review');
+    expect(router.replace.mock.calls).toEqual([['/select-company']]);
+    expect(stored()).toEqual(lost);
+    await load('/select-company');
+    await press(at('membership-tile-c'));
+    expect(stored()).toEqual({ userId: 'u', key: 'c', organisationId: 'x' });
+  });
+
+  it('another organisation\'s only membership has the same key and is lost: the one worked in comes back', async () => {
+    const central = { ...company(CENTRAL_REPORTER_MEMBERSHIP, 'x'), kind: 'central_reporter', subsidiaryId: null, role: 'standard_user', authorityRootId: null } as MembershipDTO;
+    held = { x: [central], y: [central] };
+    useReportingContextStore.getState().selectMembership('u', central.key, 'x');
+    await load('/select-company');
+    const releaseAccount = holdNext();
+    await press(organisation('Org Y'));
+    const releaseOnly = holdNext();
+    await releaseAccount(account('y', null));
+    expect(stored()).toEqual({ userId: 'u', key: central.key, organisationId: 'y' });
+    held = { x: [central], y: [] };
+    hold = Promise.resolve(failure());
+    await releaseOnly();
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual({ userId: 'u', key: central.key, organisationId: 'x' });
+    expect(message()).toBeNull();
+  });
+
+  it('another person signs in while a company opens: nothing is said to be lost for them', async () => {
+    await load('/select-company');
+    const release = holdNext();
+    await press(at('membership-tile-c'));
+    session.userId = 'v';
+    forgetOnSessionChange('SIGNED_IN', 'v');
+    await release();
+    expect(stored()?.dropped).toBeUndefined();
+    expect(message()).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('another company is chosen and is lost, the account read after it fails: the company worked in stays', async () => {
+    await load('/select-company');
+    held.x = held.x!.filter((m) => m.key !== 'c');
+    const release = holdNext();
+    await press(at('membership-tile-c'));
+    hold = Promise.resolve(failure());
+    await release();
+    expect(stored()).toEqual({ userId: 'u', key: 'b', organisationId: 'x' });
   });
 
   it('it is lost between its account and its only company\'s: the picker names neither', async () => {

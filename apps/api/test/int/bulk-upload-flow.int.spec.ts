@@ -1566,6 +1566,209 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
     }
   }, 120_000);
 
+  /** A second company below B, so that a file may hold two packages of one selection. */
+  const addE = async () => {
+    const { id } = await owner.subsidiary.create({ data: {
+      organisationId: tenant.organisationId, parentId: companies.B.id, nodeType: 'child_company', legalName: 'Example Haulage South', tradingName: 'Example Haulage South', geographyCode: 'TR',
+    }, select: { id: true } });
+    await declareEntryCategories(owner, { ...tenant, subsidiaryId: id, otherSubsidiaryId: id }, [2025], ['Mobile Combustion']);
+    return { id, name: 'Example Haulage South' };
+  };
+  const holdRowsOf = (id: string, subsidiaryId: string) => (tx: Pick<PrismaService, '$queryRaw'>) =>
+    tx.$queryRaw`SELECT 1 FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND subsidiary_id = ${subsidiaryId}::uuid FOR UPDATE`;
+
+  it.each(['after', 'before'] as const)('two packages, the company formed %s the other moving to the sibling before anything is written: 409, and nothing of the file is formed (Codex F14)', async (moved) => {
+    const { B, C, D } = companies;
+    const E = await addE();
+    const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5)], [D.id, E.id]);
+    // The step takes the companies in id order: it waits at the first.
+    const [first, second] = [D.id, E.id].sort();
+    const mover = moved === 'after' ? second! : first!;
+    const before = await kept(id);
+    const answer = await duringWait(holdRowsOf(id, first!), () => call(B.id, 'POST', `${id}/packages`), () => move(mover, C.id));
+    expect(told(answer), answer.text).toEqual(OUTSIDE);
+    expect(await kept(id)).toEqual(before);
+    expect(await owner.activityRecord.count({ where: { subsidiaryId: { in: [D.id, E.id] } } })).toBe(0);
+    expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(2);
+  }, 120_000);
+
+  it('a company that left the root is not skipped by a step in which another moves to the sibling (Codex F14)', async () => {
+    const { B, C, D } = companies;
+    const E = await addE();
+    const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5)], [D.id, E.id]);
+    const [first, second] = [D.id, E.id].sort();
+    await move(first!, await elsewhere());
+    const before = await kept(id);
+    // The skip waits at the person's row, past the step's first reading.
+    const answer = await duringWait((tx) => tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${reviewer.id}::uuid FOR UPDATE`,
+      () => call(B.id, 'POST', `${id}/packages`), () => move(second!, C.id));
+    expect(told(answer), answer.text).toEqual(OUTSIDE);
+    expect(await kept(id)).toEqual(before);
+  }, 120_000);
+
+  it('a company that moves to the sibling once a package is formed: that package stands, the rest is reported and waits', async () => {
+    const { B, C, D } = companies;
+    const E = await addE();
+    const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5)], [D.id, E.id]);
+    const [first, second] = [D.id, E.id].sort();
+    const formed = ok(await duringWait(holdRowsOf(id, second!), () => call(B.id, 'POST', `${id}/packages`), () => move(second!, C.id)));
+    expect([formed.formed, formed.packages.map((p: any) => p.subsidiaryId), formed.stagedRows]).toEqual([1, [first], 1]);
+    expect(formed.refused).toEqual([expect.objectContaining({ subsidiaryId: second, code: 'bulk_upload_outside_selected_company' })]);
+    expect(told(await call(B.id, 'POST', `${id}/packages`))).toEqual(OUTSIDE);
+    expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
+  }, 120_000);
+
+  it.each([['values', 'intake'], ['values', 'draft'], ['preview', 'intake'], ['preview', 'draft']] as const)('%s of an %s, waiting while one of two companies leaves the root, answers the file as it is judged now (Codex F15)', async (step, state) => {
+    const { B, D } = companies;
+    const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line(D.name, '34 ABC 102', 4)]);
+    if (state === 'draft') ok(await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const outside = await elsewhere();
+    const answer = ok(await duringWait(holdUpload(id), () => call(B.id, 'POST', `${id}/${step}`, { columns: COLUMNS }), () => move(D.id, outside)));
+    const now = ok(await call(B.id, 'POST', `${id}/${step}`, { columns: COLUMNS }));
+    expect(answer).toEqual(now);
+    if (step === 'values') {
+      expect(answer.eligibility).toMatchObject({ rows: 1 });
+      expect(answer.entities.map((e: any) => e.subsidiaryId)).not.toContain(D.id);
+      expect(answer.pricing.companies.map((c: any) => c.subsidiaryId)).toEqual([B.id]);
+    } else expect([answer.rowsToSend, answer.packages.map((p: any) => p.subsidiaryId)]).toEqual([1, [B.id]]);
+    expect((await kept(id)).batch.state).toBe('draft');
+  }, 120_000);
+
+  it.each(['values', 'preview'] as const)('%s of a draft, waiting while a company of the file moves to the sibling, is refused as an intake\'s is (Codex F15)', async (step) => {
+    const { B, C, D } = companies;
+    const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line(D.name, '34 ABC 102', 4)]);
+    ok(await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const before = await kept(id);
+    expect(before.batch.state).toBe('draft');
+    expect(told(await duringWait(holdUpload(id), () => call(B.id, 'POST', `${id}/${step}`, { columns: COLUMNS }), () => move(D.id, C.id)))).toEqual(OUTSIDE);
+    expect(await kept(id)).toEqual(before);
+  }, 120_000);
+
+  it.each([['values', 'discarded'], ['values', 'sent'], ['preview', 'discarded'], ['preview', 'sent']] as const)('%s of a draft that is %s while the step waits is refused, not answered from the file read before (review of F15)', async (step, state) => {
+    const id = await upload(companies.B.id, [line(companies.B.name, '34 ABC 101', 3)]);
+    ok(await call(companies.B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const meanwhile = (tx: Pick<PrismaService, '$queryRaw'>) => tx.$queryRaw`
+      UPDATE import_batches SET state = ${state}, storage_path = CASE WHEN ${state} = 'sent' THEN storage_path END WHERE id = ${id}::uuid RETURNING id`;
+    const answer = await duringWait(meanwhile, () => call(companies.B.id, 'POST', `${id}/${step}`, { columns: COLUMNS }), async () => undefined);
+    expect(told(answer)).toEqual([409, 'bulk_upload_not_draft']);
+    expect((await kept(id)).batch.state).toBe(state);
+  }, 120_000);
+
+  it.each(['the company moves to the sibling and is packaged under the root', 'the assignment is withdrawn', 'the role is lowered'] as const)('formation answers the packages the caller may read when it answers: %s meanwhile (Codex F16)', async (change) => {
+    const { B, C, D } = companies;
+    const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4)], [D.id]);
+    // Another replica, stopped between its last entity (refused) and its answer.
+    const replica = connect(2);
+    let stopped = false;
+    const pausing = new Proxy(replica, { get(target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (key !== '$transaction' || stopped) return typeof value === 'function' ? value.bind(target) : value;
+      return async (...args: unknown[]) => {
+        try {
+          return await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        } finally {
+          if (!stopped) {
+            stopped = true;
+            if (change === 'the assignment is withdrawn') await withdraw();
+            else {
+              if (change !== 'the role is lowered') await move(D.id, C.id);
+              expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
+              if (change === 'the role is lowered') await owner.userSubsidiaryAccess.updateMany({ where: { userId: reviewer.id, subsidiaryId: T }, data: { role: 'standard_user', categories: [MC] } });
+            }
+          }
+        }
+      };
+    } });
+    const refusing = { previewCreate: async () => { throw new Error('not now'); } } as unknown as ActivityRecordsService;
+    const inB: RequestUser = { ...reviewer, accessibleSubsidiaryIds: [B.id, D.id], membership: { kind: 'company', subsidiaryId: B.id, authorityRootId: T } };
+    try {
+      const answer = await new BulkPackageFormationService(pausing, new AuditService(replica), refusing).formPackages(inB, id)
+        .then((result) => result.packages.map((p) => p.subsidiaryId), (error: { getStatus?: () => number }) => error.getStatus?.());
+      expect(stopped).toBe(true);
+      expect(answer).toEqual(change === 'the company moves to the sibling and is packaged under the root' ? [] : 403);
+    } finally {
+      await replica.$disconnect();
+    }
+  }, 120_000);
+
+  it.each(['a name\'s answer', 'the file\'s company', 'a location as a name\'s answer', 'a location as the file\'s company'] as const)('a retired sibling given as %s is the root\'s to skip, not the narrower company\'s; one outside the root is skipped as before (Codex F21)', async (given) => {
+    const { B, C } = companies;
+    const yard = await owner.location.create({ data: { subsidiaryId: C.id, name: 'Example Yard', geographyCode: 'TR' }, select: { id: true } });
+    const forFile = given.endsWith('the file\'s company');
+    const { entity: _entity, ...withoutEntity } = COLUMNS;
+    const target = given.startsWith('a location') ? yard.id : C.id;
+    const body = (entityKey: string) => (forFile
+      ? { columns: withoutEntity, fileValues: { entity: { entityKey } } }
+      : { columns: COLUMNS, answers: { entities: [{ key: foldCompanyName('Example Unknown'), answer: 'entity', entityKey }] } });
+    const id = await upload(T, [line(B.name, '34 ABC 101', 3), line('Example Unknown', '34 ABC 102', 4)]);
+    ok(await call(T, 'POST', `${id}/values`, body(target)));
+    const { previewToken } = ok(await call(T, 'POST', `${id}/preview`, body(target)));
+    ok(await http.call(tenant.users.masterkey.id, 'POST', '/company-tree/retire', { target: { kind: 'company', id: C.id } }));
+    const before = await kept(id);
+    for (const [step, extra] of [['values', {}], ['preview', {}], ['send', { previewToken }]] as const) {
+      expect([step, ...told(await call(B.id, 'POST', `${id}/${step}`, { ...body(target), ...extra }))]).toEqual([step, ...OUTSIDE]);
+    }
+    expect(await kept(id)).toEqual(before);
+    // An id outside the root says nothing of itself: a company of the
+    // organisation, another's and none at all are answered alike.
+    const foreign = await createTenant();
+    others.push(foreign);
+    const answers: unknown[] = [];
+    for (const key of [S, depot, foreign.subsidiaryId, randomUUID()]) {
+      const answer = await call(B.id, 'POST', `${id}/preview`, body(key));
+      answers.push(answer.status === 200 || answer.status === 201 ? answer.json.byReason : told(answer));
+    }
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+    expect(answers[0]).not.toEqual(OUTSIDE);
+  }, 120_000);
+
+  it.each(['release', 'skip'] as const)('a %s beside a formation of the same rows, stored in another order than their ids, waits and never deadlocks', async (step) => {
+    const { B, D } = companies;
+    const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4)], [D.id]);
+    const [low, high] = [randomUUID(), randomUUID()].sort();
+    // The higher id is stored first.
+    for (const [rowId, number] of [[high, 1001], [low, 1002]] as const) {
+      await owner.$executeRaw`
+        INSERT INTO bulk_rows (id, organisation_id, import_batch_id, category, uploaded_by, row_number, subsidiary_id, location_id, state, period_kind, year, month, quantity, fields, dedupe_digest, created_at, updated_at)
+        SELECT ${rowId}::uuid, organisation_id, import_batch_id, category, uploaded_by, ${number}::int, subsidiary_id, location_id, state, period_kind, year, month, quantity, fields,
+               encode(sha256(${rowId}::bytea), 'hex'), created_at, updated_at FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND row_number < 1000`;
+    }
+    await owner.bulkRow.deleteMany({ where: { importBatchId: id, rowNumber: { lt: 1000 } } });
+    if (step === 'skip') await move(D.id, await elsewhere());
+    const inB: RequestUser = { ...reviewer, accessibleSubsidiaryIds: step === 'skip' ? [B.id] : [B.id, D.id], membership: { kind: 'company', subsidiaryId: B.id, authorityRootId: T } };
+    const replicas = [connect(2), connect(2)] as const;
+    const holder = connectOwner(1);
+    let held = false;
+    // The rows as formation locks them (`formGroup`), then as the other step does.
+    const forming = replicas[0].$transaction(async (tx) => {
+      await vi.waitFor(() => expect(held).toBe(true), { timeout: 10_000, interval: 10 });
+      return (await tx.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND state = 'staged' AND subsidiary_id = ${D.id}::uuid ORDER BY id FOR UPDATE`).length;
+    }, { timeout: 30_000 }).catch((error: Error) => error.message);
+    let other: Promise<unknown> | undefined;
+    const waiting = async (count: number) => vi.waitFor(async () => {
+      const [{ n }] = await owner.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query ILIKE '%bulk_rows%'`;
+      expect(n).toBe(count);
+    }, { timeout: 10_000, interval: 20 });
+    try {
+      await holder.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM bulk_rows WHERE id = ${low}::uuid FOR UPDATE`;
+        held = true;
+        await waiting(1);
+        const service = new BulkPackageFormationService(replicas[1], new AuditService(replicas[1]), {} as ActivityRecordsService);
+        other = (step === 'release' ? service.releaseStaged(inB, id, { subsidiaryId: D.id, locationId: null }).then((r) => r.released.rows)
+          : service.formPackages(inB, id).then((r) => r.outsideAccess.rows)).catch((error: Error) => error.message);
+        await waiting(2);
+      }, { timeout: 30_000 });
+      expect([await forming, await other]).toEqual([2, 2]);
+      expect(await states(id)).toEqual(Array(2).fill([D.id, 'skipped', step === 'release' ? 'skipped_by_user' : 'outside_access']));
+    } finally {
+      await Promise.allSettled([forming, other]);
+      await Promise.all([holder, ...replicas].map((client) => client.$disconnect()));
+    }
+  }, 120_000);
+
   it.each([
     ['leaves the selected company and stays below the root: its rows stay staged for a covering selection', 'C'],
     ['leaves the root: its rows are skipped for good', 'S'],
@@ -1600,15 +1803,15 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
     } finally {
       await holder.$disconnect();
     }
-    const formed = ok(await pending!);
-    expect(formed.formed).toBe(0);
+    const formed = await pending!;
     expect(await owner.fuelBatch.count({ where: { importBatchId: id } })).toBe(0);
     if (to === 'C') {
-      expect(formed.refused).toEqual([expect.objectContaining({ subsidiaryId: D.id, code: 'bulk_upload_outside_selected_company' })]);
+      expect(told(formed)).toEqual(OUTSIDE);
       expect(await states(id)).toEqual([[D.id, 'staged', null]]);
       expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
       expect(await states(id)).toEqual([[D.id, 'packaged', null]]);
     } else {
+      expect(ok(formed)).toMatchObject({ formed: 0, outsideAccess: { rows: 1 } });
       expect(await states(id)).toEqual([[D.id, 'skipped', 'outside_access']]);
     }
   }, 120_000);

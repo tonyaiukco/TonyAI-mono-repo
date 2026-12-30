@@ -5,7 +5,7 @@ import { lockHierarchy } from '../auth/company-branch';
 import { standingMembership } from '../auth/organisation-membership';
 import type { PrismaService } from '../prisma/prisma.service';
 
-export type ReaderClient = Pick<PrismaService, 'profile' | 'subsidiary' | 'userSubsidiaryAccess' | 'organisationMembership' | '$queryRaw'>;
+export type ReaderClient = Pick<PrismaService, 'profile' | 'subsidiary' | 'organisationMembership' | '$queryRaw'>;
 
 /**
  * The caller re-read after a long step (a file read, an apply, a formation):

@@ -399,13 +399,13 @@ export function actorStub<T extends { role?: unknown; organisationId?: unknown; 
  */
 export function authorityRows(
   nodes: readonly { id: string; parentId?: string | null; nodeType?: unknown; control?: unknown; retiredAt?: Date | null }[],
-  access: readonly { subsidiaryId: string; kind: string; role: string; categories?: readonly string[] }[],
+  access: readonly { subsidiaryId: string; kind: string; role: string; categories?: readonly string[]; reported?: readonly string[] }[],
 ) {
   return nodes.flatMap(({ id, parentId = null, nodeType = 'company', control = 'controlled', retiredAt = null }) => {
     const node = { id, parentId, nodeType, control, retiredAt };
     const held = access.filter((a) => a.subsidiaryId === id);
     return held.length
-      ? held.map((a) => ({ ...node, kind: a.kind as string | null, role: a.role as string | null, categories: [...(a.categories ?? [])] as string[] | null }))
-      : [{ ...node, kind: null, role: null, categories: null }];
+      ? held.map((a) => ({ ...node, kind: a.kind as string | null, role: a.role as string | null, categories: [...(a.categories ?? [])] as string[] | null, reported: [...(a.reported ?? [])] as string[] | null }))
+      : [{ ...node, kind: null, role: null, categories: null, reported: null }];
   });
 }

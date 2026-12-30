@@ -158,7 +158,6 @@ function fakePrisma(db: Db) {
         return p ? { organisationId: p.organisationId, role: p.role, acceptedAt: new Date('2026-01-01'), removedAt: null, organisation: { offboardedAt: null } } : null;
       }),
     },
-    userSubsidiaryAccess: { findMany: vi.fn(async () => []) },
     fuelDedupeKey: {
       findUnique: vi.fn(async ({ where }: Row) => db.dedupeKeys.find((k) => k.organisationId === where.organisationId) ?? null),
       createMany: vi.fn(async ({ data }: Row) => {
@@ -849,7 +848,6 @@ describe('preview and send (9.4)', () => {
   it('previews without writing anything', async () => {
     const draft = await service.create(masterkey, csv([JAN, FEB_A, FEB_B, 'Delta;34 ABC 105;Motorin;7;18.01.2025']), { category: MC });
     const writes = [
-      prisma.$transaction,
       prisma.$executeRaw,
       prisma.importBatch.create,
       prisma.importBatch.update,

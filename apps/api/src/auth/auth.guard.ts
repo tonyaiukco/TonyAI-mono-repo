@@ -238,7 +238,7 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * pointing at another tenant's subsidiary grants nothing.
  */
 export async function readAccess(
-  prisma: Pick<PrismaService, 'subsidiary' | 'userSubsidiaryAccess' | '$queryRaw'>,
+  prisma: Pick<PrismaService, 'subsidiary' | '$queryRaw'>,
   profile: { id: string; organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] },
   selection: string | null | undefined,
   options: { allowUnselected?: boolean } = {},
@@ -288,15 +288,15 @@ export async function readAccess(
 
   if (!can(profile.role, 'scope.granted')) return none(profile.role); // a role this build does not know gets nothing
 
-  // A super-admin assignment is a scope over the tree: its rows and the tree
-  // are read again together, and the rows of the profile's own read not used.
-  const tree = profile.subsidiaryAccess.some((a) => a.role === 'super_admin' && a.kind !== 'central_reporter')
-    ? await readAuthoritySnapshot(prisma, profile.id, profile.organisationId) : null;
-  const ids = tree ? [] : [...new Set(profile.subsidiaryAccess.map((a) => a.subsidiaryId))];
-  const sameOrg = ids.length
-    ? new Set((await prisma.subsidiary.findMany({ where: { id: { in: ids }, organisationId: profile.organisationId }, select: { id: true } })).map((s) => s.id))
-    : new Set<string>();
-  const rows: AccessRow[] = tree ? tree.access : profile.subsidiaryAccess.filter((a) => sameOrg.has(a.subsidiaryId));
+  // The person's rows are read again, in one statement with everything they are
+  // judged by — the tree, the central reporters' categories — and the profile's
+  // own read says only whether there are any, and whether one is a super
+  // admin's, whose scope is a branch of the tree.
+  const { nodes, access: rows } = profile.subsidiaryAccess.length === 0
+    ? { nodes: [], access: [] }
+    : await readAuthoritySnapshot(prisma, profile.id, profile.organisationId, {
+        companies: profile.subsidiaryAccess.some((a) => a.role === 'super_admin' && a.kind !== 'central_reporter') ? 'all' : 'held',
+      });
   const companyRows = rows.filter((a) => !isGrantKind(a.kind) || a.kind === 'assigned');
   const grantRows = rows.filter((a) => a.kind === 'central_reporter');
   const keys = [...companyRows.map((a) => a.subsidiaryId), ...(grantRows.length ? [CENTRAL_REPORTER_MEMBERSHIP] : [])];
@@ -327,32 +327,28 @@ export async function readAccess(
 
   if (!UUID_SHAPE.test(key)) throw new ResourceNotFoundError('subsidiary_not_found');
   const row = companyRows.find((a) => a.subsidiaryId === key);
-  if (!row && tree) {
-    const inherited = companyAuthorities(tree.nodes, companyRows).get(key);
+  if (!row) {
+    const inherited = companyAuthorities(nodes, companyRows).get(key);
     if (!inherited) throw new ResourceNotFoundError('subsidiary_not_found');
     return {
       ...none(inherited.role),
-      accessibleSubsidiaryIds: branchOf(tree.nodes, key),
+      accessibleSubsidiaryIds: branchOf(nodes, key),
       grantKinds: { [inherited.rootId]: 'assigned' },
       membership: { kind: 'company', subsidiaryId: key, authorityRootId: inherited.rootId },
     };
   }
-  if (!row || !isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
+  if (!isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
   const access: ResolvedAccess = {
     ...none(row.role),
-    accessibleSubsidiaryIds: row.role === 'super_admin' && tree ? branchOf(tree.nodes, row.subsidiaryId) : [row.subsidiaryId],
+    accessibleSubsidiaryIds: row.role === 'super_admin' ? branchOf(nodes, row.subsidiaryId) : [row.subsidiaryId],
     grantKinds: { [row.subsidiaryId]: 'assigned' },
     membership: { kind: 'company', subsidiaryId: row.subsidiaryId, authorityRootId: row.subsidiaryId },
   };
   if (can(row.role, 'scope.categories')) {
     // A category a central reporter enters for this company is closed for its
     // own standard users (design D7): masked here, never edited on the row, so
-    // narrowing the grant reopens it by itself.
-    const reported = await prisma.userSubsidiaryAccess.findMany({
-      where: { subsidiaryId: row.subsidiaryId, organisationId: profile.organisationId, kind: 'central_reporter' },
-      select: { categories: true },
-    });
-    const closedSet = new Set(reported.flatMap((g) => g.categories));
+    // narrowing the grant reopens it by itself. Of the same moment as the tick.
+    const closedSet = new Set(row.reported);
     const ticked = (row.categories ?? []).filter(isCategory);
     access.categoryGrants = { [row.subsidiaryId]: ticked.filter((c) => !closedSet.has(c)) };
     const closed = ticked.filter((c) => closedSet.has(c));

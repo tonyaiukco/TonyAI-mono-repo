@@ -19,9 +19,11 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, UserRole } from '@tonyai/db';
 import { INHERITED_COMPANIES_HEADER, holdsRecords } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthController } from '../../src/auth/auth.controller';
 import { membershipProfile, readAccess } from '../../src/auth/auth.guard';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { readAuthoritySnapshot } from '../../src/auth/company-authority';
+import type { PreferencesService } from '../../src/auth/preferences.service';
 import { errorCodeOf } from '../../src/common/api-error';
 import { tenantAdminLockKey } from '../../src/auth/access-admin.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
@@ -159,6 +161,34 @@ const meOf = (userId: string, selected?: string) =>
   http.call(userId, 'GET', '/me', undefined, selected, undefined, { [INHERITED_COMPANIES_HEADER]: 'true' });
 const companiesOf = (me: any): string[] => me.memberships.map((t: any) => t.subsidiaryId);
 
+/**
+ * `runtime`, with `between` run once after its `after`-th read (0: before the
+ * first), inside a transaction or not: what another session commits between
+ * any two reads of one request.
+ */
+function pausing(runtime: PrismaService, after: number, between: () => Promise<void>) {
+  const reads = ['findUnique', 'findMany', '$queryRaw'];
+  let done = 0;
+  const step = (run: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
+    if (after === 0 && done === 0) await between();
+    const out = await run(...args);
+    done += 1;
+    if (done === after) await between();
+    return out;
+  };
+  const wrap = (target: object): object => new Proxy(target, {
+    get(object, key) {
+      const value = Reflect.get(object, key) as unknown;
+      if (key === '$transaction' && typeof value === 'function') {
+        return (work: (tx: object) => Promise<unknown>, options?: object) => value.call(object, (tx: object) => work(wrap(tx)), options);
+      }
+      if (typeof value === 'function') return reads.includes(String(key)) ? step(value.bind(object)) : value.bind(object);
+      return value !== null && typeof value === 'object' && typeof key === 'string' && !key.startsWith('_') ? wrap(value) : value;
+    },
+  });
+  return { client: wrap(runtime) as PrismaService, reads: () => done };
+}
+
 describe('GET /me and the selected company', () => {
   it('offers the current branch, follows a company added, moved and closed, and names the authority root', async () => {
     const me = ok(await meOf(admin.id));
@@ -188,7 +218,7 @@ describe('GET /me and the selected company', () => {
     expect(companiesOf(ok(asking)).sort()).toEqual([A, B, C, D].sort());
   });
 
-  it('the selection, the active record-holding companies of the group tree and Data Entry\'s companies are one set', async () => {
+  it('the selection and the record-holding companies of the tree and of the register that are not retired are one set', async () => {
     const add = async (parentId: string, name: string, data: object) =>
       (await owner.subsidiary.create({ data: { organisationId: tenant.organisationId, parentId, nodeType: 'child_company', legalName: name, tradingName: name, geographyCode: 'TR', ...data }, select: { id: true } })).id;
     const { id: holding } = await owner.subsidiary.findFirstOrThrow({ where: { organisationId: tenant.organisationId, nodeType: 'holding' }, select: { id: true } });
@@ -210,17 +240,18 @@ describe('GET /me and the selected company', () => {
       const tree = ok(await read(user, selected, '/company-tree')).nodes
         .filter((n: any) => n.kind === 'company' && n.active && scope.has(n.id) && holdsRecords({ nodeType: n.nodeType, control: controls.get(n.id)! }))
         .map((n: any) => n.id).sort();
-      // What Data Entry's company list keeps of the register (`entryCompanies`).
+      // The register Data Entry reads; its own filter is `entryNodes(entryCompanies(…))`, covered in the web and in e2e/inherited-company.spec.ts.
       const entry = ok(await read(user, selected, '/subsidiaries')).filter((s: any) => holdsRecords(s) && s.retiredAt === null).map((s: any) => s.id).sort();
       expect(offered).toEqual([...expected].sort());
       expect(tree).toEqual(offered);
       expect(entry).toEqual(offered);
     }
     // D-20261230-07: a company marked inactive but not retired shows as
-    // inactive in the tree and is still offered.
+    // inactive in the tree, and is still offered and answered for entry.
     await owner.subsidiary.update({ where: { id: C }, data: { reportingStatus: 'inactive' } });
     expect(ok(await read(top.id, holding, '/company-tree')).nodes.find((n: any) => n.id === C).active).toBe(false);
     expect(companiesOf(ok(await meOf(top.id)))).toContain(C);
+    expect(ok(await read(top.id, holding, '/subsidiaries')).find((s: any) => s.id === C)).toMatchObject({ reportingStatus: 'inactive', retiredAt: null });
     const all = companiesOf(ok(await meOf(top.id)));
     for (const id of [group, associate, retired, tenant.organisationId]) expect(all).not.toContain(id);
   });
@@ -251,31 +282,11 @@ describe('GET /me and the selected company', () => {
     const reset = async () => { await move(Y, outside); await move(B, A); };
     const change = async () => { await move(B, outside); await move(Y, B); };
     const runtime = connect(1);
-    const reads = ['findUnique', 'findMany', '$queryRaw'];
-    /** The runtime client, `between` run once after its `after`-th read (0: before the first). */
-    const pausing = (after: number, between: () => Promise<void>) => {
-      let done = 0;
-      const step = (run: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
-        if (after === 0 && done === 0) await between();
-        const out = await run(...args);
-        done += 1;
-        if (done === after) await between();
-        return out;
-      };
-      const wrap = (target: object): object => new Proxy(target, {
-        get(object, key) {
-          const value = Reflect.get(object, key) as unknown;
-          if (typeof value === 'function') return reads.includes(String(key)) ? step(value.bind(object)) : value.bind(object);
-          return value !== null && typeof value === 'object' && typeof key === 'string' && !key.startsWith('_') ? wrap(value) : value;
-        },
-      });
-      return { client: wrap(runtime) as PrismaService, reads: () => done };
-    };
     const judge = async (after: number, between: () => Promise<void>) => {
       const profile = await owner.profile.findUniqueOrThrow({
         where: { id: admin.id }, select: { id: true, role: true, subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true, organisationId: true } } },
       });
-      const paused = pausing(after, between);
+      const paused = pausing(runtime, after, between);
       const access = await readAccess(paused.client, membershipProfile(profile, { organisationId: tenant.organisationId, role: 'super_admin' }), B, { allowUnselected: false })
         .then((a) => [...a.accessibleSubsidiaryIds].sort(), (e: unknown) => errorCodeOf(e));
       return { access, reads: paused.reads() };
@@ -313,6 +324,79 @@ describe('GET /me and the selected company', () => {
       await owner.organisationMembership.update({ where: member, data: { removedAt: now } });
       expect(await owner.userSubsidiaryAccess.count({ where: { userId: admin.id } })).toBe(1);
       expect(await held(), 'removed').toEqual([]);
+    } finally {
+      await runtime.$disconnect();
+    }
+  });
+
+  /**
+   * Codex review round 2, F17: Y is renamed and moved under A in one step. Its
+   * former name was never readable from A, so no answer of `GET /me` holds it —
+   * nor when the person is then assigned to the company Y was below before.
+   */
+  it.each(['moved in', 'moved in before the person is assigned to its former parent'] as const)('never shows a company under the name it had outside the branch: %s', async (kind) => {
+    const former = { userId_subsidiaryId_kind: { userId: admin.id, subsidiaryId: outside, kind: 'assigned' } };
+    const FORMER = 'Former name outside A';
+    const Y = await child(outside, FORMER);
+    const runtime = connect(2);
+    const answer = async (after: number) => {
+      const paused = pausing(runtime, after, async () => {
+        await owner.subsidiary.update({ where: { id: Y }, data: { legalName: 'Name under A', tradingName: 'Name under A', parentId: A } });
+        if (kind !== 'moved in') await owner.userSubsidiaryAccess.create({ data: { userId: admin.id, organisationId: tenant.organisationId, subsidiaryId: outside, role: 'super_admin' } });
+      });
+      const me = await new AuthController(paused.client, {} as PreferencesService)
+        .me({ ...admin, membership: { kind: 'company', subsidiaryId: A, authorityRootId: A } }, 'true');
+      return { reads: paused.reads(), names: me.memberships.map((m) => m.shortName) };
+    };
+    try {
+      const { reads, names } = await answer(-1);
+      expect(names).toHaveLength(4);
+      for (let after = 0; after <= reads; after += 1) {
+        expect((await answer(after)).names, `paused after read ${after}`).not.toContain(FORMER);
+        await owner.subsidiary.update({ where: { id: Y }, data: { legalName: FORMER, tradingName: FORMER, parentId: outside } });
+        if (kind !== 'moved in') await owner.userSubsidiaryAccess.delete({ where: former });
+      }
+    } finally {
+      await runtime.$disconnect();
+    }
+  });
+
+  /**
+   * Codex review round 2, F18: Electricity is ticked on the person's row and
+   * entered by a central reporter, so it is closed for them. The tick is
+   * withdrawn, and then the grant. At no moment did they read it.
+   */
+  it.each(['a standard user', 'a standard user who is a super admin elsewhere'] as const)('%s never reads a category by a tick and a central grant of different moments', async (kind) => {
+    const person = await addMember(owner, tenant, UserRole.standard_user, { grants: [B], categories: ['Electricity', 'Water'] });
+    if (kind !== 'a standard user') {
+      await owner.userSubsidiaryAccess.create({ data: { userId: person.id, organisationId: tenant.organisationId, subsidiaryId: outside, role: 'super_admin' } });
+    }
+    const central = await addMember(owner, tenant, UserRole.standard_user);
+    const grant = { userId_subsidiaryId_kind: { userId: central.id, subsidiaryId: B, kind: 'central_reporter' } };
+    await owner.userSubsidiaryAccess.create({ data: {
+      userId: central.id, organisationId: tenant.organisationId, subsidiaryId: B, kind: 'central_reporter', role: 'standard_user', categories: ['Electricity'],
+    } });
+    const row = { userId_subsidiaryId_kind: { userId: person.id, subsidiaryId: B, kind: 'assigned' } };
+    const runtime = connect(1);
+    const judge = async (after: number) => {
+      const profile = await owner.profile.findUniqueOrThrow({
+        where: { id: person.id }, select: { id: true, role: true, subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true, organisationId: true } } },
+      });
+      const paused = pausing(runtime, after, async () => {
+        await owner.userSubsidiaryAccess.update({ where: row, data: { categories: ['Water'] } });
+        await owner.userSubsidiaryAccess.update({ where: grant, data: { categories: ['Business Travel'] } });
+      });
+      const access = await readAccess(paused.client, membershipProfile(profile, { organisationId: tenant.organisationId, role: 'standard_user' }), B, { allowUnselected: false });
+      return { reads: paused.reads(), open: access.categoryGrants?.[B], closed: access.closedCategories };
+    };
+    try {
+      const { reads, open, closed } = await judge(-1);
+      expect([open, closed]).toEqual([['Water'], { [B]: ['Electricity'] }]);
+      for (let after = 0; after <= reads; after += 1) {
+        expect((await judge(after)).open, `paused after read ${after}`).toEqual(['Water']);
+        await owner.userSubsidiaryAccess.update({ where: row, data: { categories: ['Electricity', 'Water'] } });
+        await owner.userSubsidiaryAccess.update({ where: grant, data: { categories: ['Electricity'] } });
+      }
     } finally {
       await runtime.$disconnect();
     }

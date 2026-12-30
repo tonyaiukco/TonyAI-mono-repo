@@ -23,7 +23,7 @@ import {
   type MembershipTile,
   type OrganisationGroup,
 } from "@/lib/select-company-view";
-import { isCurrentOrganisationGeneration, membershipDroppedFor, membershipKeyFor, organisationGeneration, useAuthStore, useReportingContextStore } from "@/lib/store";
+import { isCurrentOrganisationGeneration, membershipDroppedFor, membershipKeyFor, organisationGeneration, useAuthStore, useReportingContextStore, type SelectedMembership } from "@/lib/store";
 import type { AuthUser, SelectorTarget } from "@/lib/types";
 import { useSignOut } from "@/lib/use-sign-out";
 import { cn } from "@/lib/utils";
@@ -168,6 +168,16 @@ export default function SelectCompanyPage() {
     else router.replace(destination);
   }
 
+  /** Back to the selection a failed choice replaced — unless it was chosen again and is itself what was found gone. */
+  function undoChoice(previous: SelectedMembership | null, chosen: string | undefined) {
+    const store = useReportingContextStore.getState();
+    const now = store.membership;
+    // A central reporter's key is the same in every organisation.
+    if (now?.dropped && chosen !== undefined && previous?.key === chosen
+      && (!previous.organisationId || previous.organisationId === now.organisationId)) return;
+    store.restoreMembership(previous);
+  }
+
   async function choose(tile: MembershipTile) {
     if (!account || opening) return;
     setOpening(tile.key);
@@ -180,6 +190,12 @@ export default function SelectCompanyPage() {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
       const me = await api.me();
+      if (me.id !== account.id) {
+        // Another person signed in meanwhile: nothing here was theirs.
+        setUser(me);
+        setOpening(null);
+        return;
+      }
       if (selectionDropped(tile.key, me)) {
         store.dropMembership(me.id, me.selectedOrganisationId ?? undefined);
         setUser(me);
@@ -191,7 +207,7 @@ export default function SelectCompanyPage() {
     } catch (e) {
       // The account on screen is still the previous selection's — unless the
       // session or the organisation went meanwhile, which nothing brings back.
-      if (isCurrentOrganisationGeneration(generation)) store.restoreMembership(previous);
+      if (isCurrentOrganisationGeneration(generation)) undoChoice(previous, tile.key);
       showError(e);
       setOpening(null);
     }
@@ -204,6 +220,7 @@ export default function SelectCompanyPage() {
     const previous = store.membership;
     store.selectOrganisation(account.id, group.organisationId);
     const generation = organisationGeneration();
+    let only: ReturnType<typeof membershipAfterOrganisation> = null;
     try {
       const me = await api.me();
       setUser(me);
@@ -218,7 +235,7 @@ export default function SelectCompanyPage() {
         window.location.assign("/onboarding");
         return;
       }
-      const only = membershipAfterOrganisation(me);
+      only = membershipAfterOrganisation(me);
       if (!only) {
         // Its companies are on screen now: the person chooses one.
         setOpening(null);
@@ -237,7 +254,7 @@ export default function SelectCompanyPage() {
     } catch (e) {
       if (isCurrentOrganisationGeneration(generation)) {
         // Back to the selection and the account the choice started from.
-        store.restoreMembership(previous);
+        undoChoice(previous, only?.key);
         useAuthStore.setState({ user: account, loaded: true });
       }
       showError(e);

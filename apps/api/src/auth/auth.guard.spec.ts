@@ -36,8 +36,6 @@ function createPrismaMock() {
     consent: { findMany: vi.fn().mockResolvedValue([]) },
     profile,
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
-    // The grant rows at a company a standard user's categories are masked by (design D7).
-    userSubsidiaryAccess: { findMany: vi.fn().mockResolvedValue([]) },
     // phase3-round2-foundation: the person's active memberships — by default the
     // home membership the profile just read mirrors (its organisation and role),
     // none when it has no organisation or that organisation was offboarded.
@@ -177,7 +175,7 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     expect((await run(B)).accessibleSubsidiaryIds).toEqual([B]);
     expect(await run(leaf)).toMatchObject({ accessibleSubsidiaryIds: [leaf], role: 'standard_user' });
     // One statement each, for the person in the selected organisation; the tree is read nowhere else.
-    expect(prisma.$queryRaw.mock.calls.map(([, ...values]) => values)).toEqual(Array(4).fill(['user-1', 'org-1', 'org-1']));
+    expect(prisma.$queryRaw.mock.calls.map(([, ...values]) => values)).toEqual(Array(4).fill(['user-1', 'org-1', 'org-1', true]));
     expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
   });
 
@@ -336,11 +334,10 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
   it("masks a category a central reporter enters for the company from its standard user, and lists it as closed (design D7)", async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Mobile Combustion'] }]));
     organisation([A]);
-    prisma.userSubsidiaryAccess.findMany.mockResolvedValue([{ categories: ['Mobile Combustion', 'Water'] }]);
+    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [
+      { subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: ['Electricity', 'Mobile Combustion'], reported: ['Mobile Combustion', 'Water'] },
+    ]) as never);
     const user = await run();
-    expect(prisma.userSubsidiaryAccess.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { subsidiaryId: A, organisationId: 'org-1', kind: 'central_reporter' },
-    }));
     expect(user.categoryGrants).toEqual({ [A]: ['Electricity'] });
     expect(user.closedCategories).toEqual({ [A]: ['Mobile Combustion'] });
   });
@@ -348,9 +345,10 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
   it('a super_admin is never masked', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
     organisation([A]);
-    prisma.userSubsidiaryAccess.findMany.mockResolvedValue([{ categories: ['Mobile Combustion'] }]);
+    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [
+      { subsidiaryId: A, kind: 'assigned', role: 'super_admin', categories: ['Mobile Combustion'], reported: ['Mobile Combustion'] },
+    ]) as never);
     expect(await run()).toMatchObject({ role: 'super_admin', closedCategories: {} });
-    expect(prisma.userSubsidiaryAccess.findMany).not.toHaveBeenCalled();
   });
 
   it.each([

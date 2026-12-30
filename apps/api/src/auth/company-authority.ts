@@ -29,24 +29,35 @@ export interface AccessRole {
 /** An organisation's tree and one person's access rows in it, as ONE statement read them. */
 export interface AuthoritySnapshot {
   nodes: AuthorityNode[];
-  access: (AccessRole & { role: UserRole; categories: string[] })[];
+  /** `reported`: the categories a central reporter enters for the company, on a standard user's own row there. */
+  access: (AccessRole & { role: UserRole; categories: string[]; reported: string[] })[];
 }
 
 /**
  * The person's access rows and the company tree together. In one statement, so
  * in one snapshot: read apart, a company that leaves an assigned branch and
  * takes in another between the reads would open companies the person never had
- * (Codex review, F5). No access row is answered once the person, the
- * membership or the organisation no longer stands.
+ * (Codex review, F5). A standard user's ticks and the central reporter grants
+ * that close them are of that one moment too: a tick withdrawn before a grant
+ * was narrowed never opened the category (round 2, F18). No access row is
+ * answered once the person, the membership or the organisation no longer stands.
+ *
+ * `companies: 'held'` answers the companies of the person's rows alone, for a
+ * person with no super-admin assignment: nothing is inherited, no branch read.
  */
 export async function readAuthoritySnapshot(
   db: Pick<PrismaService, '$queryRaw'>,
   userId: string,
   organisationId: string,
+  { companies = 'all' }: { companies?: 'all' | 'held' } = {},
 ): Promise<AuthoritySnapshot> {
-  const rows = await db.$queryRaw<(AuthorityNode & { kind: string | null; role: UserRole | null; categories: string[] | null })[]>`
+  const rows = await db.$queryRaw<(AuthorityNode & { kind: string | null; role: UserRole | null; categories: string[] | null; reported: string[] | null })[]>`
     SELECT s.id, s.parent_id AS "parentId", s.node_type::text AS "nodeType", s.control::text AS control, s.retired_at AS "retiredAt",
-           held.kind, held.role, held.categories
+           held.kind, held.role, held.categories,
+           CASE WHEN held.role = 'standard_user' AND held.kind <> 'central_reporter' THEN ARRAY(
+             SELECT DISTINCT unnest(g.categories) FROM user_subsidiary_access g
+              WHERE g.subsidiary_id = s.id AND g.organisation_id = s.organisation_id AND g.kind = 'central_reporter' ORDER BY 1
+           ) END AS reported
       FROM subsidiaries s
       LEFT JOIN (
         SELECT a.subsidiary_id, a.kind, a.role::text AS role, a.categories
@@ -57,14 +68,14 @@ export async function readAuthoritySnapshot(
          WHERE a.user_id = ${userId}::uuid AND a.organisation_id = ${organisationId}::uuid
            AND m.accepted_at IS NOT NULL AND m.removed_at IS NULL AND p.disabled_at IS NULL AND o.offboarded_at IS NULL
       ) held ON held.subsidiary_id = s.id
-     WHERE s.organisation_id = ${organisationId}::uuid
+     WHERE s.organisation_id = ${organisationId}::uuid AND (${companies === 'all'} OR held.kind IS NOT NULL)
      ORDER BY s.id, held.kind`;
   const nodes = new Map<string, AuthorityNode>();
   const access: AuthoritySnapshot['access'] = [];
-  for (const { kind, role, categories, ...node } of rows) {
+  for (const { kind, role, categories, reported, ...node } of rows) {
     // A person may hold a company role and a grant row for one company.
     if (!nodes.has(node.id)) nodes.set(node.id, node);
-    if (kind !== null && role !== null) access.push({ subsidiaryId: node.id, kind, role, categories: categories ?? [] });
+    if (kind !== null && role !== null) access.push({ subsidiaryId: node.id, kind, role, categories: categories ?? [], reported: reported ?? [] });
   }
   return { nodes: [...nodes.values()], access };
 }
