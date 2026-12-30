@@ -146,6 +146,15 @@ describe('switching organisation (phase3-round2 task 3.1)', () => {
     useAuthStore.getState().setUser(current);
     useAuthStore.getState().setUser(late);
     expect(useAuthStore.getState().user).toBe(current);
+    // Within one organisation: an answer read under A never replaces B's, whatever it lists.
+    store().selectMembership('user-a', 'company-b', 'org-b');
+    const atB = { id: 'user-a', selectedOrganisationId: 'org-b', selectedMembership: 'company-b' } as never;
+    useAuthStore.getState().setUser(atB);
+    for (const selectedMembership of ['company-a', null]) {
+      useAuthStore.getState().setUser({ id: 'user-a', selectedOrganisationId: 'org-b', selectedMembership, memberships: [{ key: 'company-a' }, { key: 'company-b' }] } as never);
+    }
+    expect(useAuthStore.getState().user).toBe(atB);
+    store().selectOrganisation('user-a', 'org-b');
     // An answer from before Round 2, or with no organisation selected, is taken as it is.
     expect(answersSelection({ id: 'user-a' }, store().membership)).toBe(true);
     expect(answersSelection(late, null)).toBe(true);

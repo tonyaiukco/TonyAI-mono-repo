@@ -99,12 +99,12 @@ export default function SelectCompanyPage() {
     read.account.then(
       me => {
         if (!active || me.id !== accountId) return;
-        setUser(me);
         // Unless a tile was chosen while it was read.
         const store = useReportingContextStore.getState();
         if (selectionDropped(read.selected, me) && membershipKeyFor(store.membership, me.id) === read.selected) {
           store.dropMembership(me.id, me.selectedOrganisationId ?? undefined);
         }
+        setUser(me);
       },
       () => undefined, // reported with the preferences, which wait for it
     );
@@ -175,20 +175,23 @@ export default function SelectCompanyPage() {
     const organisationId = account.selectedOrganisationId ?? undefined;
     const previous = store.membership;
     store.selectMembership(account.id, tile.key, organisationId);
+    const generation = organisationGeneration();
     try {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
       const me = await api.me();
-      setUser(me);
       if (selectionDropped(tile.key, me)) {
-        store.dropMembership(me.id, organisationId);
+        store.dropMembership(me.id, me.selectedOrganisationId ?? undefined);
+        setUser(me);
         setOpening(null);
         return;
       }
+      setUser(me);
       open(tileDestination({ kind: tile.kind, role: tile.roleKey }, after()), me.selectedOrganisationId ?? organisationId);
     } catch (e) {
-      // The account on screen is still the previous selection's.
-      store.restoreMembership(previous);
+      // The account on screen is still the previous selection's — unless the
+      // session or the organisation went meanwhile, which nothing brings back.
+      if (isCurrentOrganisationGeneration(generation)) store.restoreMembership(previous);
       showError(e);
       setOpening(null);
     }
@@ -203,8 +206,13 @@ export default function SelectCompanyPage() {
     const generation = organisationGeneration();
     try {
       const me = await api.me();
-      if (!isCurrentOrganisationGeneration(generation)) return;
       setUser(me);
+      if (!isCurrentOrganisationGeneration(generation)) {
+        // The organisation left the person's access meanwhile: `me` answers
+        // what remains, and the picker says so.
+        setOpening(null);
+        return;
+      }
       if (me.onboardingPending) {
         // A masterkey of an unfinished setup: that organisation's wizard.
         window.location.assign("/onboarding");
@@ -218,19 +226,20 @@ export default function SelectCompanyPage() {
       }
       store.selectMembership(me.id, only.key, group.organisationId);
       const settled = await api.me();
-      if (!isCurrentOrganisationGeneration(generation)) return;
+      const current = isCurrentOrganisationGeneration(generation);
+      if (current && selectionDropped(only.key, settled)) store.dropMembership(settled.id, group.organisationId);
       setUser(settled);
-      if (selectionDropped(only.key, settled)) {
-        store.dropMembership(settled.id, group.organisationId);
+      if (!current || selectionDropped(only.key, settled)) {
         setOpening(null);
         return;
       }
       open(tileDestination(only, after()), group.organisationId);
     } catch (e) {
-      if (!isCurrentOrganisationGeneration(generation)) return;
-      // Back to the selection and the account the choice started from.
-      store.restoreMembership(previous);
-      setUser(account);
+      if (isCurrentOrganisationGeneration(generation)) {
+        // Back to the selection and the account the choice started from.
+        store.restoreMembership(previous);
+        useAuthStore.setState({ user: account, loaded: true });
+      }
       showError(e);
       setOpening(null);
     }

@@ -17,12 +17,16 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, UserRole } from '@tonyai/db';
+import { INHERITED_COMPANIES_HEADER, holdsRecords } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { membershipProfile, readAccess } from '../../src/auth/auth.guard';
 import type { RequestUser } from '../../src/auth/auth.types';
+import { readAuthoritySnapshot } from '../../src/auth/company-authority';
+import { errorCodeOf } from '../../src/common/api-error';
 import { tenantAdminLockKey } from '../../src/auth/access-admin.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import type { StorageService } from '../../src/storage/storage.service';
-import { addMember, attachEvidence, backendPid, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { addMember, attachEvidence, backendPid, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
 import { declareEntryCategories } from './entry-declaration-fixture';
 import { startHttpApp, type Answer, type HttpApp } from './http-app';
 import { localStorage, removeTenantObjects } from './storage';
@@ -150,9 +154,14 @@ const move = (id: string, parentId: string, db: Pick<PrismaService, 'subsidiary'
 
 // ── The selection ───────────────────────────────────────────────────────────
 
+/** `GET /me` as the current web asks it: with the inherited companies. */
+const meOf = (userId: string, selected?: string) =>
+  http.call(userId, 'GET', '/me', undefined, selected, undefined, { [INHERITED_COMPANIES_HEADER]: 'true' });
+const companiesOf = (me: any): string[] => me.memberships.map((t: any) => t.subsidiaryId);
+
 describe('GET /me and the selected company', () => {
   it('offers the current branch, follows a company added, moved and closed, and names the authority root', async () => {
-    const me = ok(await as(undefined, 'GET', '/me'));
+    const me = ok(await meOf(admin.id));
     const tiles = (m: any) => m.memberships.map((t: any) => [t.subsidiaryId, t.role, t.authorityRootId]).sort();
     const below = (...ids: string[]) => ids.map((id) => [id, 'super_admin', A]).sort();
     expect(tiles(me)).toEqual(below(A, B, C, D));
@@ -160,37 +169,152 @@ describe('GET /me and the selected company', () => {
     expect([me.selectedMembership, me.selectedAuthorityRoot]).toEqual([A, A]);
 
     const added = await child(A, 'Added later');
-    expect(tiles(ok(await as(B, 'GET', '/me')))).toEqual(below(A, B, C, D, added));
-    const inB = ok(await as(B, 'GET', '/me'));
+    const inB = ok(await meOf(admin.id, B));
+    expect(tiles(inB)).toEqual(below(A, B, C, D, added));
     expect([inB.role, inB.selectedMembership, inB.selectedAuthorityRoot, [...inB.accessibleSubsidiaryIds].sort()]).toEqual(['super_admin', B, A, [B, D].sort()]);
 
     await move(added, outside);
-    expect(tiles(ok(await as(B, 'GET', '/me')))).toEqual(below(A, B, C, D));
-    expect(refusal(await as(added, 'GET', '/me'))).toEqual([404, 'subsidiary_not_found']);
-    expect(refusal(await as(outside, 'GET', '/me'))).toEqual([404, 'subsidiary_not_found']);
+    expect(tiles(ok(await meOf(admin.id, B)))).toEqual(below(A, B, C, D));
+    expect(refusal(await meOf(admin.id, added))).toEqual([404, 'subsidiary_not_found']);
+    expect(refusal(await meOf(admin.id, outside))).toEqual([404, 'subsidiary_not_found']);
   });
 
-  it('the selection, the group tree and Companies name the same record-holding companies', async () => {
-    const tiles = ok(await as(A, 'GET', '/me')).memberships.map((m: any) => m.subsidiaryId).sort();
-    const listed = ok(await as(A, 'GET', '/subsidiaries')).map((s: any) => s.id).sort();
-    expect(tiles).toEqual([A, B, C, D].sort());
-    expect(listed).toEqual(tiles);
-    const text = JSON.stringify(ok(await as(A, 'GET', '/company-tree')));
-    expect([A, B, C, D].map((id) => text.includes(id))).toEqual([true, true, true, true]);
+  it('a web from before the change is offered the stored company and the one it is in, on both account answers', async () => {
+    const plain = async (selected?: string) => companiesOf(ok(await as(selected, 'GET', '/me'))).sort();
+    expect(await plain()).toEqual([A]);
+    expect(await plain(B)).toEqual([A, B].sort());
+    expect(companiesOf(ok(await as(B, 'PATCH', '/me/preferences', { language: 'en' }))).sort()).toEqual([A, B].sort());
+    const asking = await http.call(admin.id, 'PATCH', '/me/preferences', { language: 'en' }, B, undefined, { [INHERITED_COMPANIES_HEADER]: 'true' });
+    expect(companiesOf(ok(asking)).sort()).toEqual([A, B, C, D].sort());
+  });
+
+  it('the selection, the active record-holding companies of the group tree and Data Entry\'s companies are one set', async () => {
+    const add = async (parentId: string, name: string, data: object) =>
+      (await owner.subsidiary.create({ data: { organisationId: tenant.organisationId, parentId, nodeType: 'child_company', legalName: name, tradingName: name, geographyCode: 'TR', ...data }, select: { id: true } })).id;
+    const { id: holding } = await owner.subsidiary.findFirstOrThrow({ where: { organisationId: tenant.organisationId, nodeType: 'holding' }, select: { id: true } });
+    const top = await addMember(owner, tenant, UserRole.super_admin, { grants: [holding] });
+    const group = await add(holding, 'Sector group', { nodeType: 'sector_group' });
+    const E = await add(group, 'Branch E', { nodeType: 'company' });
+    const associate = await add(holding, 'Associate', { nodeType: 'company', control: 'associate' });
+    const retired = await add(A, 'Retired', { retiredAt: new Date() });
+
+    const read = (user: string, selected: string, path: string) => http.call(user, 'GET', path, undefined, selected);
+    for (const [user, selected, expected] of [
+      [top.id, holding, [holding, A, B, C, D, E, outside]], [admin.id, A, [A, B, C, D]], [admin.id, B, [B, D]],
+    ] as const) {
+      const me = ok(await meOf(user, selected));
+      const scope = new Set<string>(me.accessibleSubsidiaryIds);
+      const offered = companiesOf(me).filter((id) => scope.has(id)).sort();
+      // The tree also carries the organisation, the locations and the companies above for context.
+      const controls = new Map((await owner.subsidiary.findMany({ where: { organisationId: tenant.organisationId } })).map((s) => [s.id, s.control]));
+      const tree = ok(await read(user, selected, '/company-tree')).nodes
+        .filter((n: any) => n.kind === 'company' && n.active && scope.has(n.id) && holdsRecords({ nodeType: n.nodeType, control: controls.get(n.id)! }))
+        .map((n: any) => n.id).sort();
+      // What Data Entry's company list keeps of the register (`entryCompanies`).
+      const entry = ok(await read(user, selected, '/subsidiaries')).filter((s: any) => holdsRecords(s) && s.retiredAt === null).map((s: any) => s.id).sort();
+      expect(offered).toEqual([...expected].sort());
+      expect(tree).toEqual(offered);
+      expect(entry).toEqual(offered);
+    }
+    // D-20261230-07: a company marked inactive but not retired shows as
+    // inactive in the tree and is still offered.
+    await owner.subsidiary.update({ where: { id: C }, data: { reportingStatus: 'inactive' } });
+    expect(ok(await read(top.id, holding, '/company-tree')).nodes.find((n: any) => n.id === C).active).toBe(false);
+    expect(companiesOf(ok(await meOf(top.id)))).toContain(C);
+    const all = companiesOf(ok(await meOf(top.id)));
+    for (const id of [group, associate, retired, tenant.organisationId]) expect(all).not.toContain(id);
   });
 
   it('masterkey and auditor see a new company at once; a standard user and a central reporter inherit nothing', async () => {
     const added = await child(A, 'Added for all');
     for (const user of [tenant.users.masterkey, tenant.users.auditor]) {
-      expect(ok(await http.call(user.id, 'GET', '/me')).memberships.map((t: any) => t.subsidiaryId)).toContain(added);
+      expect(companiesOf(ok(await meOf(user.id)))).toContain(added);
     }
     const central = await addMember(owner, tenant, UserRole.standard_user);
     await owner.userSubsidiaryAccess.create({ data: {
       userId: central.id, organisationId: tenant.organisationId, subsidiaryId: A, kind: 'central_reporter', role: 'standard_user', categories: ['Water'],
     } });
     for (const [user, own] of [[tenant.users.standardUser, [A]], [reporter, [B]], [central, [null]]] as const) {
-      expect(ok(await http.call(user.id, 'GET', '/me')).memberships.map((t: any) => t.subsidiaryId)).toEqual(own);
+      expect(companiesOf(ok(await meOf(user.id)))).toEqual(own);
       for (const id of [C, D, added]) expect(refusal(await http.call(user.id, 'GET', '/activity-records', undefined, id))).toEqual([404, 'subsidiary_not_found']);
+    }
+  });
+
+  /**
+   * Codex review, F5. The guard judges a request on the person's rows and the
+   * tree; the tree changes, by moves each allowed on its own, between any two
+   * of its reads. Whatever the pause, the scope is one the person had at some
+   * moment: Y is outside A throughout, and B leaves A before it takes Y in.
+   */
+  it('never joins an assignment, a path and a scope of different moments', async () => {
+    const Y = await child(outside, 'Never under A');
+    const reset = async () => { await move(Y, outside); await move(B, A); };
+    const change = async () => { await move(B, outside); await move(Y, B); };
+    const runtime = connect(1);
+    const reads = ['findUnique', 'findMany', '$queryRaw'];
+    /** The runtime client, `between` run once after its `after`-th read (0: before the first). */
+    const pausing = (after: number, between: () => Promise<void>) => {
+      let done = 0;
+      const step = (run: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
+        if (after === 0 && done === 0) await between();
+        const out = await run(...args);
+        done += 1;
+        if (done === after) await between();
+        return out;
+      };
+      const wrap = (target: object): object => new Proxy(target, {
+        get(object, key) {
+          const value = Reflect.get(object, key) as unknown;
+          if (typeof value === 'function') return reads.includes(String(key)) ? step(value.bind(object)) : value.bind(object);
+          return value !== null && typeof value === 'object' && typeof key === 'string' && !key.startsWith('_') ? wrap(value) : value;
+        },
+      });
+      return { client: wrap(runtime) as PrismaService, reads: () => done };
+    };
+    const judge = async (after: number, between: () => Promise<void>) => {
+      const profile = await owner.profile.findUniqueOrThrow({
+        where: { id: admin.id }, select: { id: true, role: true, subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true, organisationId: true } } },
+      });
+      const paused = pausing(after, between);
+      const access = await readAccess(paused.client, membershipProfile(profile, { organisationId: tenant.organisationId, role: 'super_admin' }), B, { allowUnselected: false })
+        .then((a) => [...a.accessibleSubsidiaryIds].sort(), (e: unknown) => errorCodeOf(e));
+      return { access, reads: paused.reads() };
+    };
+    try {
+      const { access: whole, reads: count } = await judge(-1, async () => undefined);
+      expect(whole).toEqual([B, D].sort());
+      for (let after = 0; after <= count; after += 1) {
+        const { access } = await judge(after, change);
+        expect([[B, D].sort(), 'subsidiary_not_found'], `paused after read ${after}`).toContainEqual(access);
+        await reset();
+      }
+      // The assignment is withdrawn before the first read: the row the request came with opens nothing.
+      const { access } = await judge(0, async () => {
+        await owner.userSubsidiaryAccess.deleteMany({ where: { userId: admin.id } });
+      });
+      expect(access).toBe('subsidiary_not_found');
+      await owner.userSubsidiaryAccess.create({ data: { userId: admin.id, organisationId: tenant.organisationId, subsidiaryId: A, role: 'super_admin' } });
+      // The snapshot itself holds nothing for a person or an organisation that no longer stands.
+      const member = { profileId_organisationId: { profileId: admin.id, organisationId: tenant.organisationId } };
+      const held = async (userId = admin.id) => (await readAuthoritySnapshot(runtime, userId, tenant.organisationId)).access.map((a) => a.subsidiaryId);
+      expect(await held()).toEqual([A]);
+      const pending = await addMember(owner, tenant, UserRole.super_admin, { grants: [A], invitation: 'pending' });
+      expect(await owner.userSubsidiaryAccess.count({ where: { userId: pending.id } })).toBe(1);
+      expect(await held(pending.id), 'not accepted').toEqual([]);
+      const now = new Date();
+      const account = (disabledAt: Date | null) => owner.profile.update({ where: { id: admin.id }, data: { disabledAt } });
+      const organisation = (offboardedAt: Date | null) => owner.organisation.update({ where: { id: tenant.organisationId }, data: { offboardedAt } });
+      for (const [name, set] of [['disabled', account], ['offboarded', organisation]] as const) {
+        await set(now);
+        expect(await held(), name).toEqual([]);
+        await set(null);
+        expect(await held(), name).toEqual([A]);
+      }
+      await owner.organisationMembership.update({ where: member, data: { removedAt: now } });
+      expect(await owner.userSubsidiaryAccess.count({ where: { userId: admin.id } })).toBe(1);
+      expect(await held(), 'removed').toEqual([]);
+    } finally {
+      await runtime.$disconnect();
     }
   });
 });

@@ -67,7 +67,7 @@ export async function loadSavedChoices(client: MappingReader, organisationId: st
   const columnSets = new Map<string, ColumnChoice>();
   for (const row of rows) {
     if (row.kind === 'entity') {
-      if (row.subsidiaryId) entities.set(row.foldedKey, { entityKey: row.locationId ?? row.subsidiaryId });
+      if (row.subsidiaryId) entities.set(row.foldedKey, { entityKey: row.locationId ?? row.subsidiaryId, subsidiaryId: row.subsidiaryId });
       else if (row.value === BULK_OUT_OF_SCOPE) entities.set(row.foldedKey, BULK_OUT_OF_SCOPE);
     } else if (row.kind === 'value' && row.fieldKey === FUEL_FIELD_KEY && isFuelAnswer(row.value)) {
       fuels.set(row.foldedKey, row.value);

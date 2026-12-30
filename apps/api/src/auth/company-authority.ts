@@ -1,4 +1,5 @@
 import { can, holdsRecords, isCompanyRole, type ControlKind, type NodeType, type UserRole } from '@tonyai/shared-types';
+import type { PrismaService } from '../prisma/prisma.service';
 
 /**
  * Which companies a person may select, and the assignment each selection acts
@@ -23,6 +24,63 @@ export interface AccessRole {
   subsidiaryId: string;
   kind: string;
   role: string;
+}
+
+/** An organisation's tree and one person's access rows in it, as ONE statement read them. */
+export interface AuthoritySnapshot {
+  nodes: AuthorityNode[];
+  access: (AccessRole & { role: UserRole; categories: string[] })[];
+}
+
+/**
+ * The person's access rows and the company tree together. In one statement, so
+ * in one snapshot: read apart, a company that leaves an assigned branch and
+ * takes in another between the reads would open companies the person never had
+ * (Codex review, F5). No access row is answered once the person, the
+ * membership or the organisation no longer stands.
+ */
+export async function readAuthoritySnapshot(
+  db: Pick<PrismaService, '$queryRaw'>,
+  userId: string,
+  organisationId: string,
+): Promise<AuthoritySnapshot> {
+  const rows = await db.$queryRaw<(AuthorityNode & { kind: string | null; role: UserRole | null; categories: string[] | null })[]>`
+    SELECT s.id, s.parent_id AS "parentId", s.node_type::text AS "nodeType", s.control::text AS control, s.retired_at AS "retiredAt",
+           held.kind, held.role, held.categories
+      FROM subsidiaries s
+      LEFT JOIN (
+        SELECT a.subsidiary_id, a.kind, a.role::text AS role, a.categories
+          FROM user_subsidiary_access a
+          JOIN organisation_memberships m ON m.profile_id = a.user_id AND m.organisation_id = a.organisation_id
+          JOIN profiles p ON p.id = a.user_id
+          JOIN organisations o ON o.id = a.organisation_id
+         WHERE a.user_id = ${userId}::uuid AND a.organisation_id = ${organisationId}::uuid
+           AND m.accepted_at IS NOT NULL AND m.removed_at IS NULL AND p.disabled_at IS NULL AND o.offboarded_at IS NULL
+      ) held ON held.subsidiary_id = s.id
+     WHERE s.organisation_id = ${organisationId}::uuid
+     ORDER BY s.id, held.kind`;
+  const nodes = new Map<string, AuthorityNode>();
+  const access: AuthoritySnapshot['access'] = [];
+  for (const { kind, role, categories, ...node } of rows) {
+    // A person may hold a company role and a grant row for one company.
+    if (!nodes.has(node.id)) nodes.set(node.id, node);
+    if (kind !== null && role !== null) access.push({ subsidiaryId: node.id, kind, role, categories: categories ?? [] });
+  }
+  return { nodes: [...nodes.values()], access };
+}
+
+/** A company and every company below it, in the order of `nodes`: `company_branch` over a tree already read. */
+export function branchOf(nodes: readonly AuthorityNode[], rootId: string): string[] {
+  const below = new Map<string, string[]>();
+  for (const { id, parentId } of nodes) if (parentId !== null) below.set(parentId, [...(below.get(parentId) ?? []), id]);
+  const branch = new Set<string>();
+  for (const queue = nodes.some((n) => n.id === rootId) ? [rootId] : []; queue.length;) {
+    const id = queue.pop()!;
+    if (branch.has(id)) continue; // a parent cycle ends here
+    branch.add(id);
+    queue.push(...(below.get(id) ?? []));
+  }
+  return nodes.filter((n) => branch.has(n.id)).map((n) => n.id);
 }
 
 export interface CompanyAuthority {

@@ -54,6 +54,7 @@ describe('resolveOrganisation', () => {
 
 describe('membershipProfile — what readAccess reads inside one organisation', () => {
   const profile = {
+    id: 'u-1',
     role: 'masterkey' as const,
     subsidiaryAccess: [
       { subsidiaryId: 'b-1', kind: 'assigned', role: 'standard_user', categories: ['Electricity'], organisationId: B.organisationId },
@@ -63,12 +64,12 @@ describe('membershipProfile — what readAccess reads inside one organisation', 
 
   it("takes the membership's role and that organisation's rows alone — never A's masterkey in B", () => {
     expect(membershipProfile(profile, B)).toEqual({
-      organisationId: B.organisationId, role: 'standard_user', subsidiaryAccess: [profile.subsidiaryAccess[0]],
+      id: 'u-1', organisationId: B.organisationId, role: 'standard_user', subsidiaryAccess: [profile.subsidiaryAccess[0]],
     });
   });
 
   it('with no membership, no organisation and the least role: the profile role grants nothing', () => {
-    expect(membershipProfile(profile, null)).toEqual({ organisationId: null, role: 'standard_user', subsidiaryAccess: [] });
+    expect(membershipProfile(profile, null)).toEqual({ id: 'u-1', organisationId: null, role: 'standard_user', subsidiaryAccess: [] });
   });
 });
 

@@ -19,7 +19,8 @@ import {
   type KeysetSort,
   type KeyValue,
 } from '../common/keyset-cursor';
-import { ownUploadsUnderMembership, showsPackageOf } from './upload-membership';
+import { inFuelBatchScope } from '../fuel-batches/fuel-batch-scope';
+import { ownUploadsUnderMembership } from './upload-membership';
 
 /** How many uploads "Son yüklemeler" lists, newest first, beside the caller's open ones. */
 export const RECENT_UPLOADS_LIMIT = BULK_RECENT_UPLOADS_LIMIT;
@@ -54,7 +55,7 @@ const UPLOAD_SELECT = {
   state: true,
   status: true,
   fuelBatches: {
-    select: { id: true, subsidiaryId: true, locationId: true, status: true },
+    select: { id: true, subsidiaryId: true, locationId: true, status: true, category: true, createdBy: true },
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
   },
 } satisfies Prisma.ImportBatchSelect;
@@ -173,7 +174,10 @@ async function toRecentUploads(db: Reader, user: RequestUser, category: string, 
     mine: u.uploadedBy === user.id,
     status: u.state === 'draft' ? 'draft' : u.status === 'completed' ? 'completed' : 'unfinished',
     stagedRows: stagedBy.get(u.id) ?? 0,
-    packages: u.fuelBatches.filter((b) => showsPackageOf(user, b.subsidiaryId)).map((b) => ({
+    // An upload outlives the scope it was made in (a role lowered since, a
+    // narrower selection, one from before its membership was kept): only the
+    // packages the caller may open are named, while the status counts all.
+    packages: u.fuelBatches.filter((b) => inFuelBatchScope(user, b)).map((b) => ({
       fuelBatchId: b.id,
       subsidiaryId: b.subsidiaryId,
       locationId: b.locationId,

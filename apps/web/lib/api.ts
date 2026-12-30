@@ -158,13 +158,13 @@ import type {
   CentralReporterGrantInput,
 } from "@tonyai/shared-types";
 import {
-  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, MEMBERSHIP_HEADER, ORGANISATION_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
+  BULK_OPEN_UPLOADS_FIRST_PAGE, DEFAULT_PAGE_LIMIT, INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, ORGANISATION_HEADER, TARGET_PROGRESS_MAX_IDS, isApiErrorCode, isCursorPage,
   REPORTING_CONTEXT_API_PATHS, REPORTING_CONTEXT_KEYS, GROUP_INTENSITY_METRICS,
   isReportingContext, matchesReportingContext,
 } from "@tonyai/shared-types";
 import { endingSessionHere } from "./session-watch";
 import { SELECT_COMPANY_PATH, isSelectCompanyPath } from "./select-company-view";
-import { membershipKeyFor, organisationIdFor, useReportingContextStore } from "./store";
+import { answersSelection, membershipKeyFor, organisationIdFor, sameSelection, useReportingContextStore } from "./store";
 import { getSupabaseBrowserClient } from "./supabase";
 import type { BulkChoicesRequest, BulkMappingUpdate, BulkSendRequest, BulkUploadPick, BulkValuesRequest } from "./bulk-requests";
 
@@ -309,7 +309,7 @@ function errorParams(raw: unknown): ApiErrorParams | undefined {
  * `await` without `throw` — or call without `await` — and both compile clean,
  * because `no-floating-promises` is deliberately off in this repo.
  */
-export async function apiError(res: Response): Promise<ApiError> {
+export async function apiError(res: Response, options: { accountRead?: boolean } = {}): Promise<ApiError> {
   let message: string | string[] = `API ${res.status}`;
   let code: ApiErrorCode | undefined;
   let params: ApiErrorParams | undefined;
@@ -328,6 +328,7 @@ export async function apiError(res: Response): Promise<ApiError> {
   // A person in several organisations whose request named none, like one with
   // several companies: the picker (phase3-round2-foundation).
   if (code === "company_selection_required" || code === "organisation_selection_required") toCompanyPicker();
+  if (!options.accountRead && isUnknownSelection(code)) confirmSelection();
   return new ApiError(
     Array.isArray(message) ? message.join(", ") : String(message),
     res.status,
@@ -384,14 +385,83 @@ function toCompanyPicker(): void {
   window.location.assign(SELECT_COMPANY_PATH);
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+const isUnknownSelection = (code: ApiErrorCode | undefined) => code === "subsidiary_not_found" || code === "organisation_not_found";
+let confirmingSelection = false;
+
+/**
+ * A request refused as an unknown company or organisation: the one it asked
+ * for, or the selected one every request names. `GET /me` tells them apart —
+ * it names nothing but the selection — and drops a lost one (`readAccount`),
+ * on which the gate opens the picker from any screen. A selection that stands
+ * changes nothing, so a screen is not read again. One read at a time, however
+ * many calls fail; the refusal itself stays the caller's.
+ */
+function confirmSelection(): void {
+  const { membership } = useReportingContextStore.getState();
+  if (confirmingSelection || typeof window === "undefined" || !membership || (membership.key === null && !membership.organisationId)) return;
+  confirmingSelection = true;
+  void readAccount()
+    .catch(() => undefined)
+    .finally(() => { confirmingSelection = false; });
+}
+
+const sessionUserId = async () => (await getSupabaseBrowserClient().auth.getSession()).data.session?.user?.id;
+const readMe = () => accountFetch("/me");
+
+/** An account answer, asked with the inherited companies this web can open and lose safely. */
+function accountFetch(path: string, options: RequestInit = {}): Promise<AuthUser> {
+  return apiFetch<AuthUser>(path, { ...options, headers: { [INHERITED_COMPANIES_HEADER]: "true" } }, { accountRead: true });
+}
+
+/**
+ * The account under the selection the tab holds when it is answered.
+ *
+ * A selection the API no longer knows (404), or answers another one for, is
+ * dropped and the account read again with none, so the picker is offered and
+ * says so (`dropMembership`) — the company alone, or, when the organisation
+ * itself is gone, both. An answer read for a selection, or a session, that was
+ * replaced meanwhile is read again: it would show, and could select, the
+ * previous company. Each further read follows such a change, never a failure.
+ */
+async function readAccount(request: () => Promise<AuthUser> = readMe): Promise<AuthUser> {
+  for (let read = request; ;) {
+    const askedBy = await sessionUserId();
+    const asked = useReportingContextStore.getState().membership;
+    let me: AuthUser;
+    try {
+      me = await read();
+    } catch (error) {
+      const store = useReportingContextStore.getState();
+      if (!(error instanceof ApiError) || !isUnknownSelection(error.code) || !store.membership) throw error;
+      // Another choice made while this was read: the refusal is not of it.
+      if (sameSelection(store.membership, asked)) {
+        const { userId, key, organisationId } = store.membership;
+        if (error.code === "organisation_not_found" ? !organisationId : key === null) throw error; // nothing was named
+        // A company that is gone leaves the person in its organisation, whose
+        // current companies are then listed.
+        store.dropMembership(userId, error.code === "subsidiary_not_found" ? organisationId : undefined);
+      }
+      continue;
+    }
+    const stillAskedBy = await sessionUserId();
+    const { membership, dropMembership } = useReportingContextStore.getState();
+    const unchanged = askedBy === stillAskedBy && sameSelection(membership, asked);
+    if (unchanged && membership?.key && me.selectedMembership !== undefined && !answersSelection(me, membership)) {
+      dropMembership(membership.userId, me.selectedOrganisationId ?? undefined);
+    }
+    if (unchanged || (askedBy === stillAskedBy && membership?.key && answersSelection(me, membership))) return me;
+    read = readMe;
+  }
+}
+
+async function apiFetch<T>(path: string, options: RequestInit = {}, refusal: { accountRead?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(await authHeaders()),
     ...((options.headers as Record<string, string>) ?? {}),
   };
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
-  if (!res.ok) throw await apiError(res);
+  if (!res.ok) throw await apiError(res, refusal);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
@@ -686,33 +756,11 @@ export const api = {
     return result;
   },
   downloadReportingReport,
-  /**
-   * `GET /me`. A selection the API no longer recognises (the role in that
-   * company was withdrawn) is answered 404 `subsidiary_not_found`: it is
-   * dropped and the account read again with none, so the picker is offered and
-   * says so (`dropMembership`).
-   */
-  me: async (): Promise<AuthUser> => {
-    const asked = useReportingContextStore.getState().membership;
-    try {
-      return await apiFetch<AuthUser>("/me");
-    } catch (error) {
-      const store = useReportingContextStore.getState();
-      const stale = error instanceof ApiError && (error.code === "subsidiary_not_found" || error.code === "organisation_not_found");
-      if (!stale || !store.membership) throw error;
-      // Another choice was made while this was read: the refusal is not of it.
-      if (store.membership !== asked) return apiFetch<AuthUser>("/me");
-      // A company that is gone leaves the person in its organisation, whose
-      // current companies are then listed.
-      const { userId, organisationId } = store.membership;
-      if (error.code === "subsidiary_not_found") store.dropMembership(userId, organisationId);
-      else store.forgetMembership();
-      return apiFetch<AuthUser>("/me");
-    }
-  },
+  /** `GET /me`, for the selection the tab holds (`readAccount`). */
+  me: (): Promise<AuthUser> => readAccount(),
   /** The caller's own preferences (today the UI language); answers the updated user. */
   updateMyPreferences: (body: UpdatePreferencesRequest) =>
-    apiFetch<AuthUser>("/me/preferences", { method: "PATCH", body: JSON.stringify(body) }),
+    readAccount(() => accountFetch("/me/preferences", { method: "PATCH", body: JSON.stringify(body) })),
 
   // --- Users and invitations (LP4-01; a masterkey for the organisation, a
   // super_admin for the standard users of its own companies) ---

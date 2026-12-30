@@ -1,8 +1,9 @@
 import { currentNotices } from './reviewed-notices';
-import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Patch, Post } from '@nestjs/common';
 import {
   CENTRAL_REPORTER_MEMBERSHIP,
   DEFAULT_LOCALE,
+  INHERITED_COMPANIES_HEADER,
   can,
   isLocale,
   type AuthUser,
@@ -10,7 +11,7 @@ import {
   type UserRole,
 } from '@tonyai/shared-types';
 import { membershipKey } from './auth.guard';
-import { AUTHORITY_NODE_SELECT, offeredCompanies } from './company-authority';
+import { AUTHORITY_NODE_SELECT, offeredCompanies, readAuthoritySnapshot } from './company-authority';
 import { NoticeBootstrap, AllowUnselected } from './public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser } from './current-user.decorator';
@@ -29,7 +30,7 @@ export class AuthController {
   @Get('me')
   @NoticeBootstrap()
   @AllowUnselected()
-  async me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
+  async me(@CurrentUser() user: RequestUser, @Headers(INHERITED_COMPANIES_HEADER) inherited?: string): Promise<AuthUser> {
     const profile = await this.prisma.profile.findUnique({ where: { id: user.id } });
     // phase3-round2-foundation: the person's selectable organisations (their
     // active memberships) and the one this answer was read in. Its role there,
@@ -64,7 +65,7 @@ export class AuthController {
             kind: user.grantKinds?.[subsidiaryId] ?? 'assigned',
           }))
         : [],
-      memberships: profile && current ? await this.memberships(user, current.role) : [],
+      memberships: profile && current ? await this.memberships(user, current.role, inherited === 'true') : [],
       selectedMembership: membershipKey(user.membership) ?? null,
       selectedAuthorityRoot: user.membership?.kind === 'company' ? user.membership.authorityRootId : null,
       closedCategories: Object.entries(user.closedCategories ?? {}).map(([subsidiaryId, categories]) => ({ subsidiaryId, categories: [...categories] })),
@@ -94,7 +95,9 @@ export class AuthController {
    * root first), one per company role, one per company below a super-admin
    * assignment (`offeredCompanies`), and one central reporter membership for
    * a grant. Read from the stored rows and the current tree, not the request's
-   * narrowed scope, so the picker lists them all whatever is selected.
+   * narrowed scope, so the picker lists them all whatever is selected. The
+   * inherited ones but the selected are listed to a client that asks for them
+   * (`INHERITED_COMPANIES_HEADER`).
    *
    * A retired company is offered for selection no more (phase3-round2 PR2,
    * "future selection and entry omit retired nodes"): its tile goes, and the
@@ -104,20 +107,26 @@ export class AuthController {
    * on; a person whose only company is retired is offered no tile, and the
    * database refuses them any new record there (TA019).
    */
-  private async memberships(user: RequestUser, accountRole: UserRole): Promise<MembershipDTO[]> {
+  private async memberships(user: RequestUser, accountRole: UserRole, inherited: boolean): Promise<MembershipDTO[]> {
     if (!user.organisationId) return [];
-    const nodes = await this.prisma.subsidiary.findMany({
+    const companies = await this.prisma.subsidiary.findMany({
       where: { organisationId: user.organisationId },
       select: { ...AUTHORITY_NODE_SELECT, tradingName: true, legalName: true, logo: { select: { subsidiaryId: true } } },
       orderBy: { legalName: 'asc' },
     });
     const organisationWide = can(accountRole, 'scope.organisation');
-    const rows = organisationWide ? [] : await this.prisma.userSubsidiaryAccess.findMany({
-      where: { userId: user.id, organisationId: user.organisationId },
-      select: { subsidiaryId: true, kind: true, role: true },
-      orderBy: { subsidiaryId: 'asc' },
+    // The rows and the tree they are judged on, in one snapshot; the names are the read's above.
+    const { nodes: tree, access: rows } = organisationWide
+      ? { nodes: companies, access: [] } : await readAuthoritySnapshot(this.prisma, user.id, user.organisationId);
+    const placed = new Map(tree.map((n) => [n.id, n]));
+    const nodes = companies.flatMap((c) => {
+      const at = placed.get(c.id);
+      return at ? [{ ...c, ...at }] : [];
     });
-    const out = offeredCompanies(nodes, accountRole, rows).map(({ node, role, authorityRootId }): MembershipDTO => ({
+    const selected = membershipKey(user.membership);
+    const offered = offeredCompanies(nodes, accountRole, rows).filter(({ node, authorityRootId }) =>
+      inherited || authorityRootId === null || authorityRootId === node.id || node.id === selected);
+    const out = offered.map(({ node, role, authorityRootId }): MembershipDTO => ({
       key: node.id,
       kind: 'company',
       subsidiaryId: node.id,
@@ -143,9 +152,10 @@ export class AuthController {
   async updatePreferences(
     @CurrentUser() user: RequestUser,
     @Body() dto: UpdatePreferencesDto,
+    @Headers(INHERITED_COMPANIES_HEADER) inherited?: string,
   ): Promise<AuthUser> {
     await this.preferences.setLanguage(user, dto.language);
-    return this.me(user);
+    return this.me(user, inherited);
   }
 
   /** The web's record of a password set from an email link: 204, one `password_set` audit row. */

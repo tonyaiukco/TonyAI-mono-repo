@@ -71,9 +71,9 @@ describe('who meets the picker', () => {
       expect(membershipAfterOrganisation(multi('B', one.memberships))?.key).toBe('a');
     });
 
-    it('a chosen inherited company stays chosen on refresh; one no longer offered gives way to the assignment', () => {
+    it('a chosen inherited company stays chosen on refresh, and an answer that does not list it replaces it with nothing', () => {
       expect(automaticMembership({ ...one, selectedMembership: 'b' }, 'b')).toBeNull();
-      expect(automaticMembership(one, 'gone')).toBe('a');
+      expect(automaticMembership(one, 'chosen-since')).toBeNull();
     });
 
     it('several assignments still open the picker, and none is taken for the person', () => {
@@ -346,10 +346,10 @@ describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale sto
     expect(pickerIsEmpty(user)).toBe(false);
   });
 
-  it('one tile left: it is selected once in place of the stale key, then nothing more', () => {
-    // `/me` answers no selection for the retired key the tab still holds.
+  it('one tile left: never selected in place of a key the tab holds, nor after a drop', () => {
     const left = account([company('a', 'Alpha', 'standard_user')], null);
-    expect(automaticMembership(left, 'retired')).toBe('a');
+    expect(automaticMembership(left, null)).toBe('a');
+    expect(automaticMembership(left, 'retired')).toBeNull();
     expect(companySelectionRedirect(left, '/', 'retired')).toBeNull();
     // Dropped (a 404 for its key): the picker instead, and nothing is selected for them.
     expect(automaticMembership(left, null, '/', true)).toBeNull();

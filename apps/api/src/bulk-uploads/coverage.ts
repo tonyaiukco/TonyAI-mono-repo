@@ -1,6 +1,5 @@
 import type { RequestUser } from '../auth/auth.types';
 import { rootCompanies, type ReaderClient } from './current-reader';
-import { authorisedCompanies, type EntityRegister } from './entities';
 import { bulkErrors } from './errors';
 import { planRows, type Plan, type PlanInput } from './plan';
 
@@ -13,30 +12,37 @@ import { planRows, type Plan, type PlanInput } from './plan';
  * company outside the root as well keeps the skip.
  */
 
-/** The companies the uploader could enter `category` for at its authority root and cannot at the selected company. */
-export async function uncoveredCompanies(
-  prisma: ReaderClient,
-  user: RequestUser,
-  category: string,
-  register: EntityRegister,
-  authorised: ReadonlySet<string>,
-): Promise<ReadonlySet<string>> {
+/**
+ * The companies the caller's authority root reaches and the selected company
+ * does not, by the tree alone: a retired company below the root is still one
+ * of them, so its waiting rows are not changed from a sibling. 403 when the
+ * assignment at the root no longer stands.
+ */
+export async function uncoveredCompanies(prisma: ReaderClient, user: RequestUser): Promise<ReadonlySet<string>> {
   const reached = await rootCompanies(prisma, user);
   if (!reached) return new Set();
-  const atRoot = authorisedCompanies({ ...user, accessibleSubsidiaryIds: [...reached] }, category, register);
-  return new Set([...atRoot].filter((id) => !authorised.has(id)));
+  const here = new Set(user.accessibleSubsidiaryIds);
+  return new Set([...reached].filter((id) => !here.has(id)));
 }
 
 /**
- * Refuses a plan that skips as outside access a row the authority root could
- * take. The rows are planned again at the root rather than read off the plan:
- * a skipped row names no company, and a name shared by two companies the
- * selected one does not reach is a question at the root, not a skip.
+ * Refuses a plan in which a row is, at the authority root, of an uncovered
+ * company, or a question the selected company turns into a skip. The rows are
+ * planned again at the root rather than read off the plan: a row skipped here
+ * names no company, and an answer saved for a name — another company, or out of
+ * scope — stands in here for the company that name is at the root. A name saved
+ * for an uncovered company the register no longer holds (retired) is a skip at
+ * the root too, but that skip is the root's to make.
  */
 export function assertPlanCovered(plan: Plan, input: PlanInput, uncovered: ReadonlySet<string>): void {
-  if (uncovered.size === 0 || !plan.rows.some((row) => row.reason === 'outside_access')) return;
+  if (uncovered.size === 0) return;
   const atRoot = planRows({ ...input, authorised: new Set([...input.authorised, ...uncovered]) });
-  if (plan.rows.some((row, i) => row.reason === 'outside_access' && atRoot.rows[i]!.reason !== 'outside_access')) {
+  const savedUncovered = (key: string | null) => {
+    const saved = key === null ? undefined : input.saved.entities.get(key);
+    return typeof saved === 'object' && saved.subsidiaryId !== undefined && uncovered.has(saved.subsidiaryId);
+  };
+  if (atRoot.rows.some((row, i) => (row.subsidiaryId !== null && uncovered.has(row.subsidiaryId))
+    || (plan.rows[i]!.reason === 'outside_access' && (row.reason !== 'outside_access' || savedUncovered(row.valueKeys.entity))))) {
     throw bulkErrors.outsideSelectedCompany();
   }
 }

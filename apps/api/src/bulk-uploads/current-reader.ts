@@ -1,6 +1,7 @@
 import { ForbiddenException, HttpException } from '@nestjs/common';
 import type { RequestUser } from '../auth/auth.types';
 import { membershipKey, membershipProfile, readAccess } from '../auth/auth.guard';
+import { lockHierarchy } from '../auth/company-branch';
 import { standingMembership } from '../auth/organisation-membership';
 import type { PrismaService } from '../prisma/prisma.service';
 
@@ -28,8 +29,7 @@ export async function currentReader(
   try {
     access = await readAccess(prisma, membershipProfile(profile, membership), membershipKey(user.membership), { allowUnselected: true });
   } catch (error) {
-    // A refusal only: a failed query is not a lost assignment, and read as one
-    // it would skip rows for good (`rootCompanies`).
+    // A refusal only: a failed query says nothing about the assignment.
     if (error instanceof HttpException) throw new ForbiddenException();
     throw error;
   }
@@ -41,19 +41,31 @@ export async function currentReader(
 }
 
 /**
+ * The caller re-read inside a write's transaction and held as read until it
+ * ends: the profile, then its organisation membership, `FOR SHARE` in the
+ * order every access change locks them, then — for a super admin's company —
+ * the company tree, which is refused at once while a move is under way
+ * (`access_changed`). An access change or a move committed before this point is
+ * the one the write is judged by, and one after it waits.
+ */
+export async function lockedReader(tx: ReaderClient, user: RequestUser): Promise<RequestUser> {
+  if (!user.organisationId) throw new ForbiddenException();
+  await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+  await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${user.organisationId}::uuid FOR SHARE`;
+  if (user.role === 'super_admin' && user.membership?.kind === 'company') await lockHierarchy(tx, user.organisationId);
+  return currentReader(tx, user);
+}
+
+/**
  * The companies the caller's authority root reaches now, when the caller works
- * in a company selected below it: none when the assignment no longer stands.
- * Null when the caller works at the root itself, or under another kind of
- * membership — nothing is then wider than the caller's own scope.
+ * in a company selected below it; 403 when the assignment no longer stands —
+ * never an empty set, on which a step would skip rows for good (Codex review,
+ * F2). Null when the caller works at the root itself, or under another kind of
+ * membership: nothing is then wider than the caller's own scope.
  */
 export async function rootCompanies(prisma: ReaderClient, user: RequestUser): Promise<ReadonlySet<string> | null> {
   const membership = user.membership;
   if (membership?.kind !== 'company' || membership.authorityRootId === membership.subsidiaryId) return null;
-  try {
-    const atRoot = await currentReader(prisma, { ...user, membership: { ...membership, subsidiaryId: membership.authorityRootId } });
-    return new Set(atRoot.accessibleSubsidiaryIds);
-  } catch (error) {
-    if (error instanceof ForbiddenException) return new Set();
-    throw error;
-  }
+  const atRoot = await currentReader(prisma, { ...user, membership: { ...membership, subsidiaryId: membership.authorityRootId } });
+  return new Set(atRoot.accessibleSubsidiaryIds);
 }

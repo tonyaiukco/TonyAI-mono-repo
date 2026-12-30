@@ -1,4 +1,3 @@
-import { lockHierarchy } from '../auth/company-branch';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, type BulkMapping } from '@tonyai/db';
 import {
@@ -14,7 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import { RecordChangedError } from '../activity-records/errors';
 import { CategoryNotGrantedError, grantedCategories } from '../activity-records/record-scope';
 import { PrismaService } from '../prisma/prisma.service';
-import { currentReader } from './current-reader';
+import { lockedReader } from './current-reader';
 import { FUEL_ANSWERS, type UpdateBulkMappingDto } from './dto/bulk-upload.dto';
 import { loadRegister, type EntityRegister } from './entities';
 import { BulkMappingNotFoundError, bulkErrors } from './errors';
@@ -157,14 +156,7 @@ export class BulkMappingsService {
    * choice's own lock, as every access-guarded write takes the profile first.
    */
   private async currentScope(tx: Prisma.TransactionClient, user: RequestUser): Promise<ManageScope> {
-    await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
-    // phase3-round2-foundation: and its membership of the organisation acted in,
-    // so an end of that membership (the operator's offboarding) is waited for too.
-    if (user.organisationId) {
-      await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${user.organisationId}::uuid FOR SHARE`;
-    }
-    if (user.role === 'super_admin' && user.membership?.kind === 'company' && user.organisationId) await lockHierarchy(tx, user.organisationId);
-    return manageScope(await currentReader(tx, user));
+    return manageScope(await lockedReader(tx, user));
   }
 
   /**

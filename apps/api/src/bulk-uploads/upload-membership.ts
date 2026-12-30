@@ -44,18 +44,6 @@ export function assertUploadMembership(user: RequestUser, upload: { membershipKe
 }
 
 /**
- * Whether a caller working in a company below its authority root is shown a
- * package of its upload: the upload belongs to the root, so it may hold
- * packages of companies the selected one does not reach, which every package
- * route then answers as unknown. The upload's own status still counts them.
- */
-export function showsPackageOf(user: RequestUser, subsidiaryId: string): boolean {
-  const membership = user.membership;
-  if (membership?.kind !== 'company' || membership.authorityRootId === membership.subsidiaryId) return true;
-  return user.accessibleSubsidiaryIds.includes(subsidiaryId);
-}
-
-/**
  * The uploads a caller lists as its own under its current membership: those
  * made under it, and those stored before the membership was kept.
  */

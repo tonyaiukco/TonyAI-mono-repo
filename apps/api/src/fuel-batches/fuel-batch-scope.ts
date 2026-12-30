@@ -1,7 +1,7 @@
 import type { Prisma } from '@tonyai/db';
 import { can } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
-import { grantedCategories } from '../activity-records/record-scope';
+import { grantedCategories, inRecordScope } from '../activity-records/record-scope';
 
 /** The batches a reader may read (D14): the organisation, a granted company, a standard user's category or own batch. */
 export function fuelBatchScopeWhere(user: RequestUser): Prisma.FuelBatchWhereInput {
@@ -15,3 +15,7 @@ export function fuelBatchScopeWhere(user: RequestUser): Prisma.FuelBatchWhereInp
   return { ...organisation, OR: [...byGrant, { createdBy: user.id, subsidiaryId: { in: companies } }] };
 }
 
+/** Whether the caller may read a batch of its own organisation: the in-memory twin of `fuelBatchScopeWhere`. */
+export function inFuelBatchScope(user: RequestUser, batch: { subsidiaryId: string; category: string; createdBy: string | null }): boolean {
+  return can(user.role, 'scope.organisation') || inRecordScope(user, batch);
+}

@@ -8,6 +8,7 @@ import { YearClosureController } from '../inventory-boundary/year-closure';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import { Reflector } from '@nestjs/core';
 import { SupabaseAuthGuard, sessionStartedAt } from './auth.guard';
+import { authorityRows } from '../../test/helpers';
 import { tokenVerifier, TokenVerificationError } from './token-verifier';
 import { PrismaService } from '../prisma/prisma.service';
 import type { RequestUser } from './auth.types';
@@ -23,8 +24,14 @@ vi.mock('./token-verifier', async (importOriginal) => ({
 
 function createPrismaMock() {
   const profile = { findUnique: vi.fn() };
+  const tree: { nodes: Parameters<typeof authorityRows>[0] } = { nodes: [] };
   return {
-    $queryRaw: vi.fn(async (_query: TemplateStringsArray, _org: string, root: string) => [{ id: root }]),
+    tree,
+    // The authority snapshot: the tree a case sets, with the rows of the profile just read.
+    $queryRaw: vi.fn(async (_query: TemplateStringsArray, _user: string, organisationId: string) => {
+      const read = await profile.findUnique.mock.results.at(-1)?.value;
+      return authorityRows(tree.nodes, read.subsidiaryAccess.filter((a: { organisationId: string }) => a.organisationId === organisationId));
+    }),
     reviewedNotice: { findMany: vi.fn().mockResolvedValue([]) },
     consent: { findMany: vi.fn().mockResolvedValue([]) },
     profile,
@@ -85,9 +92,11 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     subsidiaryAccess: rows.map((r) => ({ categories: [], kind: 'assigned', role: 'standard_user', organisationId: organisationId ?? 'org-1', ...r })),
   });
   // The guard's same-organisation read answers the ids it is asked for that are in `inOrg`.
-  const organisation = (inOrg: string[], nodes: { id: string; parentId: string | null; nodeType?: string; control?: string }[] = []) =>
+  const organisation = (inOrg: string[], nodes: { id: string; parentId: string | null; nodeType?: string; control?: string }[] = []) => {
+    prisma.tree.nodes = nodes.length ? nodes : inOrg.map((id) => ({ id }));
     prisma.subsidiary.findMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) =>
       where.id ? inOrg.filter((id) => where.id!.in.includes(id)).map((id) => ({ id })) : nodes.map((n) => ({ nodeType: 'company', control: 'controlled', ...n })));
+  };
   const A = '11111111-1111-4111-8111-11111111111a';
   const B = '11111111-1111-4111-8111-11111111111b';
   const FOREIGN = '99999999-9999-4999-8999-999999999999';
@@ -162,16 +171,14 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
       { subsidiaryId: A, role: 'super_admin' }, { subsidiaryId: child, role: 'super_admin' },
       { subsidiaryId: B, role: 'super_admin' }, { subsidiaryId: leaf, role: 'standard_user' },
     ]));
-    organisation([A, B, child, leaf]);
-    prisma.$queryRaw.mockImplementation(async (_query, org, root) => {
-      expect(org).toBe('org-1');
-      return (root === A ? [A, child, leaf] : root === child ? [child, leaf] : [root]).map(id => ({ id }));
-    });
+    organisation([], [{ id: A, parentId: null }, { id: B, parentId: null }, { id: child, parentId: A }, { id: leaf, parentId: child }]);
     expect(await run(A)).toMatchObject({ accessibleSubsidiaryIds: [A, child, leaf], membership: { subsidiaryId: A } });
     expect((await run(child)).accessibleSubsidiaryIds).toEqual([child, leaf]);
     expect((await run(B)).accessibleSubsidiaryIds).toEqual([B]);
     expect(await run(leaf)).toMatchObject({ accessibleSubsidiaryIds: [leaf], role: 'standard_user' });
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
+    // One statement each, for the person in the selected organisation; the tree is read nowhere else.
+    expect(prisma.$queryRaw.mock.calls.map(([, ...values]) => values)).toEqual(Array(4).fill(['user-1', 'org-1', 'org-1']));
+    expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
   });
 
   describe('a company below a super-admin assignment (LP4-10, change 01)', () => {
@@ -185,7 +192,6 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
         { id: A, parentId: null }, { id: B, parentId: A }, { id: C, parentId: A }, { id: D, parentId: B },
         { id: CLOSED, parentId: A, nodeType: 'sector_group' },
       ]);
-      prisma.$queryRaw.mockImplementation(async (_query, _org, root) => (branches[root] ?? [root]).map(id => ({ id })));
     });
 
     it('selected, it narrows the scope to its own branch and names the assignment above as the authority root', async () => {
@@ -227,11 +233,22 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     });
   });
 
-  it('refuses a withdrawn selected root before reading descendants', async () => {
-    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: B, role: 'super_admin' }]));
-    organisation([A, B]);
+  it('judges a super admin on the rows read with the tree, not on those of the profile read before it', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
+    organisation([], [{ id: A, parentId: null }, { id: B, parentId: null }]);
+    // The assignment moved from A to B between the two reads.
+    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [{ subsidiaryId: B, kind: 'assigned', role: 'super_admin' }]) as never);
     await expect(run(A)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
-    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(await run()).toMatchObject({ role: 'super_admin', accessibleSubsidiaryIds: [B] });
+    // Withdrawn altogether: no company, and no role left over from the profile.
+    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, []) as never);
+    expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], membership: null });
+  });
+
+  it('a parent cycle in the tree ends the walk', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
+    organisation([], [{ id: A, parentId: B }, { id: B, parentId: A }]);
+    expect((await run(A)).accessibleSubsidiaryIds).toEqual([A, B]);
   });
 
   it('a super_admin in A and a standard user in B acts in the selected company alone, with the role held there', async () => {

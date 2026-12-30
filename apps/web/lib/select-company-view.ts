@@ -110,13 +110,12 @@ function onlyAssignedMembership(user: MembershipAccount): MembershipDTO | null {
 
 /**
  * Select the sole stored membership in this tab while keeping the personal
- * selector available. A company the person chose stays: an inherited tile, or
- * a retired company, which has no tile and is still answered as selected.
- * Nothing is selected for them once their company was dropped.
+ * selector available. Whatever the tab names stays, listed or not: an
+ * inherited tile, a retired company, or one an answer read before the choice
+ * does not list. Nothing is selected for them once their company was dropped.
  */
 export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, _pathname?: string, dropped = false): string | null {
-  if (!user || dropped || user.memberships.some((m) => m.key === storedKey)) return null;
-  if (storedKey !== null && user.selectedMembership === storedKey) return null;
+  if (!user || dropped || storedKey !== null) return null;
   return onlyAssignedMembership(user)?.key ?? null;
 }
 

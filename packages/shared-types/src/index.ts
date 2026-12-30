@@ -2040,6 +2040,15 @@ export interface RegistrationRequest {
 export const MEMBERSHIP_HEADER = 'X-TonyAI-Membership';
 /** The header value of the central reporter membership ("Merkezi raportör"). */
 export const CENTRAL_REPORTER_MEMBERSHIP = 'central_reporter';
+/**
+ * The request header (`true`) with which a client asks `GET /me` and
+ * `PATCH /me/preferences` for a super admin's inherited companies as well
+ * (LP4-10, change 01). Without it `memberships` lists the stored ones and, when
+ * it is selected, the inherited one alone. A web from before the change does
+ * not send it: that web answers a refused selection by opening the default
+ * company, so it is offered no company an older API would refuse.
+ */
+export const INHERITED_COMPANIES_HEADER = 'X-TonyAI-Inherited-Companies';
 
 /**
  * One membership of the signed-in person (`GET /me`; phase3 design D4): a

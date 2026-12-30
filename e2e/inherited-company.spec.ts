@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import type { AuthUser, SubsidiaryDTO, UserSummaryDTO } from '@tonyai/shared-types';
+import { INHERITED_COMPANIES_HEADER, type AuthUser, type SubsidiaryDTO, type UserSummaryDTO } from '@tonyai/shared-types';
 import enSelection from '../apps/web/messages/en/companySelection.json';
 import trSelection from '../apps/web/messages/tr/companySelection.json';
 import {
@@ -179,7 +179,7 @@ test('a refresh in a company that has left the branch leads to the picker, and n
 test('in Turkish and by keyboard alone; masterkey and auditor see the new company too', async ({ page, request }) => {
   const below = await addCompany(request, `E2E Test Co Inherited T ${run}`, SUB.energy);
   for (const email of [ADMIN_EMAIL, AUDITOR_EMAIL]) {
-    const me = await request.get(`${API_BASE}/me`, { headers: bearer(await getAccessToken(request, email)) });
+    const me = await request.get(`${API_BASE}/me`, { headers: { ...bearer(await getAccessToken(request, email)), [INHERITED_COMPANIES_HEADER]: 'true' } });
     expect(((await me.json()) as AuthUser).memberships.map((m) => m.subsidiaryId)).toContain(below);
   }
   const approver = await getAccessToken(request, APPROVER_EMAIL);

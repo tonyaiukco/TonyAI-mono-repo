@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { isWizardPath, retriesOnAuthEvent } from "@/lib/onboarding-view";
 import { automaticMembership, setupOrCompanyRedirect } from "@/lib/select-company-view";
-import { membershipDroppedFor, membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
+import { answersSelection, membershipDroppedFor, membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { useSignOut } from "@/lib/use-sign-out";
 import type { AuthUser } from "@/lib/types";
@@ -140,7 +140,10 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
     if (target) router.replace(target);
   }, [target, router]);
 
-  const onlyKey = staffPage ? null : automaticMembership(user, storedKey, path, dropped);
+  // While another organisation is being opened the account here is still the
+  // previous one's: nothing of it is selected.
+  const answered = useReportingContextStore((s) => user !== null && answersSelection(user, s.membership));
+  const onlyKey = staffPage || !answered ? null : automaticMembership(user, storedKey, path, dropped);
   // The membership is selected inside the organisation `/me` was read in, so
   // a person in several organisations keeps naming it.
   const organisationId = user?.selectedOrganisationId ?? undefined;

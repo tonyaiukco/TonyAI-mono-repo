@@ -1,4 +1,3 @@
-import { lockHierarchy } from '../auth/company-branch';
 import { lockEntryYears, readEntryDeclarations, recordIncluded } from '../inventory-boundary/entry-eligibility';
 import { readPackageSummary, sumPackageLines } from '../fuel-batches/package-summary';
 import { fuelBatchScopeWhere } from '../fuel-batches/fuel-batch-scope';
@@ -20,6 +19,7 @@ import {
   suggestBulkColumns,
   type BulkCategoryDefinition,
   type BulkColumnsDTO,
+  type BulkEligibilityDTO,
   type BulkFileKind,
   type BulkPeriodOverlapDTO,
   type BulkPreviewDTO,
@@ -39,7 +39,7 @@ import { errorBody } from '../common/api-error';
 import { sanitiseCallerText } from '../common/caller-text';
 import { BULK_FILE_LIMITS, bulkKnownHeaders, readBulkFile, readTooSlow, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
 import { assertPlanCovered, uncoveredCompanies } from './coverage';
-import { currentReader, type ReaderClient } from './current-reader';
+import { lockedReader, type ReaderClient } from './current-reader';
 import { captureException } from '../observability/sentry';
 import { PrismaService } from '../prisma/prisma.service';
 import { IMPORT_SOURCES_BUCKET } from '../storage/buckets';
@@ -134,6 +134,15 @@ async function applyBoundaries(tx: Pick<Prisma.TransactionClient, 'boundaryDecla
  * applied in one go, as the fuel upload's apply (`APPLY_TX`).
  */
 const SEND_TX = { timeout: 120_000, maxWait: 10_000 } as const;
+
+/** A final count: some row can be entered, or none. Null while an answer is still missing. */
+type Verdict = 'positive' | 'zero';
+function verdictOf(eligibility: BulkEligibilityDTO): Verdict | null {
+  if (mayProceedToPreview(eligibility)) return 'positive';
+  return eligibility.state === 'eligible' && eligibility.rows === 0 ? 'zero' : null;
+}
+/** What a plan takes from the organisation and the uploader; the rest is the file and its answers. */
+type SavedContext = Pick<PlanInput, 'authorised' | 'index' | 'register' | 'saved'>;
 
 const MIME: Readonly<Record<BulkFileType, string>> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -231,6 +240,8 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     let created: ImportBatch;
     try {
       created = await this.prisma.$transaction(async (tx) => {
+        // Reading a large file takes a while: the uploader as it stands now.
+        assertMayUpload(await lockedReader(tx, user), definition.category);
         await this.intents.adoptUpload(tx, intentId);
         const row = await tx.importBatch.create({
           data: {
@@ -387,6 +398,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     });
     if (!hasDataRows(read)) throw bulkErrors.noRows();
     const updated = await this.prisma.$transaction(async (tx) => {
+      // The upload before its uploader, as every step here locks them.
+      await tx.$queryRaw`SELECT 1 FROM import_batches WHERE id = ${upload.id}::uuid FOR UPDATE`;
+      assertMayUpload(await lockedReader(tx, user), upload.category!);
       const changed = await tx.importBatch.updateMany({
         where: { id: upload.id, state: { in: ['intake', 'draft'] } },
         data: { sheetName: read.sheet.name, headerRow: read.headerRow, totalRows: read.rows.length },
@@ -407,13 +421,19 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     return this.toDTO(user, updated, read, false);
   }
 
-  /** Discards a draft: its uploader only; the file is removed, the row kept as `discarded`. */
+  /**
+   * Discards a draft: its uploader only; the file is removed, the row kept as
+   * `discarded`. Under any membership of the uploader, since nothing is
+   * entered or judged by it — but one that still stands at the write.
+   */
   async discard(user: RequestUser, id: string): Promise<BulkUploadDTO> {
     const upload = await this.visible(user, id);
     if (upload.uploadedBy !== user.id) throw new ForbiddenException();
     if ((upload.state !== 'draft' && upload.state !== 'intake') || !upload.storagePath) throw bulkErrors.notDraft();
     const ref: ObjectRef = { bucket: IMPORT_SOURCES_BUCKET, path: upload.storagePath };
     const discarded = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM import_batches WHERE id = ${upload.id}::uuid FOR UPDATE`;
+      await lockedReader(tx, user);
       const changed = await tx.importBatch.updateMany({
         where: { id: upload.id, state: upload.state },
         data: { state: 'discarded', storagePath: null },
@@ -493,7 +513,8 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const context = await this.context(this.prisma, user, upload);
     const fileValues = this.fileValuesOf(body);
-    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers: NO_ANSWERS });
+    const file = { rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues };
+    const plan = planRows({ ...context, ...file, answers: NO_ANSWERS });
     const mine = authorisedEntities(context.register, context.authorised);
     // PR2 (item 29): the verdict with the answers given so far. A final,
     // positive count makes an intake a resumable draft (once per promotion); a
@@ -503,7 +524,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     // only a draft stored before PR2 — never promoted — that holds nothing
     // (no package, no record: it was never sent) is discarded.
     const answers = this.answersOf(body);
-    const input: PlanInput = { ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers };
+    const input: PlanInput = { ...context, ...file, answers };
     const answered = answers.entities.size + answers.fuels.size + answers.usages.size > 0 ? planRows(input) : plan;
     // Before the verdict: a zero counted under a narrower company would retire the draft.
     assertPlanCovered(answered, input, context.uncovered);
@@ -515,8 +536,8 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     // Decided on the upload as it stands under its row lock, not as read at
     // the start of this request: a concurrent values step may have promoted
     // or demoted it meanwhile (PR2 review).
-    if (mayProceedToPreview(eligibility)) upload = await this.settleVerdict(user, upload, 'positive');
-    else if (eligibility.state === 'eligible' && eligibility.rows === 0) upload = await this.settleVerdict(user, upload, 'zero');
+    const verdict = verdictOf(eligibility);
+    if (verdict) upload = await this.settleVerdict(user, upload, verdict, { ...file, answers });
     return {
       eligibility, boundaryExclusions, pricing: await this.packages.priceAllocation(user, answered.rows),
       uploadId: upload.id,
@@ -550,7 +571,8 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
     const context = await this.context(this.prisma, user, upload);
-    const input: PlanInput = { ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers };
+    const file = { rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers };
+    const input: PlanInput = { ...context, ...file };
     const plan = planRows(input);
     assertPlanCovered(plan, input, context.uncovered);
     // PR2 (item 29): only a final, positive count opens the preview, whatever
@@ -561,7 +583,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     // switched them since this request read the upload).
     const boundaryExclusions = await applyBoundaries(this.prisma, upload.organisationId, plan);
     if (!mayProceedToPreview(eligibilityOf(plan, answers, context, user, read.rows.length))) throw bulkErrors.notEligible();
-    if (upload.state === 'intake') upload = await this.settleVerdict(user, upload, 'positive');
+    if (upload.state === 'intake') upload = await this.settleVerdict(user, upload, 'positive', file);
     // An organisation with no key has stored no keyed row: nothing to repeat.
     const key = await readDedupeKey(this.prisma, upload.organisationId);
     if (key) await this.markRepeats(this.prisma, upload, plan, key);
@@ -672,10 +694,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       // takes them): an access change or an end of this organisation's
       // membership committed before this point is the one the rows are
       // judged by (phase3-round2-foundation).
-      await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
-      await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR SHARE`;
-      if (user.role === 'super_admin' && user.membership?.kind === 'company' && user.organisationId) await lockHierarchy(tx, user.organisationId);
-      const reader = await currentReader(tx, user);
+      const reader = await lockedReader(tx, user);
       assertMayUpload(reader, definition.category);
 
       const context = await this.context(tx, reader, upload);
@@ -835,8 +854,15 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
    * `bulk_preview_required` (nothing changed) when the locked upload's sheet
    * or header row is no longer the one the verdict was computed on. Answers
    * the upload as this request leaves it.
+   *
+   * A verdict that changes the upload is taken again under the locks an access
+   * change and a company move take (`lockedReader`): the wait for the upload's
+   * row may outlast the authority the first one was counted under. 403 or 404
+   * then, `bulk_upload_outside_selected_company` when a row's company left the
+   * selected one, `bulk_preview_required` when the count itself is another —
+   * nothing changed in each.
    */
-  private async settleVerdict(user: RequestUser, upload: ImportBatch, verdict: 'positive' | 'zero'): Promise<ImportBatch> {
+  private async settleVerdict(user: RequestUser, upload: ImportBatch, verdict: Verdict, file: Omit<PlanInput, keyof SavedContext>): Promise<ImportBatch> {
     const [fresh, removed] = await this.prisma.$transaction(async (tx): Promise<[ImportBatch, ObjectRef | null]> => {
       const [locked] = await tx.$queryRaw<Pick<ImportBatch, 'state' | 'storagePath' | 'sheetName' | 'headerRow'>[]>`
         SELECT state, storage_path AS "storagePath", sheet_name AS "sheetName", header_row AS "headerRow" FROM import_batches WHERE id = ${upload.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR UPDATE`;
@@ -844,6 +870,16 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       // at its start; a sheet or header change committed since then makes it
       // a verdict on other rows — nothing changes, as at the send (PR2 review).
       if (locked && (locked.sheetName !== upload.sheetName || locked.headerRow !== upload.headerRow)) throw bulkErrors.previewRequired();
+      if (locked?.state === (verdict === 'positive' ? 'intake' : 'draft')) {
+        const reader = await lockedReader(tx, user);
+        assertMayUpload(reader, upload.category!);
+        const context = await this.context(tx, reader, upload);
+        const input: PlanInput = { ...context, ...file };
+        const plan = planRows(input);
+        assertPlanCovered(plan, input, context.uncovered);
+        await applyBoundaries(tx, upload.organisationId, plan);
+        if (verdictOf(eligibilityOf(plan, file.answers, context, reader, file.rows.length)) !== verdict) throw bulkErrors.previewRequired();
+      }
       let ref: ObjectRef | null = null;
       if (verdict === 'positive' && locked?.state === 'intake') {
         await tx.importBatch.update({ where: { id: upload.id }, data: { state: 'draft' } });
@@ -865,7 +901,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
         }
       }
       return [await tx.importBatch.findUniqueOrThrow({ where: { id: upload.id } }), ref];
-    });
+    }, SEND_TX);
     if (removed) await this.intents.runNow([removed]);
     return fresh;
   }
@@ -1080,7 +1116,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const register = await loadRegister(client, upload.organisationId);
     const authorised = authorisedCompanies(user, upload.category!, register);
     const saved = await loadSavedChoices(client, upload.organisationId, upload.category!);
-    const uncovered = await uncoveredCompanies(client, user, upload.category!, register, authorised);
+    const uncovered = await uncoveredCompanies(client, user);
     return { register, index: nameIndex(register), authorised, saved, uncovered };
   }
 

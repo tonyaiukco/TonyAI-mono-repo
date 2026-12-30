@@ -130,6 +130,20 @@ describe('recent uploads ("Son yüklemeler")', () => {
     expect(await shown('root', ['root', 's1', 's2'])).toEqual([['unfinished', ['b1', 'b2']]]);
   });
 
+  it('names to a role lowered since the send only the packages it may still open, and counts them all (Codex F4)', async () => {
+    const batch = (id: string, subsidiaryId: string, over = {}) => ({ id, subsidiaryId, locationId: null, status: 'draft', category: 'Mobile Combustion', createdBy: OTHER, ...over });
+    const batches = [batch('granted', 'root'), batch('below', 's1'), batch('own-below', 's1', { createdBy: ME }), batch('other-category', 'root', { category: 'Water' }), batch('own-category', 'root', { category: 'Water', createdBy: ME })];
+    const lowered = {
+      ...user('standard_user'), accessibleSubsidiaryIds: ['root'], categoryGrants: { root: ['Mobile Combustion'] },
+      membership: { kind: 'company', subsidiaryId: 'root', authorityRootId: 'root' },
+    } as RequestUser;
+    for (const membershipKey of ['root', null]) {
+      const db = fakeDb([upload({ id: 'u', membershipKey, fuelBatches: batches })], [{ importBatchId: 'u', _count: { _all: 2 } }]);
+      const [listed] = (await listRecentUploads(db as never, lowered, 'Mobile Combustion')).items;
+      expect([listed!.status, listed!.stagedRows, listed!.packages.map((p) => p.fuelBatchId)]).toEqual(['unfinished', 2, ['granted', 'own-category']]);
+    }
+  });
+
   it('always lists the caller\'s draft and unfinished uploads, however many newer ones came after — newest first (owner review P2)', async () => {
     // 25 completed uploads newer than an interrupted send and a draft: the
     // latest page alone would hide both, and the send could not be resumed.

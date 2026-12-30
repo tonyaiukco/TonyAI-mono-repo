@@ -6,7 +6,7 @@ import { type SelectorPreferencesDTO, type SelectorTarget } from '@tonyai/shared
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { UUID_SHAPE } from '../common/parse-uuid-param.pipe';
 import { PrismaService } from '../prisma/prisma.service';
-import { AUTHORITY_NODE_SELECT, offeredCompanies } from './company-authority';
+import { offeredCompanies, readAuthoritySnapshot } from './company-authority';
 import { AllowUnselected } from './public.decorator';
 import { CurrentUser } from './current-user.decorator';
 import type { RequestUser } from './auth.types';
@@ -43,12 +43,12 @@ async function offeredIn(tx: Prisma.TransactionClient, userId: string, organisat
     where: { profileId: userId, organisationId: { in: organisationIds }, acceptedAt: { not: null }, removedAt: null, organisation: { archivedAt: null, offboardedAt: null } },
     select: { organisationId: true, role: true },
   });
-  const organisationId = { in: memberships.map(m => m.organisationId) };
-  const nodes = await tx.subsidiary.findMany({ where: { organisationId }, select: { ...AUTHORITY_NODE_SELECT, organisationId: true } });
-  const access = await tx.userSubsidiaryAccess.findMany({ where: { userId, organisationId }, select: { organisationId: true, subsidiaryId: true, kind: true, role: true } });
-  return new Set(memberships.flatMap(m => offeredCompanies(
-    nodes.filter(n => n.organisationId === m.organisationId), m.role, access.filter(a => a.organisationId === m.organisationId),
-  ).map(offered => offered.node.id)));
+  const offered = new Set<string>();
+  for (const { organisationId, role } of memberships) {
+    const { nodes, access } = await readAuthoritySnapshot(tx, userId, organisationId);
+    for (const { node } of offeredCompanies(nodes, role, access)) offered.add(node.id);
+  }
+  return offered;
 }
 
 @Injectable()

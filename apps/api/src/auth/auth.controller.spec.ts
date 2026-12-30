@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it, vi } from 'vitest';
-import { makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
+import { authorityRows, makeAuditor, makeMasterkey, makeStandardUser, makeSuperAdmin } from '../../test/helpers';
 import { AuthController } from './auth.controller';
 import type { RequestUser } from './auth.types';
 import type { PreferencesService } from './preferences.service';
@@ -16,15 +16,17 @@ function prismaFor(
   data: { accountRole?: string; companies?: { id: string }[]; rows?: { kind: string; role: string; subsidiary: { id: string } }[] } = {},
 ) {
   const rows = data.rows ?? [];
+  const companies = data.companies ?? rows.map((r) => r.subsidiary);
   return {
+    // The authority snapshot: the tree with the caller's rows, in one read.
+    $queryRaw: vi.fn(async () => authorityRows(companies, rows.map((r) => ({ kind: r.kind, role: r.role, subsidiaryId: r.subsidiary.id })))),
     reviewedNotice: { findMany: vi.fn(async () => []) },
     profile: {
       findUnique: vi.fn(async () => ({
         fullName: caller.fullName, role: data.accountRole ?? caller.role, language: 'en', theme: 'light', organisation: { onboardingCompletedAt },
       })),
     },
-    subsidiary: { findMany: vi.fn(async () => data.companies ?? rows.map((r) => r.subsidiary)) },
-    userSubsidiaryAccess: { findMany: vi.fn(async () => rows.map((r) => ({ kind: r.kind, role: r.role, subsidiaryId: r.subsidiary.id }))) },
+    subsidiary: { findMany: vi.fn(async () => companies) },
     // phase3-round2-foundation: the caller's one membership — the organisation
     // the request was read in, with the account's role there.
     organisationMembership: {
@@ -165,8 +167,8 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     id, legalName, tradingName: null, parentId: 'root', nodeType: 'company', control: 'controlled', retiredAt: null, logo: null, ...more,
   });
   const RETIRED = { retiredAt: new Date('2026-12-01T00:00:00Z') };
-  const me = (caller: RequestUser, data: Parameters<typeof prismaFor>[2]) =>
-    new AuthController(prismaFor(caller, new Date(), data) as never, {} as PreferencesService).me(caller);
+  const me = (caller: RequestUser, data: Parameters<typeof prismaFor>[2], inherited?: string) =>
+    new AuthController(prismaFor(caller, new Date(), data) as never, {} as PreferencesService).me(caller, inherited);
 
   it('two company roles: two memberships, each with the short name, the logo flag and the role held there', async () => {
     const caller = makeSuperAdmin({ accessibleSubsidiaryIds: [], membership: null });
@@ -191,13 +193,26 @@ describe('GET /me — memberships (phase3 design D4)', () => {
       node('sub-z', 'Zeta'),
     ];
     const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-b'], grantKinds: { 'sub-a': 'assigned' }, membership: { kind: 'company', subsidiaryId: 'sub-b', authorityRootId: 'sub-a' } });
-    const body = await me(caller, { companies, rows: [{ kind: 'assigned', role: 'super_admin', subsidiary: { id: 'sub-a' } }] });
+    const body = await me(caller, { companies, rows: [{ kind: 'assigned', role: 'super_admin', subsidiary: { id: 'sub-a' } }] }, 'true');
     expect(body.memberships.map((m) => [m.key, m.role, m.authorityRootId])).toEqual([
       ['sub-a', 'super_admin', 'sub-a'], ['sub-b', 'super_admin', 'sub-a'], ['sub-d', 'super_admin', 'sub-a'],
     ]);
     expect(body).toMatchObject({ selectedMembership: 'sub-b', selectedAuthorityRoot: 'sub-a', accessibleSubsidiaryIds: ['sub-b'] });
     // The person's own assignment, never one at the inherited company.
     expect(body.access).toEqual([{ subsidiaryId: 'sub-a', categories: [], kind: 'assigned' }]);
+  });
+
+  it('a client that does not ask for inherited companies is listed the stored ones and the one it selected (an older web during a rollout)', async () => {
+    const data = {
+      companies: [node('sub-a', 'Alpha'), node('sub-b', 'Beta', { parentId: 'sub-a' }), node('sub-c', 'Gamma', { parentId: 'sub-a' })],
+      rows: [{ kind: 'assigned', role: 'super_admin', subsidiary: { id: 'sub-a' } }],
+    };
+    const at = (subsidiaryId: string) => makeSuperAdmin({ membership: { kind: 'company', subsidiaryId, authorityRootId: 'sub-a' } });
+    const keys = async (selected: string, asked?: string) => (await me(at(selected), data, asked)).memberships.map((m) => m.key);
+    expect(await keys('sub-a')).toEqual(['sub-a']);
+    expect(await keys('sub-b')).toEqual(['sub-a', 'sub-b']);
+    expect(await keys('sub-b', 'false')).toEqual(['sub-a', 'sub-b']);
+    expect(await keys('sub-b', 'true')).toEqual(['sub-a', 'sub-b', 'sub-c']);
   });
 
   it('a retired inherited selection has no tile and still states its authority root', async () => {

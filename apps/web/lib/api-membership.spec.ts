@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
+import { INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
 
 /**
  * The selected membership on the wire (phase3 task 5.1, design D3): every
@@ -8,9 +8,10 @@ import { MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
  * longer recognises is dropped and the account read again.
  */
 
+const session = vi.hoisted(() => ({ userId: 'user-a' }));
 vi.mock('./supabase', () => ({
   getSupabaseBrowserClient: () => ({
-    auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: 'user-a' } } } }) },
+    auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token', user: { id: session.userId } } } }) },
   }),
 }));
 
@@ -31,6 +32,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  fetchMock.mockReset();
+  session.userId = 'user-a';
   store().clear();
 });
 
@@ -148,14 +151,109 @@ describe('the selected organisation (phase3-round2-foundation)', () => {
     expect(store().membership).toBeNull();
   });
 
-  it('a 404 organisation_not_found on GET /me drops the selection and reads the account again', async () => {
+  it('a 404 organisation_not_found on GET /me drops the selection, says so, and reads the account again', async () => {
     store().selectMembership('user-a', 'company-a', 'org-gone');
     fetchMock
       .mockImplementationOnce(async () => answer({ statusCode: 404, code: 'organisation_not_found', message: 'Organisation not found' }, 404))
       .mockImplementationOnce(async () => answer({ id: 'me' }));
     await expect(api.me()).resolves.toEqual({ id: 'me' });
-    expect(store().membership).toBeNull();
+    // Kept as dropped: the one organisation left is never opened in its place.
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, dropped: true });
     expect(sent(1)[ORGANISATION_HEADER]).toBeUndefined();
   });
 });
 
+describe('an account answer is the one of the selection the tab holds when it arrives (Codex review, F8)', () => {
+  const listed = [{ key: 'company-a' }, { key: 'company-b' }];
+  const at = (selectedMembership: string | null) => ({ id: 'user-a', selectedOrganisationId: 'org', selectedMembership, memberships: listed });
+  /** The answer read under A, B being chosen before it arrives. */
+  const lateFromA = async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    return answer(at('company-a'));
+  };
+
+  it('a late success of another company, both listed in both answers, is read again under the one chosen since', async () => {
+    store().selectMembership('user-a', 'company-a', 'org');
+    fetchMock.mockImplementationOnce(lateFromA).mockImplementationOnce(async () => answer(at('company-b')));
+    await expect(api.me()).resolves.toMatchObject({ selectedMembership: 'company-b' });
+    expect([sent(0)[MEMBERSHIP_HEADER], sent(1)[MEMBERSHIP_HEADER]]).toEqual(['company-a', 'company-b']);
+    expect(store().membership?.key).toBe('company-b');
+  });
+
+  it('a language change answered late saves once and reads the account of the company chosen since', async () => {
+    store().selectMembership('user-a', 'company-a', 'org');
+    fetchMock.mockImplementationOnce(lateFromA).mockImplementationOnce(async () => answer(at('company-b')));
+    await expect(api.updateMyPreferences({ language: 'tr' })).resolves.toMatchObject({ selectedMembership: 'company-b' });
+    expect(fetchMock.mock.calls.map(([url, init]) => [init.method ?? 'GET', String(url).split('/api/v1')[1] ?? url])).toEqual([
+      ['PATCH', expect.stringContaining('/me/preferences')], ['GET', expect.stringMatching(/\/me$/)],
+    ]);
+  });
+
+  it('a late failure is the caller\'s and drops nothing of the company chosen since', async () => {
+    store().selectMembership('user-a', 'company-a', 'org');
+    fetchMock.mockImplementationOnce(async () => {
+      store().selectMembership('user-a', 'company-b', 'org');
+      return answer({ statusCode: 500, code: 'internal_error', message: 'x' }, 500);
+    });
+    await expect(api.me()).rejects.toMatchObject({ status: 500 });
+    expect(store().membership?.key).toBe('company-b');
+  });
+
+  it('another person signed in to the tab meanwhile: their account is read, never the previous one\'s', async () => {
+    fetchMock
+      .mockImplementationOnce(async () => { store().clear(); session.userId = 'user-b'; return answer(at('company-a')); })
+      .mockImplementationOnce(async () => answer({ id: 'user-b', selectedMembership: null }));
+    await expect(api.me()).resolves.toMatchObject({ id: 'user-b' });
+  });
+
+  it('an answer for another company than the one named, with no change since, drops the selection', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    fetchMock.mockImplementation(async () => answer(at('company-a')));
+    await api.me();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org', dropped: true });
+  });
+
+  it('asks for the inherited companies on both account answers, and nowhere else', async () => {
+    fetchMock.mockImplementation(async () => answer({ id: 'user-a' }));
+    await api.me();
+    await api.updateMyPreferences({ language: 'en' });
+    await api.listSelectorPreferences();
+    expect([0, 1, 2].map((call) => sent(call)[INHERITED_COMPANIES_HEADER])).toEqual(['true', 'true', undefined]);
+  });
+});
+
+describe('a screen\'s request refused as an unknown company (Codex review, F11)', () => {
+  const gone = () => answer({ statusCode: 404, code: 'subsidiary_not_found', message: 'Not found' }, 404);
+  const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^.*\/api\/v1/, ''));
+  const settled = async (reads: number) => { await vi.waitFor(() => expect(paths().filter((p) => p === '/me')).toHaveLength(reads)); await new Promise((r) => setTimeout(r, 0)); };
+
+  it('the selection itself is lost: dropped once, however many requests failed', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      const key = (init.headers as Record<string, string>)[MEMBERSHIP_HEADER];
+      return key ? gone() : answer(String(url).endsWith('/me') ? { id: 'user-a', selectedMembership: null } : []);
+    });
+    const failed = await Promise.allSettled([api.listSubsidiaries(), api.listSubsidiaries(), api.listSubsidiaries()]);
+    expect(failed.every((r) => r.status === 'rejected')).toBe(true);
+    await settled(2);
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org', dropped: true });
+    expect(location.assign).not.toHaveBeenCalled(); // the gate opens the picker
+  });
+
+  it('the request\'s own target is unknown: the selection stands, after one read', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    const before = store().membership;
+    fetchMock.mockImplementation(async (url: string) => (String(url).endsWith('/me') ? answer({ id: 'user-a', selectedMembership: 'company-b' }) : gone()));
+    await expect(api.listSubsidiaries()).rejects.toMatchObject({ code: 'subsidiary_not_found' });
+    await settled(1);
+    expect(store().membership).toBe(before);
+  });
+
+  it('nothing is read when nothing was selected', async () => {
+    fetchMock.mockImplementation(async () => gone());
+    await expect(api.listSubsidiaries()).rejects.toMatchObject({ code: 'subsidiary_not_found' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(paths()).not.toContain('/me');
+  });
+});

@@ -1,5 +1,4 @@
-import { AUTHORITY_NODE_SELECT, companyAuthorities } from './company-authority';
-import { companyBranch } from './company-branch';
+import { branchOf, companyAuthorities, readAuthoritySnapshot } from './company-authority';
 import { requireNotices } from './reviewed-notices';
 import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
 import {
@@ -191,12 +190,13 @@ interface AccessRow {
  * default-denies) and the least role — the role left on the profile is never used.
  */
 export function membershipProfile(
-  profile: { role: RequestUser['role']; subsidiaryAccess: Array<AccessRow & { organisationId: string }> },
+  profile: { id: string; role: RequestUser['role']; subsidiaryAccess: Array<AccessRow & { organisationId: string }> },
   membership: ActiveMembership | null,
-): { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] } {
+): { id: string; organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] } {
   // The least role: an organisation-wide role held elsewhere acts nowhere here.
-  if (!membership) return { organisationId: null, role: 'standard_user', subsidiaryAccess: [] };
+  if (!membership) return { id: profile.id, organisationId: null, role: 'standard_user', subsidiaryAccess: [] };
   return {
+    id: profile.id,
     organisationId: membership.organisationId,
     role: membership.role,
     subsidiaryAccess: profile.subsidiaryAccess.filter((a) => a.organisationId === membership.organisationId),
@@ -239,7 +239,7 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 export async function readAccess(
   prisma: Pick<PrismaService, 'subsidiary' | 'userSubsidiaryAccess' | '$queryRaw'>,
-  profile: { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] },
+  profile: { id: string; organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] },
   selection: string | null | undefined,
   options: { allowUnselected?: boolean } = {},
 ): Promise<ResolvedAccess> {
@@ -288,11 +288,15 @@ export async function readAccess(
 
   if (!can(profile.role, 'scope.granted')) return none(profile.role); // a role this build does not know gets nothing
 
-  const ids = [...new Set(profile.subsidiaryAccess.map((a) => a.subsidiaryId))];
+  // A super-admin assignment is a scope over the tree: its rows and the tree
+  // are read again together, and the rows of the profile's own read not used.
+  const tree = profile.subsidiaryAccess.some((a) => a.role === 'super_admin' && a.kind !== 'central_reporter')
+    ? await readAuthoritySnapshot(prisma, profile.id, profile.organisationId) : null;
+  const ids = tree ? [] : [...new Set(profile.subsidiaryAccess.map((a) => a.subsidiaryId))];
   const sameOrg = ids.length
     ? new Set((await prisma.subsidiary.findMany({ where: { id: { in: ids }, organisationId: profile.organisationId }, select: { id: true } })).map((s) => s.id))
     : new Set<string>();
-  const rows = profile.subsidiaryAccess.filter((a) => sameOrg.has(a.subsidiaryId));
+  const rows: AccessRow[] = tree ? tree.access : profile.subsidiaryAccess.filter((a) => sameOrg.has(a.subsidiaryId));
   const companyRows = rows.filter((a) => !isGrantKind(a.kind) || a.kind === 'assigned');
   const grantRows = rows.filter((a) => a.kind === 'central_reporter');
   const keys = [...companyRows.map((a) => a.subsidiaryId), ...(grantRows.length ? [CENTRAL_REPORTER_MEMBERSHIP] : [])];
@@ -323,13 +327,12 @@ export async function readAccess(
 
   if (!UUID_SHAPE.test(key)) throw new ResourceNotFoundError('subsidiary_not_found');
   const row = companyRows.find((a) => a.subsidiaryId === key);
-  if (!row && companyRows.some((a) => a.role === 'super_admin')) {
-    const nodes = await prisma.subsidiary.findMany({ where: { organisationId: profile.organisationId }, select: AUTHORITY_NODE_SELECT });
-    const inherited = companyAuthorities(nodes, companyRows).get(key);
+  if (!row && tree) {
+    const inherited = companyAuthorities(tree.nodes, companyRows).get(key);
     if (!inherited) throw new ResourceNotFoundError('subsidiary_not_found');
     return {
       ...none(inherited.role),
-      accessibleSubsidiaryIds: await companyBranch(prisma, profile.organisationId, key),
+      accessibleSubsidiaryIds: branchOf(tree.nodes, key),
       grantKinds: { [inherited.rootId]: 'assigned' },
       membership: { kind: 'company', subsidiaryId: key, authorityRootId: inherited.rootId },
     };
@@ -337,9 +340,7 @@ export async function readAccess(
   if (!row || !isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
   const access: ResolvedAccess = {
     ...none(row.role),
-    accessibleSubsidiaryIds: row.role === 'super_admin'
-      ? await companyBranch(prisma, profile.organisationId, row.subsidiaryId)
-      : [row.subsidiaryId],
+    accessibleSubsidiaryIds: row.role === 'super_admin' && tree ? branchOf(tree.nodes, row.subsidiaryId) : [row.subsidiaryId],
     grantKinds: { [row.subsidiaryId]: 'assigned' },
     membership: { kind: 'company', subsidiaryId: row.subsidiaryId, authorityRootId: row.subsidiaryId },
   };

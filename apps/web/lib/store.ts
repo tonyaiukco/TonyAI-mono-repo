@@ -11,8 +11,8 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   loaded: false,
-  // A late `/me` read in the previous organisation never replaces the
-  // account of the one selected since (phase3-round2 task 3.1).
+  // A late `/me` read under a previous selection never replaces the account
+  // of the one made since (phase3-round2 task 3.1; LP4-10, change 01).
   setUser: (user) => {
     if (user && !answersSelection(user, useReportingContextStore.getState().membership)) return;
     set({ user, loaded: true });
@@ -113,7 +113,8 @@ interface ReportingContextState {
   /** Choose an organisation before any of its memberships (phase3-round2 task
    *  3.1): its companies are read next, under `X-TonyAI-Organisation` alone. */
   selectOrganisation: (userId: string, organisationId: string) => void;
-  /** The selected company left the person's access: none is selected, and the picker says so. */
+  /** The selected company, or with none named its whole organisation, left the
+   *  person's access: none is selected, and the picker says so. */
   dropMembership: (userId: string, organisationId?: string) => void;
   /** Put back the selection a failed choice replaced. */
   restoreMembership: (membership: SelectedMembership | null) => void;
@@ -176,15 +177,22 @@ export function isCurrentOrganisationGeneration(generation: number): boolean {
 
 /**
  * Whether an account read answers the tab's selection: always, unless the
- * selection names an organisation for this person and the answer was read in
- * another one (a response that arrived after a switch).
+ * selection names an organisation or a membership for this person and the
+ * answer was read in another one (a response that arrived after a switch).
  */
 export function answersSelection(
-  user: Pick<AuthUser, "id"> & Partial<Pick<AuthUser, "selectedOrganisationId">>,
+  user: Pick<AuthUser, "id"> & Partial<Pick<AuthUser, "selectedOrganisationId" | "selectedMembership">>,
   membership: SelectedMembership | null,
 ): boolean {
-  if (!membership?.organisationId || membership.userId !== user.id || user.selectedOrganisationId === undefined) return true;
-  return user.selectedOrganisationId === membership.organisationId;
+  if (!membership || membership.userId !== user.id) return true;
+  if (membership.organisationId && user.selectedOrganisationId !== undefined && user.selectedOrganisationId !== membership.organisationId) return false;
+  return membership.key === null || user.selectedMembership === undefined || user.selectedMembership === membership.key;
+}
+
+/** Whether two selections name the same membership of the same person. */
+export function sameSelection(a: SelectedMembership | null, b: SelectedMembership | null): boolean {
+  return a === b || (a !== null && b !== null && a.userId === b.userId && a.key === b.key
+    && (a.organisationId ?? null) === (b.organisationId ?? null) && a.dropped === b.dropped);
 }
 
 /** The selected organisation, only for the user it belongs to (phase3-round2-foundation). */

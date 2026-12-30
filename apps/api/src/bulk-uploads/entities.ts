@@ -148,8 +148,11 @@ export function nameIndex(register: EntityRegister): Map<string, RegisterEntity[
   return index;
 }
 
-/** A saved entity answer: a register entity (by its key), or out of scope. */
-export type SavedEntityAnswer = { entityKey: string } | typeof BULK_OUT_OF_SCOPE;
+/**
+ * A saved entity answer: a register entity (by its key), or out of scope. The
+ * company is named beside the key as well: a retired entity is not in the register.
+ */
+export type SavedEntityAnswer = { entityKey: string; subsidiaryId?: string } | typeof BULK_OUT_OF_SCOPE;
 
 /**
  * How a name is settled, before any answer the current upload gives:
