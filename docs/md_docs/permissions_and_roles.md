@@ -21,8 +21,8 @@ TonyAI uses the four roles of INC-2.6 §1 (`inc26-roles-approval-chain`, 2026-11
 | Role | Responsibility | Data Scope |
 | :--- | :--- | :--- |
 | `masterkey` | The organisation's administrator: its group tree (companies, their control, the consolidation approach), facilities, period locks, targets, the inventory boundary, report capture and issue, users and roles | The whole organisation; holds no grant. There is no platform-wide administrator (D18) |
-| `super_admin` | Enters records and decides a standard user's records in its companies; manages their facilities; creates a `child_company` under one of its companies (and is granted it); writes its companies' inventory-boundary declarations in the open version; invites standard users into its companies | The companies it is explicitly assigned and, under the selected membership, every company and location beneath it in the current tree (Phase 3 Round 6 item 40). The stored grant still names one company; the branch is read from the tree on each request, so a company moved out of the branch leaves the scope |
-| `standard_user` | Enters, edits, submits and bulk-uploads records in its ticked categories | The companies it is granted, narrowed to the categories ticked on each grant. A central reporter grant (`central_reporter.grant`) is a membership of its own: it acts as a standard user in the companies and categories it names, and needs no company role beside it ([D-20261126-01](../decisions/log/2026-11.md#d-20261126-01), [D-20261130-01](../decisions/log/2026-11.md#d-20261130-01)) |
+| `super_admin` | Enters records and decides attempts routed to its selected company; manages their facilities; creates a `child_company` under one of its companies (and is granted it); edits its companies' current annual declarations in open years and may remove eligible empty companies it created within scope; invites standard users into its companies | The companies it is explicitly assigned and, under the selected membership, every company and location beneath it in the current tree (Phase 3 Round 6 item 40). The stored grant still names one company; the branch is read from the tree on each request, so a company moved out of the branch leaves the scope |
+| `standard_user` | Enters, edits, submits and bulk-uploads records in its ticked categories | The companies it is granted, with the categories ticked on each grant, plus read access to the user's own records within those companies. A central reporter grant (`central_reporter.grant`) is a membership of its own: it acts as a standard user in the companies and categories it names, and needs no company role beside it ([D-20261126-01](../decisions/log/2026-11.md#d-20261126-01), [D-20261130-01](../decisions/log/2026-11.md#d-20261130-01)) |
 | `auditor` | Reads everything, changes nothing | The whole organisation; holds no grant |
 
 No account is assigned to an associate or a sector group (`subsidiary_not_assignable`, `inc26-group-tree`).
@@ -39,7 +39,7 @@ Every row is a capability of `ROLE_CAPABILITIES` in `@tonyai/shared-types`, aske
 | `scope.granted` | Works only in granted companies (a super_admin: the selected company's branch) | ❌ | ✅ | ✅ | ❌ |
 | `scope.categories` | Further narrowed by the categories ticked on each grant | ❌ | ❌ | ✅ | ❌ |
 | `record.author` | Create, edit, delete, submit and recall records, attach evidence (own records only — D02, Decisions 2026-11-12) | ✅ | ✅ | ✅ | ❌ |
-| `record.decide` | Take into review, return and approve — routed by `recordApprover`; never a record one created unless a masterkey (D01) | ✅ | ✅ | ❌ | ❌ |
+| `record.decide` | Take into review, return and approve — stored queue and current eligibility, with `recordApprover` as the legacy fallback; never a record one created unless a masterkey (D01) | ✅ | ✅ | ❌ | ❌ |
 | `record.void` | Void an approved record | ✅ | ❌ | ❌ | ❌ |
 | `record.delete_any_draft` | Delete a draft or returned record someone else created | ✅ | ❌ | ❌ | ❌ |
 | `record.copy_any_voided` | Copy a voided record someone else created into a new draft | ✅ | ❌ | ❌ | ❌ |
@@ -52,9 +52,9 @@ Every row is a capability of `ROLE_CAPABILITIES` in `@tonyai/shared-types`, aske
 | `location.write` | Create, edit and delete facilities (a super_admin in its selected branch; renaming a facility is the masterkey's alone) | ✅ | ✅ | ❌ | ❌ |
 | `period_lock.write` | Lock and unlock a period | ✅ | ❌ | ❌ | ❌ |
 | `target.write` · `intensity.write` | Targets and intensity denominators | ✅ | ❌ | ❌ | ❌ |
-| `boundary.write` | Open, confirm and delete an inventory-boundary version | ✅ | ❌ | ❌ | ❌ |
-| `boundary.write_granted` | Write and withdraw a company's declaration in the open version (a super_admin for its selected branch) | ✅ | ✅ | ❌ | ❌ |
-| `dataset.capture` · `dataset.capture_open_boundary` | Capture a report dataset (freezing an open version) | ✅ | ❌ | ❌ | ❌ |
+| `boundary.write` | Legacy version guard. The guarded mutation routes return 410 | ✅ | ❌ | ❌ | ❌ |
+| `boundary.write_granted` | Edit a company's current annual declaration (a super_admin for its selected branch) | ✅ | ✅ | ❌ | ❌ |
+| `dataset.capture` · `dataset.capture_open_boundary` | Capture an immutable copy of the current annual declaration | ✅ | ❌ | ❌ | ❌ |
 | `report.issue` · `report.issue_final` | Issue a report, and a final | ✅ | ❌ | ❌ | ❌ |
 | `dataset.read` | Read captured datasets and issued reports | ✅ | ❌ | ❌ | ✅ |
 | `report.generate` | Live reports and exports (a super_admin within its companies) | ✅ | ✅ | ❌ | ✅ |
@@ -85,7 +85,7 @@ The UI must show or hide navigation, pages, buttons, and actions based on role.
 
 ### Action Button Rules
 - `Add company` renders for a masterkey (`company.write`); a super_admin sees `Add child company` under a company of its selected branch (`company.create_child`)
-- `Approve` and `Return` render for the record's approver (`recordApprover`): a super_admin of the record's company for anyone else's record; the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's record is decided by any masterkey, its author included (recorded as `self_approve`, R1); a super_admin never decides a record it created (D01; [D-20261125-06](../decisions/log/2026-11.md#d-20261125-06), [D-20261125-05](../decisions/log/2026-11.md#d-20261125-05))
+- `Approve` and `Return` follow the pending submission’s [review assignment](../architecture/security.md#record-lifecycle-who-decides-a-record). A super_admin cannot decide a record they created.
 - Only a masterkey locks or unlocks a period (`period_lock.write`) or voids an approved record (`record.void`)
 - `Save Draft` and `Submit for Review` render for every role that authors records (`record.author`: masterkey, super_admin, standard_user); `Submit for Review` only on the viewer's own record (D02)
 
@@ -100,19 +100,14 @@ If record status is `submitted`, `approved`, or `locked`:
 ## 5. Action Protection Rules
 
 ## 5.1 Submit Button
-The Submit button must be disabled when:
-- required fields are incomplete
-- required evidence is missing
-- anomaly comment is required but empty
-- record is locked
-- user lacks permission
+The form checks authorisation, the period lock and required inputs. Submission can save the draft before checking required evidence and the reason for a flagged variance. A refusal at that stage leaves a draft for correction. See `apps/web/app/data-entry/page.tsx`.
 
 ## 5.2 Approval Button
-The Approve button must only be enabled for the record's approver (`recordApprover`, §4.1), when record status is:
+Approval requires the routed decision maker and a pending record in either state.
 - `submitted`
 - `under_review`
 
-The approver is a super_admin of the record's company for anyone else's record, and the masterkey for a super_admin's record and as the fallback when the company has no active super_admin. A masterkey's record is decided by any masterkey, its author included (recorded as `self_approve`, R1); a super_admin never decides a record it created (decision D01; the API answers 403 otherwise). Each submission stores its receiving company, and the decider is a super_admin whose selected membership is that company. With the switch `review_ancestor_routing` off (the default) the receiver is the record's own company, as above. It is on in QA and production: a fresh attempt goes to the nearest company above the record's owner, the owner first, with an active, explicitly assigned super_admin, and to the masterkeys when there is none or when the author is a reviewer anywhere in the organisation. A pending attempt keeps the receiver it was submitted to ([security](../architecture/security.md#record-lifecycle-who-decides-a-record)). Only the author may submit (D02), so the creator and the submitter are the same person.
+Each submission stores the receiving queue. With `REVIEW_ANCESTOR_ROUTING` enabled the nearest staffed company, starting at the record owner, can receive the attempt. Reviewer authors and a missing receiver route to masterkeys. The current selected membership must authorise the decision. A pending assignment survives staffing changes. Only a masterkey can approve its own record (`self_approve`). See [record lifecycle](../architecture/security.md#record-lifecycle-who-decides-a-record) for the legacy fallback.
 
 ## 5.2a Concurrent changes
 Two people acting on one record at once are serialised by the API (LP1-01): the second request runs after the first commits and is re-checked against the result. If it no longer holds — the record was approved while a reviewer was opening it, submitted while its author was still editing — the API answers 409 "This record was changed by someone else while your request was in progress. Reload it and try again." and changes nothing.

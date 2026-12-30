@@ -1,6 +1,6 @@
 # Hosted releases
 
-One line per release that reached a hosted environment, newest first: the date of the release, the environment, the revision, the pull request, and the retest or read-back. The orchestrator adds a line when a release is read back; the narrative stays in the pull request. Earlier releases are recorded in the former planning file, kept in the tag `planning-file-final` (see [`docs/README.md`](../README.md#history)); the runbook of each operation is [`infra/runbooks/11-qa-hosted.md`](../../infra/runbooks/11-qa-hosted.md).
+One line per release that reached a hosted environment, newest first: the date of the release, the environment, the revision, the pull request, and the retest or read-back. The orchestrator adds a line when a release is read back; the narrative stays in the pull request. Earlier releases are recorded in the former planning file, kept in the tag `planning-file-final` (see [`docs/README.md`](../README.md#history)); the runbook of each QA operation is [`infra/runbooks/11-qa-hosted.md`](../../infra/runbooks/11-qa-hosted.md), and of each production release [`infra/runbooks/17-production-deploy.md`](../../infra/runbooks/17-production-deploy.md).
 
 | Date | Env | Revision | Pull request | Retest / read-back |
 |---|---|---|---|---|

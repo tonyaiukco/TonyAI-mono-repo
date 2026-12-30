@@ -44,7 +44,7 @@ One row per task card (states and columns defined in [execution rules § B3.4](e
 | LP5-01 | BACKLOG | Codex (independent QA) | — | — | — | G1, G2, G3, G4 | — |
 | LP5-02 | BACKLOG | External vendor; Codex prepares + fixes | — | — | — | G1–G4 for the final assessment | Out of G5; planned later, on the owner's word ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)) |
 | LP5-03 | BACKLOG | Claude Code with the owner | — | — | isolated load/restore environment | LP4-05, LP1-02, LP2-03 | — |
-| LP5-04 | BACKLOG | Owner + Codex | — | — | — | LP5-01/02/03, LP2-04 | — |
+| LP5-04 | BACKLOG | Owner + Codex | — | — | — | LP5-01, LP5-03, LP2-04 (not LP5-02, [D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)) | — |
 | LP6-01 | BACKLOG | Owner; Codex supports | — | — | — | G5 + user launch approval | — |
 | LP6-02 | BACKLOG | Owner | — | — | — | LP6-01 + a real reporting cycle | — |
 | LP7-01 | DEFERRED | — (post-pilot) | — | — | — | G6 | — |
@@ -167,8 +167,8 @@ Every card states dependencies, suggested owner, edit area, deliverables and acc
 - [x] Phase 3 Fixes v3, QA's 17 items (#400–#407; [D-20261204-01](../decisions/log/2026-12.md#d-20261204-01) to -03).
 - [x] Rounds 2–5, items 18–39 without 24 (#411–#426), Round 6, items 40–41 (#428–#434, #437) and Round 7, items 42–45 (#438–#448).
 - [x] O7, dashboard completeness and location closure (#450–#452; [D-20261215-01](../decisions/log/2026-12.md#d-20261215-01)). The brief's section 3, the assistant, waits for the provider and the KVKK ruling.
-- [x] QA's T1–T11 with the real files, by the owner's statement ([D-20261230-01](../decisions/log/2026-12.md#d-20261230-01)).
-- [x] QA's retests of Rounds 3–7 and O7, counted as done for now ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
+- [x] QA's T1–T11 with the real files finished, by the owner's statement ([D-20261230-01](../decisions/log/2026-12.md#d-20261230-01)). Finished is not passed: no result was given, and the removals of [D-20261202-02](../decisions/log/2026-12.md#d-20261202-02) wait for the owner's word that the round passed.
+- [x] QA's retests of Rounds 3–7 and O7, counted as done for now; no pass is claimed ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - [x] The new bug list sorted: items 46–56 are worked in [LP4-10](#lp4-10--product-package-v11). Follow-ups per package: [open questions](open-questions/README.md).
 - **Done when:** QA's results are recorded and no accepted defect is open.
 
@@ -228,7 +228,7 @@ Test design and external scheduling start earlier; a qualification result only a
 
 > *LP5-02 is out of G5 ([D-20261130-04](../decisions/log/2026-11.md#d-20261130-04)), so this card does not wait on it; the security evidence it lists is what G5's remaining checks require.*
 
-- **Depends on:** LP5-01/02/03 and LP2-04. **Owner:** coordinator + operations owner. **Area:** release checklist, runbooks and central documentation.
+- **Depends on:** LP5-01, LP5-03 and LP2-04. **Owner:** coordinator + operations owner. **Area:** release checklist, runbooks and central documentation.
 - [ ] Identify candidate SHA/images/migrations/config, factor releases, policies, UAT and security evidence.
 - [ ] Name deployment, incident, support, user administration, factor release and restore owners.
 - [ ] Confirm production isolation, no-demo checks, monitoring and a concrete rollback/communication plan.
@@ -245,8 +245,7 @@ Test design and external scheduling start earlier; a qualification result only a
 - [ ] Actual release containers, migration and rollback pass.
 - [ ] Production environment (LP2-04) recreated from versioned configuration; invitation and reset email delivered from the verified domain; zero demo rows.
 - [ ] Capacity and DB-plus-Storage recovery meet agreed budgets.
-- [ ] Security findings closed/retested; privacy/retention decisions recorded.
-  - *Out of G5 by the owner's decision [D-20261130-04](../decisions/log/2026-11.md#d-20261130-04): it belongs to LP5-02, which leaves G5 and will be planned later. G5 closes on the other ten checks; tenant isolation stays in G5 through the check above proved by the project's own tests.*
+- *Not a G5 check:* security findings closed/retested and privacy/retention decisions recorded. *Out of G5 by the owner's decision [D-20261130-04](../decisions/log/2026-11.md#d-20261130-04): it belongs to LP5-02, which leaves G5 and will be planned later. G5 closes on the ten checks in this list; tenant isolation stays in G5 through the check above proved by the project's own tests.*
 - [ ] Product/domain acceptance and operational handover complete.
 - [ ] User approves opening this candidate to the pilot customer.
 

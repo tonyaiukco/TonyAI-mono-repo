@@ -5,7 +5,7 @@ How a task card is assigned, worked, handed off and called done: the start-here 
 ## B1. Start here
 
 1. Read [`CLAUDE.md`](../../CLAUDE.md), [`docs/status/STATUS.md`](../status/STATUS.md), your task card in [`docs/plan/backlog.md`](backlog.md), this file's sections B1–B4 and B8–B9, the assessment findings your card cites in [`docs/plan/architecture-assessment-2026-09-27.md`](architecture-assessment-2026-09-27.md) (section C5, F01–F18), and the gates and the order of the milestones in [`docs/plan/launch-plan.md`](launch-plan.md). Then inspect the code. `CLAUDE.md` holds the repository conventions whatever your platform is called; your platform's own system and user instructions still govern how you execute.
-2. Read further only what your card points to. A decision cited by identifier (`D-YYYYMMDD-NN`) or by date: find its row in [`docs/decisions/README.md`](../decisions/README.md) and open that one entry. Earlier review follow-ups of your package: open its one file from [`docs/plan/open-questions/README.md`](open-questions/README.md); when the index lists none, run `grep -l <card ID> docs/plan/open-questions/*.md` and open only the files it names (a card can be mentioned in another package's group). Read a large group file with `grep` and `offset`/`limit`, not whole. Never read a whole decision log or the whole open-questions directory, and do not treat a dated document as a substitute for checking the code at your base commit.
+2. Read further only what your card points to. A decision cited by identifier (`D-YYYYMMDD-NN`) or by date: find its row in [`docs/decisions/README.md`](../decisions/README.md) and check the index for later amendments and open the applicable entries. Earlier review follow-ups of your package: open its one file from [`docs/plan/open-questions/README.md`](open-questions/README.md); when the index lists none, run `grep -l <card ID> docs/plan/open-questions/*.md` and open only the files it names (a card can be mentioned in another package's group). Read a large group file with `grep` and `offset`/`limit`, not whole. Never read a whole decision log or the whole open-questions directory, and do not treat a dated document as a substitute for checking the code at your base commit.
 3. Receive **one task ID** from the orchestrator, with a base commit, a branch and an isolated checkout, an allowed file list and a test environment. Do not choose work another worker may already own.
 4. Check that your dependencies are merged, their contracts are identified and no other open branch writes the shared files you need (§ B3.3; no slot is needed to start, [D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). If you cannot start, prepare a bounded design or test proposal and name the blocker; never invent a missing API or factor value.
 5. Work within the assigned task and preserve existing changes. Ask the orchestrator before editing a file outside your allowed files.
@@ -23,9 +23,9 @@ How a task card is assigned, worked, handed off and called done: the start-here 
 - Authoritative Türkiye factors for the agreed reporting years; UK factors are out of scope ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)).
 - Applicable Scope 1 and Scope 2 sources, including mobile combustion and refrigerants.
 - Turkish and English journeys, messages and reports, with explicit numeric-input rules.
-- All four roles: `masterkey`, `super_admin`, `standard_user`, `auditor` (`USER_ROLES` in `packages/shared-types`). A standard user has a main company and, from a masterkey, optional central-reporter grants; every role-keyed power is a row of `ROLE_CAPABILITIES`, asked through `can(role, …)`.
+- All four roles: `masterkey`, `super_admin`, `standard_user`, `auditor` (`USER_ROLES` in `packages/shared-types`). The selected membership determines company and category scope. A central reporter has a separate membership with explicit grants; every role-keyed power is a row of `ROLE_CAPABILITIES`, asked through `can(role, …)`.
 - Tenant provisioning and the user lifecycle without ad hoc database edits.
-- Email limited to **invitation and password reset** ([D-20260927-01](../decisions/log/2026-09.md#d-20260927-01)); workflow notifications are post-pilot (LP7-05).
+- Account mail includes invitations, password reset and membership notices for existing accounts. Workflow notifications remain post-pilot (LP7-05).
 - Consistent, traceable inventory reports; reliable evidence, audit and correction paths.
 - A repeatable deployment, tested recovery, operational ownership and signed pilot acceptance.
 
@@ -39,7 +39,7 @@ UK factors, Scope 3, suppliers, report sharing, advanced analytics, dark mode, e
 - `apps/web` calls the backend only through `apps/web/lib/api.ts`; no browser database bypass.
 - Shared contracts live in `packages/shared-types`; the web imports them through `@/lib/types`.
 - Persist application data only through Prisma (`@tonyai/db`); controllers do not become business-logic containers.
-- The API runs as `tonyai_runtime`, which bypasses RLS: the guard and every service's `accessibleSubsidiaryIds` scoping are the only filter on its queries. RLS confines direct PostgREST clients. Never weaken either, and never `FORCE` RLS.
+- The API runs as `tonyai_runtime` with BYPASSRLS. Resolve the selected membership in the guard and enforce its scope in each service. For activity records and derived figures, use [recordScopeWhere or recordScopeSql](../../apps/api/src/activity-records/record-scope.ts). Company IDs alone omit category restrictions and the own-record exception. RLS confines direct PostgREST clients. Never `FORCE` RLS.
 - Never weaken RLS, role checks, snapshot immutability, period controls or the append-only `audit_log` to make tests pass.
 - Never invent emission factors. Record authoritative provenance, version, methodology and permitted use; never present a placeholder value as authoritative.
 - Inspect every generated migration for an accidental `DROP` of the raw `NULLS NOT DISTINCT` uniqueness index. Preserve composite evidence tenant constraints.
@@ -76,7 +76,7 @@ These are roles, not a statement that one model is more capable. One platform ma
 
 ### B3.3 Shared resources that need coordination
 
-No slot is needed to start work on the contract surface (`packages/shared-types/src/index.ts`, `apps/web/lib/api.ts`, the error-code registry) or on a migration ([D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). Such a change still merges alone and first, before its consumers, unless the owner decides otherwise for one named change. Concurrent writes to any shared file in this table are coordinated through the orchestrator (§ B3.2, rule 3). A shared test stack is still reserved, and its data-changing tests serialised (§ B3.2, rule 4). The other rows keep their own rule.
+No slot is needed to start work on the contract surface (`packages/shared-types/src/index.ts`, `apps/web/lib/api.ts`, the error-code registry) or on a migration ([D-20261202-05](../decisions/log/2026-12.md#d-20261202-05)). Such a change still merges alone and first, before its consumers, except for an explicit owner decision. [D-20261230-04](../decisions/log/2026-12.md#d-20261230-04) allows each named LP4-10 change 01–08 to include its own contract and migration in its feature PR. Changes 09–13 have no such exception. The table below states the default rules. Concurrent writes to any shared file in this table are coordinated through the orchestrator (§ B3.2, rule 3). A shared test stack is still reserved, and its data-changing tests serialised (§ B3.2, rule 4). The other rows keep their own rule.
 
 | Resource | Why it conflicts | Coordination rule |
 |---|---|---|
@@ -179,7 +179,7 @@ docs/plan/backlog.md; docs/plan/execution-rules.md sections B1-B4 and B8-B9;
 the findings your card cites in docs/plan/architecture-assessment-2026-09-27.md;
 the gates and the order of the milestones in docs/plan/launch-plan.md.
 For a decision cited by identifier or by date, find its row in
-docs/decisions/README.md and open only that entry. For earlier review
+docs/decisions/README.md and check later amendments and open the relevant entries. For earlier review
 follow-ups of your package, open its one file listed in
 docs/plan/open-questions/README.md; if none is listed, open only the files
 that `grep -l <TASK_ID> docs/plan/open-questions/*.md` names. Check current code and accepted decisions;
@@ -191,7 +191,7 @@ Mode: <IMPLEMENTATION | READ_ONLY_REVIEW | DESIGN_ONLY>
 Base commit: <EXACT_SHA>
 Branch and isolated checkout: <BRANCH / PATH>
 Allowed files: <EXACT FILES OR NARROW DIRECTORIES>
-Shared files this task writes: <FILES; a contract or migration change merges alone and first>
+Shared files this task writes: <FILES; apply B3.3 including named exceptions>
 Test environment: <LOCAL ISOLATED STACK / RESERVED STACK; NO SECRETS IN PROMPT>
 Dependencies and contract commits: <TASK IDS / SHAS>
 Relevant decision IDs: <D-YYYYMMDD-NN, ...>

@@ -1,10 +1,10 @@
 # Open questions — WP8 central reporting and onboarding follow-ups
 
-<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 1762–1776 at tag planning-file-final; only relative link targets were recomputed. -->
+<!-- Moved verbatim from docs/roadmap_docs/project_status_roadmap_phases.md lines 1762–1776 at tag planning-file-final; closed text reduced 2026-12-30, full text at 08f57e64. -->
 
 **WP8 central reporting and onboarding follow-ups (2026-11-26, `inc26-central-reporter-onboarding`; filed per the pre-pilot rule):**
 
-- ~~**WP9 (INC-2.8 §5) — whose reporting entity a bulk file's rows name when the uploader has none.**~~ **Closed 2026-11-27 by C11** (Decisions 2026-11-27): none; the record's own company, as for their manual records.
+- **WP9 (INC-2.8 §5), a bulk file's reporting entity when the uploader has none** — closed 2026-11-27 by C11: the record's own company.
 - **INC-2.6 §7.3 — a standard user's first screen.** The text reads "Login → … → veri girişi"; this package moves no role's landing page. The owner's reading to give.
 - **C3's consequence for the owner's ruling:** "period" is the stored granularity, so a company user's monthly January–March records and a central reporter's quarterly Q1 record for the same category can both stand, and Q1 is counted twice. The architect seat named it; the documents do not decide it.
 - **A refusal can in principle word two sides under one `side`** (`singleEntryConflicts` can answer both; `assertSingleEntry` takes the first). Unreachable today — the same write's main row is always consistent already — a contract weak spot, not a defect (architect, P3-5).

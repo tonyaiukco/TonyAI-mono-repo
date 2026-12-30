@@ -79,3 +79,6 @@ e2e/.fuel-e2e-ledger
 /infra/config/hosted-production.local.json
 /infra/production-permit.json
 /infra/terraform/*/release-inputs.json
+
+# Private acceptance material stays local to the owner.
+/docs/uat/

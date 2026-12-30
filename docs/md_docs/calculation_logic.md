@@ -17,6 +17,8 @@ Before an emission factor is applied, the activity value is normalised to the un
 Every factor is quoted per **one base unit** of its family: kWh (energy), litres (liquid fuel), cubic metres (metered volume), standard cubic metres, kilometres, passenger-kilometres, kg (mass).
 
 ### 2.1 Natural Gas (base units `kWh` and `cubic_metres`)
+The [v3.1 gas decision](../decisions/log/2026-12.md#d-20261230-05) applies to [LP4-10 change 02](../plan/product-package-plan.md#02--natural-gas-normalisation-and-entry). The implementation described here still uses v2.1. Confirm the deployed revision before applying any new methodology. Preserve sealed releases and historical calculations.
+
 Energy, base unit `kWh`:
 - `kwh`: identity
 - `therms` → `kwh`: × `105,505,585.257348 / 3,600,000` (= 29.30710701593, exact) — the UK statutory therm (Units of Measurement Regulations 1995, SI 1995/1804, regs 3(3) and 4(d) and the Schedule: 105.505585257348 MJ), the value UK law converts therms of gas supply with. Not the US therm (29.3001 kWh).
@@ -170,22 +172,7 @@ They are not required for a standard electricity or fuel record, where an aggreg
 
 ## 7. Anomaly Threshold Logic
 
-The system must flag a record when the calculated result differs by more than `50%` from the rolling average of the previous `3` comparable periods for the same **reporting entity**:
-
-- `subsidiaryId`
-- `locationId` (including `NULL` — a whole-company series is its own pool)
-- `categoryKey`
-- `reportingPeriod` (granularity)
-
-With one or two priors carrying a figure the record is judged against their
-average, as *limited history* (since 2026-11-11). With none, or with
-priors averaging zero, the history rule cannot judge: the record is checked
-against its typo ceiling (since 2026-11-13) and flagged only above it;
-otherwise it is *not evaluated*, not *clean*. **`validation_anomaly_rules.md` §4.1 is the
-single normative statement of this rule**, including why the key deviates from
-the original specification; this section is a pointer to it and must not be
-edited independently. It was an independent copy until 2026-08-27, and the two
-had drifted apart from the implementation in the same way.
+Use the [baseline and ceiling rules](validation_anomaly_rules.md#41-baseline-calculation) for anomaly detection. In particular, `activityType` separates series within the same category. Keep the comparison key, thresholds and limited-history behaviour in that single definition.
 
 ### Trigger Behaviour
 When anomaly is detected:

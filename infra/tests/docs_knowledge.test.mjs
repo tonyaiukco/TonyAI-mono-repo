@@ -414,3 +414,69 @@ test('7. the retired planning file stays retired', () => {
     `${RETIRED_FILE} exists; its content lives in docs/status, docs/plan and docs/decisions, its history in the tag planning-file-final`,
   );
 });
+
+// ---------- 8. Live guidance and historical evidence ----------
+
+test('8. private acceptance inputs stay outside Git even in a fresh clone', () => {
+  assert.ok(read('.gitignore').split(/\r?\n/).includes('/docs/uat/'));
+  assert.deepEqual(TRACKED.filter((file) => file.startsWith('docs/uat/')), []);
+});
+
+test('9. the endpoint table separates current declarations from retired version writers', () => {
+  const rows = tableRows('docs/api/endpoints.md').map(({ cells }) => cells);
+  const current = rows.find(([, path]) => path === '`/boundary-declarations/:year/cells`');
+  assert.equal(current?.[0], '`PUT`');
+  const versions = rows.filter(([, path]) => path?.startsWith('`/inventory-boundaries'));
+  const operations = [];
+  for (const [methods, paths, description] of versions) {
+    for (const method of methods.replaceAll('`', '').split(' · ')) {
+      for (const path of paths.replaceAll('`', '').split(' · ')) {
+        operations.push(method + ' ' + path);
+        if (method !== 'GET') assert.match(description, /\b410\b/, path);
+      }
+    }
+  }
+  assert.deepEqual(operations.sort(), [
+    'DELETE /inventory-boundaries/:id',
+    'DELETE /inventory-boundaries/:id/subsidiaries/:subsidiaryId',
+    'GET /inventory-boundaries/:id',
+    'GET /inventory-boundaries?reportingYear=',
+    'POST /inventory-boundaries',
+    'POST /inventory-boundaries/:id/confirm',
+    'PUT /inventory-boundaries/:id/subsidiaries/:subsidiaryId',
+  ]);
+});
+
+test('10. LP5-04 dependencies agree in the ledger and the card', () => {
+  const file = 'docs/plan/backlog.md';
+  const ledger = tableRows(file).find(({ cells }) => cells[0] === 'LP5-04');
+  const card = read(file).split('#### LP5-04 ')[1]?.split('\n#### ')[0];
+  const dependencyLine = card?.split('\n').find((line) => line.startsWith('- **Depends on:**'));
+  const expected = ['LP2-04', 'LP5-01', 'LP5-03'];
+  for (const field of [ledger?.cells[6]?.split('(')[0], dependencyLine]) {
+    assert.ok(field, 'Missing LP5-04 dependency list');
+    const ids = field.replace(/(LP\d-)(\d{2}(?:\/\d{2})+)/g, (_, prefix, values) =>
+      values.split('/').map((value) => prefix + value).join(', '));
+    assert.deepEqual(ids.match(/LP\d-\d{2}/g)?.sort(), expected, field);
+  }
+});
+
+test('11. later decisions are discoverable from the earlier rule', () => {
+  const index = read(DECISIONS_INDEX).split('\n');
+  for (const [earlier, later] of [
+    ['D-20261028-01', 'D-20261210-03'],
+    ['D-20261112-01', 'D-20261201-03'],
+    ['D-20261130-02', 'D-20261230-05'],
+    ['D-20261202-05', 'D-20261230-04'],
+  ]) {
+    assert.ok(index.some((line) => line.includes('[' + earlier + ']') &&
+      line.indexOf('[' + later + ']') > line.indexOf('[' + earlier + ']')), earlier + ' → ' + later);
+  }
+});
+
+test('12. operating instructions point to the current production runbook', () => {
+  for (const path of ['docs/development/testing.md', 'docs/status/releases.md', 'AGENTS.md', 'CLAUDE.md']) {
+    assert.match(read(path), /infra\/runbooks\/17-production-deploy\.md/, path);
+  }
+  assert.doesNotMatch(read('docs/development/testing.md'), /use the owner command .rehearse./i);
+});

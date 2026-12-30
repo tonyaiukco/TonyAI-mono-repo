@@ -74,16 +74,7 @@ be recalculated or compared, with the reason. Approved, locked and voided
 records are not read. A refusal returns a nonzero exit status and includes the
 refusal code in the report.
 
-**After the errata of specification v2.1 (hosted QA, the owner's release).**
-In this order: dry-run both erratum files; load
-`packages/db/factor-releases/tr-2026-11-v2-1/ipcc.json` with
-`--supersedes=TONYAI-EF-TR-UK-2026.11-AR6-SEALED`; load
-`packages/db/factor-releases/tr-fire-2026-11-v2-1/ipcc-fire.json` with
-`--supersedes=TONYAI-EF-TR-FIRE-2026.11-AR6` (IPCC ordinals 4 then 5; the
-order is permanent); then run `draft-reprice` as a dry run, read the counts and
-the review lists, and apply with `--apply --allow-remote`. Loading the TR
-erratum makes every open and in-review Türkiye Scope 1 record stale, at least in
-its provenance, until it is re-priced or saved again.
+**Historical QA factor loading.** The [release ledger](../status/releases.md) records the v2.1 errata already loaded on QA. The [status snapshot](../status/STATUS.md) tracks the outstanding review records. A future release or repricing run needs its own reviewed inputs, dry run and owner approval for each manual hosted operation.
 
 **Never run an earlier image's `draft-reprice` after a rollback past this change:**
 before specification v2.1 the command re-priced refrigerant lines on their

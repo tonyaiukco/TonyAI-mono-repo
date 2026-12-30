@@ -63,24 +63,12 @@ the full-precision total; the workbook and CSV print full precision.
 
 **Review status is not coverage (K3).** `ReportStatus` keeps its values and is
 labelled for what it is — "All records approved — not an inventory
-certification". `ReportMetaDTO.coverage` (`ReportLiveCoverage`) is the year's
-NEWEST boundary version (open, frozen or confirmed) assessed by the capture's
-rule (`assessDataset`) over every Scope 1/2 record of the REPORT's selection,
-any status, as it stands in the same snapshot (`reports/live-coverage.ts`) —
-a subsidiary the boundary leaves out included, its records `unmapped_record`
-gaps, because the live total counts them (unlike a capture, which reads the
-version's declared subsidiaries alone). States: `no_boundary` (coverage
-unknown), `not_readable` (the version declares a subsidiary outside the
-caller's access — nothing of it is disclosed; a partially granted `super_admin`'s
-or `standard_user`'s usual answer), `not_covered` (a Scope 3 selection — no boundary is
-read), `too_broad` (more records or evidence links than one report reads — the
-figures stand, coverage unknown), or `assessed` — the version, its decision,
+certification". `ReportMetaDTO.coverage` reads the current annual declaration in the report snapshot. `assessDatasetWithTicks` includes category declarations without named sources. The source version is zero when there is no source version. The active organisation year closure determines the live decision and frozen flag. The assessment includes every Scope 1/2 record of the report selection in any status, including
+records of a subsidiary outside the declaration. Those records produce `unmapped_record` gaps. A capture reads only declared subsidiaries. Coverage states include `no_boundary` (no declaration), `not_readable` (no entities or insufficient company access), `not_covered` (Scope 3 only), `too_broad` (coverage exceeds the report budget) and `assessed`. An assessment returns the declaration, its decision,
 the selection's included obligations and how many are satisfied, excluded
 sources, gaps by code, and a `reading`: `complete` (no gap, at least one
 included obligation), `gaps`, `nothing_included` (every category excluded) or
-`outside_boundary` (an extract of a subsidiary the version does not declare).
-An unconfirmed version is never complete, and a one-record year is not either —
-its missing months are `missing_record` gaps. Still not a certification:
+`outside_boundary` (an extract of an undeclared subsidiary). Live coverage alone cannot certify a report. Record
 approval, locks, factor standing and uncalculated figures are a final
 issuance's gate, so a scope can read `complete` live and `partial` issued.
 
@@ -204,7 +192,7 @@ the URL (`?tab=issued`, kept beside the reporting context):
   first — issuing is irreversible —, then template, language — the caller's
   by default —, options; a final the caller may not issue is not offered);
   **Capture the
-  inventory** of the year's newest boundary version (the `masterkey`). An
+  inventory** from the current annual declaration (the `masterkey`). An
   `auditor` reads; a `super_admin` and a `standard_user` are told their role
   reads no issued report.
 
@@ -223,50 +211,6 @@ the badge, the coverage, the language (not for CSV), `recordCount` and
 move. A `masterkey` and an `auditor` read it on `/audit` (`audit.read`).
 
 The dashboard tracks data entry progress. Its inventory total, chart and company drawer include Scope 1 and 2. The Scope 3 tile stays separate. The inventory boundary is available from navigation. Data Entry shows the calculation preview, evidence and actionable entry validation. The Reports screen's copy is in the
-`reports` catalogue (TR/EN), the dashboard's changed words in `dashboard`;
-the client calls are `api.listInventoryBoundaries`, `listReportDatasets`,
-`captureReportDataset`, `previewIssuance`, `issueReport`,
-`listReportIssuances` and `downloadIssuance`. `e2e/report-issuances.spec.ts`
-drives capture → check → issue → the three downloads through the UI on a year
-no other spec reads (2021): a frozen version, a dataset and an issuance are
-never deleted, so it declares a new version each run.
+`reports` catalogue (TR/EN). The issued reports tab reads `api.currentDeclaration` and captures that declaration before preview and issuance.
 
-**The boundary editor (LP4-03 PR C; Decisions 2026-10-24, D1–D10).**
-`/inventory-boundary?year=` (sidebar "Inventory Boundary"; the coverage card
-and the Issued tab link to it — "Declare or edit the boundary" for a
-`masterkey`, "View the boundary" for every other role) lists the year's
-versions with their state — open, confirmed, or frozen unconfirmed by a
-capture — and, for the selected one, each subsidiary (named as the version
-names it: the trading name, else the legal one — live while open, frozen
-once frozen): declared or not, its months, sites, sources and gaps. The `masterkey` starts a version (empty, a
-copy of the selected frozen one, or of the previous year's newest when the
-year has none), declares, edits or removes a subsidiary, confirms the open
-version (the dialog names the undeclared subsidiaries a confirmation leaves
-out and is disabled while the version is empty or has gaps) and deletes it;
-every other role reads, a `super_admin` or `standard_user` only its granted
-subsidiaries' part, and a frozen version is read-only for everyone. The declaration form
-(`components/inventory-boundary/declaration-editor.tsx`) holds every field
-the PUT takes — months; sites (each with its months); per category the
-attribution (company or sites, and a cadence that is never defaulted) and a
-decision per entity, with its reason; named sources (mapped to a category
-and activity type, or unsupported with its reason and scope; included with
-an evidence cadence, or not with a reason). `lib/inventory-boundary-form.ts`
-reads a subsidiary's declaration from the snapshot and writes the PUT body
-back losslessly (a body entered through the API is shown and resent as it
-is), and words on its field every refusal the API would answer
-`validation_failed` (the server stays the authority; what it stores as a gap
-it reports after the save). The API's last write wins, so a save first
-re-reads the version and refuses — "changed by someone else" — when that
-subsidiary's declaration moved since the form opened, and a confirmation
-first re-reads the whole version and refuses when any declaration, name or
-geography it would freeze differs from what the screen shows (checks, not
-atomic preconditions: "LP3-04 write-path contract follow-ups" (1)). A write
-that answers after the user has moved to another year or version is not
-shown over it. Copy in the
-`boundary` catalogue (TR/EN); the client calls are `getInventoryBoundary`,
-`createInventoryBoundary`, `putInventoryBoundarySubsidiary`,
-`deleteInventoryBoundarySubsidiary`, `confirmInventoryBoundary` and
-`deleteInventoryBoundary`. `e2e/inventory-boundary-editor.spec.ts` declares,
-is refused, resolves the gaps and confirms through the UI, copies, meets a
-concurrent change (to a save and to a confirmation) and deletes, and reads
-as an `auditor` and a `standard_user`, on a year no other spec reads (2028; each run confirms one version).
+**The boundary editor.** `/inventory-boundary?year=` displays the current reporting-year declaration within the selected membership’s scope. A masterkey or a super_admin with access to the company can edit its declaration while the year permits it. The editor sends company category changes to `PUT /boundary-declarations/:year/cells`. Re-read the declaration if the expected applicability or affected record count has changed. The [API reference](endpoints.md) lists the read-only version routes. Existing [captured datasets](report-datasets.md#capturing-the-current-declaration) and issued files retain their original content.

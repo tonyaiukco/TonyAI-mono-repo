@@ -8,6 +8,28 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 "Superseded" is filled only where the entry's own text says it was superseded; a later decision that replaces an earlier one says so in its own row.
 
+**Partly replaced by a later decision.** These earlier entries still stand in part; read the later decision beside them. Each pair is taken from the later decision's own row or text; the logs are not rewritten.
+
+- [D-20261028-01](log/2026-10.md#d-20261028-01): the paused self-hosted route by [D-20261210-03](log/2026-12.md#d-20261210-03); "Codex runs the project" by [D-20261107-02](log/2026-11.md#d-20261107-02).
+- [D-20261105-01](log/2026-11.md#d-20261105-01) (3), the billed-GCV part: by [D-20261230-05](log/2026-12.md#d-20261230-05).
+- [D-20261109-02](log/2026-11.md#d-20261109-02): the production deferral by [D-20261216-01](log/2026-12.md#d-20261216-01).
+- [D-20261112-01](log/2026-11.md#d-20261112-01): K1's screen name by [D-20261201-03](log/2026-12.md#d-20261201-03).
+- [D-20261120-01](log/2026-11.md#d-20261120-01) D2: by [D-20261230-05](log/2026-12.md#d-20261230-05).
+- [D-20261125-06](log/2026-11.md#d-20261125-06): R1 by [D-20261201-01](log/2026-12.md#d-20261201-01), [D-20261201-02](log/2026-12.md#d-20261201-02) and [D-20261201-04](log/2026-12.md#d-20261201-04); R3 by [D-20261201-02](log/2026-12.md#d-20261201-02); R6 by [D-20261201-04](log/2026-12.md#d-20261201-04).
+- [D-20261126-01](log/2026-11.md#d-20261126-01): C2, C3 and C6 by [D-20261201-06](log/2026-12.md#d-20261201-06); C7 by [D-20261201-05](log/2026-12.md#d-20261201-05).
+- [D-20261127-01](log/2026-11.md#d-20261127-01): C19 by [D-20261201-07](log/2026-12.md#d-20261201-07).
+- [D-20261127-02](log/2026-11.md#d-20261127-02): A1–A15 as QA's acceptance list by [D-20261225-06](log/2026-12.md#d-20261225-06) (T1–T11).
+- [D-20261128-01](log/2026-11.md#d-20261128-01): the default of C2's switch by [D-20261201-08](log/2026-12.md#d-20261201-08).
+- [D-20261130-01](log/2026-11.md#d-20261130-01): by [D-20261201-05](log/2026-12.md#d-20261201-05).
+- [D-20261130-02](log/2026-11.md#d-20261130-02) (1): by [D-20261230-05](log/2026-12.md#d-20261230-05).
+- [D-20261130-03](log/2026-11.md#d-20261130-03): by [D-20261201-02](log/2026-12.md#d-20261201-02).
+- [D-20261202-02](log/2026-12.md#d-20261202-02): item 27 settled by [D-20261214-01](log/2026-12.md#d-20261214-01).
+- [D-20261202-05](log/2026-12.md#d-20261202-05) (3), "merges alone and first": named exceptions for changes 01–08 in [D-20261230-04](log/2026-12.md#d-20261230-04).
+- [D-20261206-03](log/2026-12.md#d-20261206-03) (2): by [D-20261206-05](log/2026-12.md#d-20261206-05).
+- [D-20261223-02](log/2026-12.md#d-20261223-02) (4): by [D-20261225-01](log/2026-12.md#d-20261225-01).
+- [D-20261225-01](log/2026-12.md#d-20261225-01): (2) by [D-20261225-02](log/2026-12.md#d-20261225-02); (5) by [D-20261225-04](log/2026-12.md#d-20261225-04).
+- [D-20261230-01](log/2026-12.md#d-20261230-01) (4), the open retests: by [D-20261230-02](log/2026-12.md#d-20261230-02).
+
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
 | [D-20261230-05](log/2026-12.md#d-20261230-05) | 2026-12-30 | Natural gas follows specification v3.1 (billed GCV raises energy; gross kWh ÷ 10.64), in code only, accepting that results differ from the assured file; not built yet (owner; replaces D-20261130-02 (1), D-20261120-01 D2 and the billed-GCV part of D-20261105-01 (3)) |  |

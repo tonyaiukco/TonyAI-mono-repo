@@ -19,7 +19,7 @@ used to hold is in git: `git show 4224974f:docs/plan/hosted-roadmap.md`.
 | Supabase project | its own, Stockholm (`eu-north-1`) | its own, Stockholm (`eu-north-1`) |
 | Mail | Azure Communication Services Email, Europe, `no-reply@tonyai.io` | the same service with its own identity and sending subdomain |
 | Data | synthetic only | a one-time copy of QA's data, then its own |
-| New release | every merge to `main` with green CI, `deploy-qa.yml` ([runbook 11](../../infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) | by hand, with an approval, `deploy-production.yml` ([runbook 17](../../infra/runbooks/17-production-deploy.md)) |
+| New release | eligible `main` commits after green CI (compare all changes since the known deployed ancestor, not just the tip), `deploy-qa.yml` ([runbook 11](../../infra/runbooks/11-qa-hosted.md#automatic-deploy-on-merge)) | by hand, with an approval, `deploy-production.yml` ([runbook 17](../../infra/runbooks/17-production-deploy.md)) |
 | Rollback | `rollback-qa.yml`, images only ([runbook 11](../../infra/runbooks/11-qa-hosted.md#on-demand-rollback)) | none on demand: revert on `main` and deploy again |
 
 Claude Code orchestrates and plans, and Codex implements a task only when the owner hands it
@@ -98,15 +98,7 @@ must match the Supabase projects'.
 
 ## 4. Work packages
 
-| WP | State |
-|---|---|
-| WP-0, WP-1 | Done: the 2026-10-28 re-scope and the CI pause (#252) |
-| WP-2 | Done: hosted regions, the QA exception and ACS Email (#253) |
-| WP-3 | Done: buckets, smoke fixtures and runbooks (#254) |
-| WP-4 | Not needed: QA prices with the authoritative releases |
-| WP-5 | Done: fixes found during the live steps |
-| WP-6 | Done in another shape: `deploy-qa.yml` for QA (#268) and `deploy-production.yml` for production (#487). The staging workflows it named were deleted ([D-20261130-05](../decisions/log/2026-11.md#d-20261130-05)) |
-| WP-8 | Done: production, LP2-04 (section 7) |
+The original setup packages are complete. Their ledger is in `git show 08f57e64:docs/plan/hosted-roadmap.md`. Use [runbook 11](../../infra/runbooks/11-qa-hosted.md) for hosted QA and [runbook 17](../../infra/runbooks/17-production-deploy.md) for current production.
 
 ## 5. The first QA rollout
 
@@ -176,13 +168,9 @@ Rules that stay:
 | # | Decision |
 |---|---|
 | D1, D2, D4, D5 | 2026-10-27: the QA names; ACS Email; images built with `build-images.sh`; Terraform for Azure only |
-| D3 | A placeholder factor release for QA. Superseded by O6 |
 | O1 | Supabase in Stockholm, Azure in Sweden Central; `supabase_setup.py` creates a project from scratch and never adopts one |
 | O2 | Production's names are chosen in LP2-04. Done: `tonyai-prod-*`, `tonyaiprod` |
-| O3 | Keep the paused self-hosted resources. Superseded by [D-20261210-03](../decisions/log/2026-12.md#d-20261210-03) |
-| O4 | Claude Code has no role by default. Superseded by [D-20261107-02](../decisions/log/2026-11.md#d-20261107-02) |
 | O5 | The point-in-time-recovery add-on is decided against LP5-03's recovery target. Open |
-| O6 | No figure on QA until an authoritative release is loaded. Superseded by [D-20261106-01](../decisions/log/2026-11.md#d-20261106-01) and [D-20261105-01](../decisions/log/2026-11.md#d-20261105-01) |
 | O7 | QA uses Pro's included compute with the spend cap on. Production's compute size is decided with LP5-03's results. Open |
 
 ## 10. Still open

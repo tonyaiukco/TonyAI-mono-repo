@@ -6,7 +6,7 @@ What the pilot is, the gates it passes in order, what each gate requires and whe
 
 ## Scope
 
-One real holding company, with its subsidiaries and applicable locations ([D-20260921-01](../decisions/log/2026-09.md#d-20260921-01)). Scope 1 and 2 complete, including mobile combustion and refrigerants, on authoritative Türkiye factors; UK factors are out of the pilot ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)). A Turkish and English UI. All four roles — `masterkey`, `super_admin`, `standard_user`, `auditor` (`USER_ROLES` in `packages/shared-types`). Onboarding without database edits. Email in the pilot is invitation and password reset only ([D-20260927-01](../decisions/log/2026-09.md#d-20260927-01)); workflow notifications are post-pilot (LP7-05).
+One real holding company, with its subsidiaries and applicable locations ([D-20260921-01](../decisions/log/2026-09.md#d-20260921-01)). Scope 1 and 2 complete, including mobile combustion and refrigerants, on authoritative Türkiye factors; UK factors are out of the pilot ([D-20261105-01](../decisions/log/2026-11.md#d-20261105-01)). A Turkish and English UI. All four roles — `masterkey`, `super_admin`, `standard_user`, `auditor` (`USER_ROLES` in `packages/shared-types`). Onboarding without database edits. Account mail includes invitations, password resets and [membership notices](../architecture/security.md). Workflow notifications remain post-pilot (LP7-05).
 
 Changes 01–08 of the [product package plan](product-package-plan.md) are added before G6 ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03)).
 
@@ -48,4 +48,4 @@ Triaged out of the open questions; everything not named here is post-pilot or an
 
 ## Working rule
 
-Until G6 (the pilot is validated), a review finding on a shipped feature is fixed when it is a correctness, security or data-integrity defect; otherwise it is filed in the [open questions](open-questions/README.md) of its package and the critical path continues. Review the [backlog](backlog.md) ledger at each gate. Do not compress security, recovery or UAT gates to keep to a schedule; model output speed does not remove review, integration, human decisions or external dependencies.
+The owner separately approved LP4-10 changes 01–08 before G6. Changes 09–13 remain blocked ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03)). Until G6 (the pilot is validated), a review finding on a shipped feature is fixed when it is a correctness, security or data-integrity defect; otherwise it is filed in the [open questions](open-questions/README.md) of its package and the critical path continues. Review the [backlog](backlog.md) ledger at each gate. Do not compress security, recovery or UAT gates to keep to a schedule; model output speed does not remove review, integration, human decisions or external dependencies.

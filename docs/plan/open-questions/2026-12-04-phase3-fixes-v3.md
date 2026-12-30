@@ -1,6 +1,6 @@
 # Open questions — Phase 3 Fixes v3
 
-**Phase 3 Fixes v3 follow-ups (2026-12-04; the QA team's 17-item list, implemented by Codex as #400–#407 and reviewed by Claude Code, [D-20261204-01](../../decisions/log/2026-12.md#d-20261204-01); filed per the pre-pilot rule).** These are the review notes that the pull request which raised them did not fix. Each keeps its review identifier and was checked again on `main` at `06017e2e`. Every finding (F) of every round was fixed before its pull request merged, F1–F3 of #407 included. T1–T9 with the real 2025 files are QA's to run, and are still owed.
+**Phase 3 Fixes v3 follow-ups (2026-12-04; the QA team's 17-item list, implemented by Codex as #400–#407 and reviewed by Claude Code, [D-20261204-01](../../decisions/log/2026-12.md#d-20261204-01); filed per the pre-pilot rule).** These are the review notes that the pull request which raised them did not fix. Each keeps its review identifier and was checked again on `main` at `06017e2e`. Every finding (F) of every round was fixed before its pull request merged, F1–F3 of #407 included. QA's real-file tests, now T1–T11 ([D-20261225-06](../../decisions/log/2026-12.md#d-20261225-06)), are finished by the owner's statement ([D-20261230-01](../../decisions/log/2026-12.md#d-20261230-01)); no result was given, so no pass is recorded.
 
 ### Items 01–05 (#401–#404)
 
@@ -45,7 +45,7 @@
   - If it does, the exposure is small: the account exists only on a local, disposable stack and is deleted when the test ends.
 - **#407 N7 — No screen test covers the package evidence picker's CSV refusal.** Only `addHeldFiles` is unit-tested (`apps/web/lib/held-evidence.spec.ts:39-45`), not its call with `PACKAGE_EVIDENCE_MIME_TYPES` (`apps/web/components/bulk-upload/step-preview.tsx:62`). The server refuses CSV package evidence on both package routes, and a unit test covers that.
 - **#407 N8 — Only the integration test covers the lookup of number-only digests.** No unit spec covers `markRepeats`, which also looks up the number-only digest (`bulk-uploads.service.ts:749-768`, 754). Only `apps/api/test/int/bulk-upload-flow.int.spec.ts:406` covers it. A unit test with a stubbed `$queryRaw` would catch both mutants the review built here (the lookup dropped, and the legacy key cut short).
-- **#407 N9 — Resolved here.** The security entry "What an uploader learns (9.10)" in [Phase 3 memberships and bulk upload](2026-12-01-phase3-memberships-and-bulk-upload.md) described the number-only key. It now carries a dated note on the header-qualified key of [D-20261204-03](../../decisions/log/2026-12.md#d-20261204-03).
+- **#407 N9 — Resolved.** The entry "What an uploader learns (9.10)" in [Phase 3 memberships and bulk upload](2026-12-01-phase3-memberships-and-bulk-upload.md) now records the header-qualified key of [D-20261204-03](../../decisions/log/2026-12.md#d-20261204-03).
 - **#407 N10 — The accepted consequence of option C ([D-20261204-03](../../decisions/log/2026-12.md#d-20261204-03)).**
   - Two companies whose files use the same record-number header with independent numbering (for example "Fatura No" 1, 2, …) collide, and the later row is skipped as a repeat. This under-counts. It happens within one file (`plan.spec.ts:222-228` expects `send`, then `repeat`) and against stored rows.
   - A row stored before #407 blocks its number under any header.
