@@ -146,7 +146,7 @@ type FileInput = Omit<PlanInput, 'authorised' | 'index' | 'register' | 'saved'>;
 
 /** The organisation's side of a plan, and the entities only the authority root reaches (`uncoveredEntities`). */
 type Context = Omit<PlanInput, keyof FileInput> & { uncovered: ReadonlySet<string> };
-type JudgeClient = ReaderClient & Pick<Prisma.TransactionClient, 'location' | 'bulkMapping' | 'boundaryDeclaration'>;
+type JudgeClient = ReaderClient & Pick<Prisma.TransactionClient, 'subsidiary' | 'location' | 'bulkMapping' | 'boundaryDeclaration'>;
 /** A file judged once, with the reader and the readings it was judged by. */
 interface Judged {
   reader: RequestUser;
@@ -253,7 +253,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     try {
       created = await this.prisma.$transaction(async (tx) => {
         // Reading a large file takes a while: the uploader as it stands now.
-        assertMayUpload(await lockedReader(tx, user), definition.category);
+        assertMayUpload(await lockedReader(tx, user, definition.category), definition.category);
         await this.intents.adoptUpload(tx, intentId);
         const row = await tx.importBatch.create({
           data: {
@@ -412,7 +412,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const updated = await this.prisma.$transaction(async (tx) => {
       // The upload before its uploader, as every step here locks them.
       await tx.$queryRaw`SELECT 1 FROM import_batches WHERE id = ${upload.id}::uuid FOR UPDATE`;
-      assertMayUpload(await lockedReader(tx, user), upload.category!);
+      assertMayUpload(await lockedReader(tx, user, upload.category!), upload.category!);
       const changed = await tx.importBatch.updateMany({
         where: { id: upload.id, state: { in: ['intake', 'draft'] } },
         data: { sheetName: read.sheet.name, headerRow: read.headerRow, totalRows: read.rows.length },
@@ -525,8 +525,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
     const file: FileInput = { rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers };
-    // Reading a large file takes a while: the uploader as it stands now.
-    let judged = await this.judge(this.prisma, await currentReader(this.prisma, user), upload, file);
+    // Reading a large file takes a while: the uploader as it stands now, in one
+    // snapshot with the companies it is offered (Codex review round 3, F26).
+    let judged = await this.prisma.$transaction(async (tx) => this.judge(tx, await currentReader(tx, user), upload, file), { ...SEND_TX, isolationLevel: 'RepeatableRead' });
     // PR2 (item 29): the verdict with the answers given so far. A final,
     // positive count makes an intake a resumable draft (once per promotion); a
     // final zero leaves none — an intake stays unlisted until it expires, a
@@ -696,8 +697,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       // membership's share locks (the profile first, as every access write
       // takes them): an access change or an end of this organisation's
       // membership committed before this point is the one the rows are
-      // judged by (phase3-round2-foundation).
-      const reader = await lockedReader(tx, user);
+      // judged by (phase3-round2-foundation), and so is a central reporter's
+      // grant of the category.
+      const reader = await lockedReader(tx, user, definition.category);
       assertMayUpload(reader, definition.category);
 
       const context = await this.context(tx, reader, upload);
@@ -882,7 +884,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       // at its start; a sheet or header change committed since then makes it
       // a verdict on other rows — nothing changes, as at the send (PR2 review).
       if (locked.sheetName !== upload.sheetName || locked.headerRow !== upload.headerRow) throw bulkErrors.previewRequired();
-      const reader = await lockedReader(tx, user);
+      const reader = await lockedReader(tx, user, upload.category!);
       assertMayUpload(reader, upload.category!);
       const judged = await this.judge(tx, reader, upload, file);
       if (verdictOf(judged.eligibility) !== verdict) throw otherwise();
@@ -1131,7 +1133,7 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
 
   /** The register, the authority and the saved choices, read with `client` (the send's transaction). */
   private async context(
-    client: ReaderClient & Pick<Prisma.TransactionClient, 'location' | 'bulkMapping'>,
+    client: Omit<JudgeClient, 'boundaryDeclaration'>,
     user: RequestUser,
     upload: ImportBatch,
   ): Promise<Context> {

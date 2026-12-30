@@ -1,4 +1,4 @@
-import { can, holdsRecords, isCompanyRole, type ControlKind, type NodeType, type UserRole } from '@tonyai/shared-types';
+import { USER_ROLES, can, holdsRecords, isCompanyRole, type ControlKind, type NodeType, type UserRole } from '@tonyai/shared-types';
 import type { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -16,9 +16,6 @@ export interface AuthorityNode {
   retiredAt: Date | null;
 }
 
-/** The columns an `AuthorityNode` needs. */
-export const AUTHORITY_NODE_SELECT = { id: true, parentId: true, nodeType: true, control: true, retiredAt: true } as const;
-
 /** A stored access row. */
 export interface AccessRole {
   subsidiaryId: string;
@@ -26,58 +23,71 @@ export interface AccessRole {
   role: string;
 }
 
-/** An organisation's tree and one person's access rows in it, as ONE statement read them. */
+/** A person's membership of an organisation, their access rows in it and its tree, as ONE statement read them. */
 export interface AuthoritySnapshot {
+  /** The membership's role; null when the person, the membership or the organisation no longer stands. */
+  role: UserRole | null;
+  /** Every company when the role or a super-admin row reaches into the tree, else the companies of the rows alone. */
   nodes: AuthorityNode[];
   /** `reported`: the categories a central reporter enters for the company, on a standard user's own row there. */
   access: (AccessRole & { role: UserRole; categories: string[]; reported: string[] })[];
 }
 
+const ORGANISATION_WIDE = USER_ROLES.filter((role) => can(role, 'scope.organisation'));
+
 /**
- * The person's access rows and the company tree together. In one statement, so
- * in one snapshot: read apart, a company that leaves an assigned branch and
- * takes in another between the reads would open companies the person never had
- * (Codex review, F5). A standard user's ticks and the central reporter grants
- * that close them are of that one moment too: a tick withdrawn before a grant
- * was narrowed never opened the category (round 2, F18). No access row is
- * answered once the person, the membership or the organisation no longer stands.
+ * The person's role, their access rows and the company tree together. In one
+ * statement, so in one snapshot: read apart, a company that leaves an assigned
+ * branch and takes in another between the reads would open companies the person
+ * never had (Codex review, F5), and a person who lost the organisation would be
+ * given what was created in it since (round 3, F25). A standard user's ticks
+ * and the central reporter grants that close them are of that one moment too:
+ * a tick withdrawn before a grant was narrowed never opened the category
+ * (round 2, F18). Nothing is answered once the person, the membership or the
+ * organisation no longer stands.
  *
- * `companies: 'held'` answers the companies of the person's rows alone, for a
- * person with no super-admin assignment: nothing is inherited, no branch read.
+ * How much of the tree is read is decided in the statement as well, from the
+ * same rows (round 3, F27): a person with no super-admin assignment inherits
+ * nothing, so no branch is read for them.
  */
-export async function readAuthoritySnapshot(
-  db: Pick<PrismaService, '$queryRaw'>,
-  userId: string,
-  organisationId: string,
-  { companies = 'all' }: { companies?: 'all' | 'held' } = {},
-): Promise<AuthoritySnapshot> {
-  const rows = await db.$queryRaw<(AuthorityNode & { kind: string | null; role: UserRole | null; categories: string[] | null; reported: string[] | null })[]>`
-    SELECT s.id, s.parent_id AS "parentId", s.node_type::text AS "nodeType", s.control::text AS control, s.retired_at AS "retiredAt",
-           held.kind, held.role, held.categories,
+export async function readAuthoritySnapshot(db: Pick<PrismaService, '$queryRaw'>, userId: string, organisationId: string): Promise<AuthoritySnapshot> {
+  const rows = await db.$queryRaw<({ memberRole: UserRole } & { [K in keyof AuthorityNode]: AuthorityNode[K] | null }
+    & { kind: string | null; role: UserRole | null; categories: string[] | null; reported: string[] | null })[]>`
+    WITH member AS MATERIALIZED (
+      SELECT m.role::text AS role,
+             m.role::text = ANY(${ORGANISATION_WIDE}::text[]) OR EXISTS (
+               SELECT 1 FROM user_subsidiary_access a
+                WHERE a.user_id = m.profile_id AND a.organisation_id = m.organisation_id AND a.role = 'super_admin' AND a.kind <> 'central_reporter'
+             ) AS whole
+        FROM organisation_memberships m
+        JOIN profiles p ON p.id = m.profile_id
+        JOIN organisations o ON o.id = m.organisation_id
+       WHERE m.profile_id = ${userId}::uuid AND m.organisation_id = ${organisationId}::uuid
+         AND m.accepted_at IS NOT NULL AND m.removed_at IS NULL AND p.disabled_at IS NULL AND o.offboarded_at IS NULL
+    )
+    SELECT member.role AS "memberRole",
+           s.id, s.parent_id AS "parentId", s.node_type::text AS "nodeType", s.control::text AS control, s.retired_at AS "retiredAt",
+           held.kind, held.role::text AS role, held.categories,
            CASE WHEN held.role = 'standard_user' AND held.kind <> 'central_reporter' THEN ARRAY(
              SELECT DISTINCT unnest(g.categories) FROM user_subsidiary_access g
               WHERE g.subsidiary_id = s.id AND g.organisation_id = s.organisation_id AND g.kind = 'central_reporter' ORDER BY 1
            ) END AS reported
-      FROM subsidiaries s
+      FROM member
       LEFT JOIN (
-        SELECT a.subsidiary_id, a.kind, a.role::text AS role, a.categories
-          FROM user_subsidiary_access a
-          JOIN organisation_memberships m ON m.profile_id = a.user_id AND m.organisation_id = a.organisation_id
-          JOIN profiles p ON p.id = a.user_id
-          JOIN organisations o ON o.id = a.organisation_id
-         WHERE a.user_id = ${userId}::uuid AND a.organisation_id = ${organisationId}::uuid
-           AND m.accepted_at IS NOT NULL AND m.removed_at IS NULL AND p.disabled_at IS NULL AND o.offboarded_at IS NULL
-      ) held ON held.subsidiary_id = s.id
-     WHERE s.organisation_id = ${organisationId}::uuid AND (${companies === 'all'} OR held.kind IS NOT NULL)
+        subsidiaries s
+        LEFT JOIN user_subsidiary_access held
+          ON held.subsidiary_id = s.id AND held.organisation_id = s.organisation_id AND held.user_id = ${userId}::uuid
+      ) ON s.organisation_id = ${organisationId}::uuid AND (member.whole OR held.kind IS NOT NULL)
      ORDER BY s.id, held.kind`;
   const nodes = new Map<string, AuthorityNode>();
   const access: AuthoritySnapshot['access'] = [];
-  for (const { kind, role, categories, reported, ...node } of rows) {
+  for (const { memberRole: _memberRole, kind, role, categories, reported, ...node } of rows) {
+    if (node.id === null) continue; // a member with no company
     // A person may hold a company role and a grant row for one company.
-    if (!nodes.has(node.id)) nodes.set(node.id, node);
+    if (!nodes.has(node.id)) nodes.set(node.id, node as AuthorityNode);
     if (kind !== null && role !== null) access.push({ subsidiaryId: node.id, kind, role, categories: categories ?? [], reported: reported ?? [] });
   }
-  return { nodes: [...nodes.values()], access };
+  return { role: rows[0]?.memberRole ?? null, nodes: [...nodes.values()], access };
 }
 
 /** A company and every company below it, in the order of `nodes`: `company_branch` over a tree already read. */

@@ -612,6 +612,34 @@ export function holdBefore(
 }
 
 /**
+ * `runtime`, with `between` run once after its `after`-th read (0: before the
+ * first), inside a transaction or not: what another session commits between
+ * any two reads of one request.
+ */
+export function pausing(runtime: PrismaService, after: number, between: () => Promise<void>) {
+  const reads = ['findUnique', 'findMany', '$queryRaw'];
+  let done = 0;
+  const step = (run: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
+    if (after === 0 && done === 0) await between();
+    const out = await run(...args);
+    done += 1;
+    if (done === after) await between();
+    return out;
+  };
+  const wrap = (target: object): object => new Proxy(target, {
+    get(object, key) {
+      const value = Reflect.get(object, key) as unknown;
+      if (key === '$transaction' && typeof value === 'function') {
+        return (work: (tx: object) => Promise<unknown>, options?: object) => value.call(object, (tx: object) => work(wrap(tx)), options);
+      }
+      if (typeof value === 'function') return reads.includes(String(key)) ? step(value.bind(object)) : value.bind(object);
+      return value !== null && typeof value === 'object' && typeof key === 'string' && !key.startsWith('_') ? wrap(value) : value;
+    },
+  });
+  return { client: wrap(runtime) as PrismaService, reads: () => done };
+}
+
+/**
  * Waits until `pending` (request B) settles OR B's own session is waiting on a
  * lock — whichever comes first. The latter is how a test learns that B is
  * blocked behind request A's lock (once LP1-01 adds row locking), so it can

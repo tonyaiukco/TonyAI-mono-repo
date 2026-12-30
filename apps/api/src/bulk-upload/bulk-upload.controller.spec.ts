@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { describe, expect, it, vi } from 'vitest';
 import {
   GUARDS_METADATA,
+  HEADERS_METADATA,
   INTERCEPTORS_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
@@ -92,32 +93,21 @@ describe('BulkUploadController — the route', () => {
     const controller = new BulkUploadController(
       service as unknown as BulkUploadService,
     );
-    const sent: unknown[] = [];
-    const headers: Record<string, unknown>[] = [];
-    const res = {
-      set: vi.fn((h: Record<string, unknown>) => {
-        headers.push(h);
-        return res;
-      }),
-      send: vi.fn((b: unknown) => sent.push(b)),
-    };
     const user = { id: 'user-1', accessibleSubsidiaryIds: ['sub-1'] } as never;
 
-    await controller.template(user, res as never);
+    const file = await controller.template(user);
 
     // The caller, untouched — not a copy with an emptied access set.
     expect(service.template).toHaveBeenCalledWith(user);
-    expect(sent).toEqual([buffer]);
-    expect(headers[0]).toMatchObject({
-      'Content-Type':
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition':
-        'attachment; filename="tonyai-bulk-upload-template.xlsx"',
-      'Content-Length': buffer.length,
-      // The body is this caller's own entity register and the response
-      // carries no `Vary: Authorization`.
-      'Cache-Control': 'no-store',
+    expect(file.getStream().read()).toEqual(buffer);
+    expect(file.getHeaders()).toEqual({
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      disposition: 'attachment; filename="tonyai-bulk-upload-template.xlsx"',
+      length: buffer.length,
     });
+    // The body is this caller's own entity register and the response carries no
+    // `Vary: Authorization`.
+    expect(Reflect.getMetadata(HEADERS_METADATA, BulkUploadController.prototype.template)).toEqual([{ name: 'Cache-Control', value: 'no-store' }]);
   });
 
   it('delegates admission to the global runtime guard', () => {

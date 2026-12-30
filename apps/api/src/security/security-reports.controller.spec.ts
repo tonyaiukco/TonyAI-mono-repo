@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Controller, Get, Logger, Module } from '@nestjs/common';
+import { type CallHandler, Controller, Get, Logger, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from '../app-setup';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
+import { ScopeStandsInterceptor } from '../auth/scope-stands.interceptor';
 import { CSP_REPORT_BODY_MAX_BYTES, CSP_REPORT_PER_IP_PER_MINUTE, RuntimeLimits } from '../common/runtime-limits';
 import type { JsonLogger } from '../observability/json-logger';
 import { SecurityReportsController } from './security-reports.controller';
@@ -29,7 +30,7 @@ class OtherRoute {
 const boot = async (env: NodeJS.ProcessEnv = {}) => {
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const limits = new RuntimeLimits();
-  @Module({ controllers: [SecurityReportsController, OtherRoute] })
+  @Module({ controllers: [SecurityReportsController, OtherRoute], providers: [{ provide: ScopeStandsInterceptor, useValue: { intercept: (_context: unknown, next: CallHandler) => next.handle() } }] })
   class ReceiverModule {}
   const app = await NestFactory.create<NestExpressApplication>(ReceiverModule, { logger: false });
   apps.push(app);

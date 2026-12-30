@@ -659,6 +659,33 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     expect(result.refused).toHaveLength(1);
   });
 
+  it('a step that ends on a company outside the selected one is the answer: what it formed is finished, and nothing more is asked (D-20261230-08; review of F24)', async () => {
+    const ended = formation([pkg('P-A', ENTITY_A)], {
+      formed: 1,
+      stagedRows: 7,
+      refused: [{ subsidiaryId: ENTITY_B, locationId: null, rows: 7, code: 'bulk_upload_outside_selected_company' }],
+    });
+    const formPackages = vi.fn(async () => { throw new Error('the next step is refused whole'); });
+    const deps = fakeDeps({ formPackages, submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })) });
+    const sent = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { first: ended, submitUnheld: true });
+    expect(formPackages).not.toHaveBeenCalled();
+    expect(sent).toMatchObject({ formationError: null, unfinished: true, formation: { refused: ended.refused } });
+    expect(sent.packages.map((p) => p.outcome.kind)).toEqual(['submitted']);
+  });
+
+  it('a company that leaves between two steps loses nothing the first formed; any other failure is still told', async () => {
+    const first = formation([pkg('P-A', ENTITY_A)], { formed: 1, stagedRows: 7 });
+    const refuse = (code: string) => vi.fn(async () => { throw Object.assign(new Error(code), { code }); });
+    const deps = (code: string) => fakeDeps({ formPackages: refuse(code), submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })) });
+    const held = emptyHeldEvidence<FakeFile>();
+    const kept = await continueBulkUpload(deps('bulk_upload_outside_selected_company'), UPLOAD, held, { first, submitUnheld: true });
+    expect(kept).toMatchObject({ formationError: null, unfinished: true, formation: { stagedRows: 7 } });
+    expect(kept.packages.map((p) => p.outcome.kind)).toEqual(['submitted']);
+    expect(await continueBulkUpload(deps('internal_error'), UPLOAD, held, { first, submitUnheld: true })).toMatchObject({ formation: null, formationError: { code: 'internal_error' } });
+    // The first step of a resume has nothing before it.
+    expect(await continueBulkUpload(deps('bulk_upload_outside_selected_company'), UPLOAD, held, { submitUnheld: true })).toMatchObject({ formation: null, formationError: { code: 'bulk_upload_outside_selected_company' } });
+  });
+
   it('on a resume a package with no held file is still tried: evidence attached before is enough, and the server\'s refusal reads as the evidence message', async () => {
     const deps = fakeDeps({ submitPackages: vi.fn(async () => ({ submitted: ['P-A'], failed: [{ batchId: 'P-B', code: 'evidence_required' }] })) });
     const resumed = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });

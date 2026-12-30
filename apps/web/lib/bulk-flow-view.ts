@@ -660,9 +660,14 @@ export interface BulkSendDeps<F extends { name: string }> {
 /** How many formation steps one send or resume takes before it leaves the rest to "Son yüklemeler". */
 export const MAX_FORMATION_STEPS = 50;
 
+const OUTSIDE_SELECTED = "bulk_upload_outside_selected_company";
+/** The step ended on a company outside the selected one (D-20261230-08): the next is refused whole, and its answer lost. */
+const outsideSelected = (result: BulkPackagesResultDTO) => result.refused.some((r) => r.code === OUTSIDE_SELECTED);
+
 /**
- * Forms the upload's packages until no row waits or a step forms nothing
- * (an entity the record path keeps refusing): `first` is the send's own
+ * Forms the upload's packages until no row waits, a step forms nothing (an
+ * entity the record path keeps refusing) or one ends outside the selected
+ * company: `first` is the send's own
  * formation, or null when it stopped and must be resumed. Idempotent on the
  * server, so calling again stores nothing twice.
  */
@@ -672,8 +677,15 @@ export async function formUntilSettled(
   first: BulkPackagesResultDTO | null,
 ): Promise<BulkPackagesResultDTO> {
   let result = first ?? (await formPackages(uploadId));
-  for (let step = 1; step < MAX_FORMATION_STEPS && result.stagedRows > 0 && result.formed > 0; step += 1) {
-    result = await formPackages(uploadId);
+  for (let step = 1; step < MAX_FORMATION_STEPS && result.stagedRows > 0 && result.formed > 0 && !outsideSelected(result); step += 1) {
+    try {
+      result = await formPackages(uploadId);
+    } catch (error) {
+      // The company left between two steps: what the one before formed is still
+      // the answer, and the rows left are said to wait.
+      if (codeOf(error) !== OUTSIDE_SELECTED) throw error;
+      break;
+    }
   }
   return result;
 }

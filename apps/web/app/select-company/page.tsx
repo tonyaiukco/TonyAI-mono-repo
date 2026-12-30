@@ -168,14 +168,20 @@ export default function SelectCompanyPage() {
     else router.replace(destination);
   }
 
-  /** Back to the selection a failed choice replaced — unless it was chosen again and is itself what was found gone. */
-  function undoChoice(previous: SelectedMembership | null, chosen: string | undefined) {
+  /**
+   * Back to the selection a failed choice replaced. What was found gone
+   * meanwhile stays said when there is none to go back to: no company was
+   * selected before, or it is the very one found gone. Else a reload would
+   * open the one company left as if nothing had happened.
+   */
+  function undoChoice(from: AuthUser, previous: SelectedMembership | null, chosen: string | undefined) {
     const store = useReportingContextStore.getState();
     const now = store.membership;
     // A central reporter's key is the same in every organisation.
-    if (now?.dropped && chosen !== undefined && previous?.key === chosen
-      && (!previous.organisationId || previous.organisationId === now.organisationId)) return;
-    store.restoreMembership(previous);
+    const itself = chosen !== undefined && previous?.key === chosen
+      && (!previous.organisationId || previous.organisationId === now?.organisationId);
+    if (now?.dropped && (!previous?.key || itself)) store.dropMembership(from.id, from.selectedOrganisationId ?? undefined);
+    else store.restoreMembership(previous);
   }
 
   async function choose(tile: MembershipTile) {
@@ -207,7 +213,7 @@ export default function SelectCompanyPage() {
     } catch (e) {
       // The account on screen is still the previous selection's — unless the
       // session or the organisation went meanwhile, which nothing brings back.
-      if (isCurrentOrganisationGeneration(generation)) undoChoice(previous, tile.key);
+      if (isCurrentOrganisationGeneration(generation)) undoChoice(account, previous, tile.key);
       showError(e);
       setOpening(null);
     }
@@ -254,7 +260,7 @@ export default function SelectCompanyPage() {
     } catch (e) {
       if (isCurrentOrganisationGeneration(generation)) {
         // Back to the selection and the account the choice started from.
-        undoChoice(previous, only?.key);
+        undoChoice(account, previous, only?.key);
         useAuthStore.setState({ user: account, loaded: true });
       }
       showError(e);

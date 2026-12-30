@@ -1,7 +1,7 @@
 import type { ReportingContext, ReportingMetaResponse } from '@tonyai/shared-types';
 import { ReportingContextQueryDto, reportingContext } from '../common/reporting-context-query.dto';
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
-import type { Response } from 'express';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { AnswersFile, fileAnswer } from '../common/file-answer';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ReportsService } from './reports.service';
@@ -31,21 +31,24 @@ export class ReportsController {
   }
 
   @Get('context/pdf')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
-  contextPdf(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto, @Res() res: Response) {
-    return this.pdf(user, q, res);
+  contextPdf(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto) {
+    return this.pdf(user, q);
   }
 
   @Get('context/excel')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
-  contextExcel(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto, @Res() res: Response) {
-    return this.excel(user, q, res);
+  contextExcel(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto) {
+    return this.excel(user, q);
   }
 
   @Get('context/csv')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
-  contextCsv(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto, @Res() res: Response) {
-    return this.csv(user, q, res);
+  contextCsv(@CurrentUser() user: RequestUser, @Query() q: ReportingExportQueryDto) {
+    return this.csv(user, q);
   }
 
   /** Completeness/status meta for the preview badge + data warning. */
@@ -56,58 +59,37 @@ export class ReportsController {
 
   /** Audit-ready branded PDF (FR §5.1). Streams as a download. */
   @Get('pdf')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
   async pdf(
     @CurrentUser() user: RequestUser,
     @Query() q: ReportQueryDto,
-    @Res() res: Response,
   ) {
     const buffer = await this.service.generatePdf(user, q);
-    res
-      .set({
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="${filename(q, 'pdf')}"`,
-        'Content-Length': buffer.length,
-        'Cache-Control': 'no-store',
-      })
-      .send(buffer);
+    return fileAnswer(buffer, 'application/pdf', filename(q, 'pdf'));
   }
 
   /** Multi-sheet Excel export: Summary / Raw Activity Data / Factors Used (FR §5.2). */
   @Get('excel')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
   async excel(
     @CurrentUser() user: RequestUser,
     @Query() q: ReportQueryDto,
-    @Res() res: Response,
   ) {
     const buffer = await this.service.generateExcel(user, q);
-    res
-      .set({
-        'Content-Type':
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="${filename(q, 'xlsx')}"`,
-        'Content-Length': buffer.length,
-        'Cache-Control': 'no-store',
-      })
-      .send(buffer);
+    return fileAnswer(buffer, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename(q, 'xlsx'));
   }
 
   /** CSV export of the committed records ledger (FR §5.2). */
   @Get('csv')
+  @AnswersFile()
   @UseGuards(ExportGetOnlyGuard)
   async csv(
     @CurrentUser() user: RequestUser,
     @Query() q: ReportQueryDto,
-    @Res() res: Response,
   ) {
     const csv = await this.service.generateCsv(user, q);
-    res
-      .set({
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="${filename(q, 'csv')}"`,
-        'Cache-Control': 'no-store',
-      })
-      .send(csv);
+    return fileAnswer(csv, 'text/csv; charset=utf-8', filename(q, 'csv'));
   }
 }

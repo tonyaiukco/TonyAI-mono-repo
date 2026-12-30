@@ -4,12 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { CENTRAL_REPORTER_MEMBERSHIP, MEMBERSHIP_HEADER, ORGANISATION_HEADER } from '@tonyai/shared-types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import SelectCompanyPage from '@/app/select-company/page';
-import { api } from '@/lib/api';
-import { MEMBERSHIP_STORAGE_KEY, forgetOnSessionChange, useAuthStore, useReportingContextStore } from '@/lib/store';
 import type { AuthUser, MembershipDTO } from '@/lib/types';
 import { MESSAGES } from '@/messages';
-import { OnboardingGate } from './onboarding-gate';
 
 /**
  * The gate, the picker, the stores and `api.me()` together over a stubbed API,
@@ -26,6 +22,22 @@ vi.mock('@/lib/i18n/hooks', () => ({ useStableErrorToast: () => showError }));
 // jsdom has no full navigation: crossing organisations opens through the router too.
 vi.mock('@/lib/select-company-view', async (load) => ({ ...(await load<typeof import('@/lib/select-company-view')>()), crossesOrganisation: () => false }));
 const session = vi.hoisted(() => ({ userId: 'u' }));
+
+// The app's own modules, loaded again by a page load: the stores then start
+// from what `sessionStorage` holds, as a reloaded tab's do.
+let SelectCompanyPage: (typeof import('@/app/select-company/page'))['default'];
+let OnboardingGate: (typeof import('./onboarding-gate'))['OnboardingGate'];
+let api: (typeof import('@/lib/api'))['api'];
+let MEMBERSHIP_STORAGE_KEY: string;
+let forgetOnSessionChange: (typeof import('@/lib/store'))['forgetOnSessionChange'];
+let useReportingContextStore: (typeof import('@/lib/store'))['useReportingContextStore'];
+const pageLoad = async () => {
+  vi.resetModules();
+  ({ MEMBERSHIP_STORAGE_KEY, forgetOnSessionChange, useReportingContextStore } = await import('@/lib/store'));
+  ({ api } = await import('@/lib/api'));
+  ({ OnboardingGate } = await import('./onboarding-gate'));
+  ({ default: SelectCompanyPage } = await import('@/app/select-company/page'));
+};
 vi.mock('@/lib/supabase', () => ({
   getSupabaseBrowserClient: () => ({
     auth: {
@@ -103,21 +115,22 @@ const mount = () => { host = document.createElement('div'); document.body.append
 const unmount = async () => { await act(async () => root.unmount()); host.remove(); };
 const reload = async (path: string) => {
   await unmount();
-  useAuthStore.setState({ user: null, loaded: false });
+  await pageLoad();
   router.replace.mockClear();
   mount();
   await load(path);
 };
 const holdNext = () => { let release!: (answer?: Response) => void; hold = new Promise((r) => { release = r as never; }); return (answer?: Response) => act(async () => release(answer)); };
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', server);
   held = { x: [company('a', 'a'), company('b', 'a'), company('c', 'a')], y: [company('y1', 'y1')] };
   asked.length = 0;
   hold = null;
   session.userId = 'u';
-  useAuthStore.setState({ user: null, loaded: false });
+  sessionStorage.clear();
+  await pageLoad();
   useReportingContextStore.getState().selectMembership('u', 'b', 'x');
   mount();
 });
@@ -201,6 +214,60 @@ describe('an organisation lost while a choice is read is not brought back', () =
     await load('/select-company');
     await press(at('membership-tile-c'));
     expect(stored()).toEqual({ userId: 'u', key: 'c', organisationId: 'x' });
+  });
+
+  it.each([
+    ['nothing was selected yet', () => useReportingContextStore.getState().clear(), 'x'],
+    ['only the organisation was selected', () => useReportingContextStore.getState().selectOrganisation('u', 'x'), 'x'],
+  ] as const)('a first choice is lost while %s, the account read after it fails: the picker keeps saying so, and a reload does not open the company left (Codex round 3, F29)', async (_what, start, organisationId) => {
+    // Two companies of their own: neither opens by itself.
+    held = { x: [company('a', 'a'), company('b', 'b')] };
+    start();
+    await load('/select-company');
+    held.x = held.x!.filter((m) => m.key !== 'b');
+    const release = holdNext();
+    await press(at('membership-tile-b'));
+    hold = Promise.resolve(failure());
+    await release();
+    expect(showError).toHaveBeenCalledTimes(1);
+    const lost = { userId: 'u', key: null, organisationId, dropped: true };
+    expect(stored()).toEqual(lost);
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    await reload('/review');
+    expect(router.replace.mock.calls).toEqual([['/select-company']]);
+    expect(stored()).toEqual(lost);
+    await load('/select-company');
+    await press(at('membership-tile-a'));
+    expect(stored()).toEqual({ userId: 'u', key: 'a', organisationId });
+  });
+
+  it('another organisation\'s only company is lost before anything was selected: the picker says so, in the organisation still on screen (Codex round 3, F29)', async () => {
+    held = { x: [company('a', 'a'), company('b', 'b')], y: [company('y1', 'y1')] };
+    useReportingContextStore.getState().selectOrganisation('u', 'x');
+    await load('/select-company');
+    const releaseAccount = holdNext();
+    await press(organisation('Org Y'));
+    const releaseOnly = holdNext();
+    await releaseAccount(account('y', null));
+    held.y = [];
+    hold = Promise.resolve(failure());
+    await releaseOnly();
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual({ userId: 'u', key: null, organisationId: 'x', dropped: true });
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    await press(at('membership-tile-a'));
+    expect(stored()).toEqual({ userId: 'u', key: 'a', organisationId: 'x' });
+  });
+
+  it('a choice that failed and lost nothing leaves nothing selected and says nothing', async () => {
+    held = { x: [company('a', 'a'), company('b', 'b')] };
+    useReportingContextStore.getState().clear();
+    await load('/select-company');
+    const release = holdNext();
+    await press(at('membership-tile-b'));
+    await release(failure());
+    expect(stored()).toBeNull();
+    expect(message()).toBeNull();
   });
 
   it('another organisation\'s only membership has the same key and is lost: the one worked in comes back', async () => {

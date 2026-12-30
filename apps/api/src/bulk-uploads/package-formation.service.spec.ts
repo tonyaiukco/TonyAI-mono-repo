@@ -111,8 +111,8 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
       const sql = sqlOf(strings);
       if (sql.includes('FROM import_batches') && sql.includes('FOR NO KEY UPDATE')) { order.push('upload'); return [{ state: options.upload?.state ?? 'sent' }]; }
       if (sql.includes("skip_reason = 'outside_access'")) {
-        const [, subsidiaryId, locationId, ids] = values as [string, string, string | null, string[] | null];
-        const hit = live().filter((r) => r.subsidiaryId === subsidiaryId && r.locationId === locationId && (ids === null || ids.includes(r.id)));
+        const [ids] = values as [string[]];
+        const hit = live().filter((r) => ids.includes(r.id));
         for (const r of hit) Object.assign(r, { state: 'skipped', skipReason: 'outside_access' });
         return [{ rows: hit.length, quantity: hit.length ? String(hit.reduce((s, r) => s + Number(r.quantity), 0)) : null }];
       }
@@ -452,6 +452,12 @@ describe('an upload continued under a company below its authority root (LP4-10, 
     const h = harness([diesel(A)], { upload: { ...upload.upload, state: 'draft' } });
     expect((await h.service.releaseStaged(inA, UPLOAD, { subsidiaryId: A, locationId: null })).released).toEqual({ rows: 0, quantity: '0' });
     expect([h.rows[0]!.state, h.audits.length]).toEqual(['staged', 0]);
+  });
+
+  it('an entity refused for a reason of its own ends nothing: the ones after it are formed (Codex round 3, F24)', async () => {
+    authorised = new Set([A, B]);
+    const h = harness([diesel(A), diesel(B)], { refuse: (dto) => (dto.subsidiaryId === A ? new PeriodLockedError('locked', { periodValue: 'March', reportingYear: 2025 }) : undefined) });
+    expect(await h.service.formPackages(uploader, UPLOAD)).toMatchObject({ formed: 1, stagedRows: 1, refused: [{ subsidiaryId: A, code: 'period_locked' }] });
   });
 
   it('a company outside the root as well keeps the permanent skip', async () => {

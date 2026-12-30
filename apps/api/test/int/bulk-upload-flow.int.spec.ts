@@ -9,13 +9,16 @@ import { DeclarationCellsController } from '../../src/inventory-boundary/declara
 import { ActivityRecordsService } from '../../src/activity-records/activity-records.service';
 import { NoEmissionFactorError } from '../../src/calculations/errors';
 import { AuditService } from '../../src/audit/audit.service';
+import { AccessAdminService } from '../../src/auth/access-admin.service';
 import { bulkDigest, readDedupeKey } from '../../src/bulk-uploads/digest';
 import { errorCodeOf } from '../../src/common/api-error';
+import { BulkUploadsService } from '../../src/bulk-uploads/bulk-uploads.service';
 import { BulkPackageFormationService } from '../../src/bulk-uploads/package-formation.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import type { StorageService } from '../../src/storage/storage.service';
 import { CARD_COLUMN, CARD_HEADER_ROW, at, cardWorkbook, depotWorkbook, type CardRow } from '../fixtures/bulk/mobile-combustion';
-import { addMember, backendPid, connect, connectOwner, createTenant, holdBefore, pricedCalculation, recordInput, type Tenant } from './db';
+import { addMember, backendPid, connect, connectOwner, createTenant, holdBefore, pausing, pricedCalculation, recordInput, type Tenant } from './db';
+import { declareReporterBoundary, reviewedGrant } from './reporter-grant-fixture';
 import { startHttpApp, XLSX, type Answer, type HttpApp } from './http-app';
 import { localStorage, objectExists, removeTenantObjects } from './storage';
 import { loadTrReleases } from './tr-releases';
@@ -1722,7 +1725,9 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
     expect(answers[0]).not.toEqual(OUTSIDE);
   }, 120_000);
 
-  it.each(['release', 'skip'] as const)('a %s beside a formation of the same rows, stored in another order than their ids, waits and never deadlocks', async (step) => {
+  it.each([
+    ['release', 'after'], ['release', 'before'], ['skip', 'after'],
+  ] as const)('a %s that comes %s a formation of the same rows, stored in another order than their ids, waits and never deadlocks', async (step, order) => {
     const { B, D } = companies;
     const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4)], [D.id]);
     const [low, high] = [randomUUID(), randomUUID()].sort();
@@ -1734,40 +1739,345 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
                encode(sha256(${rowId}::bytea), 'hex'), created_at, updated_at FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND row_number < 1000`;
     }
     await owner.bulkRow.deleteMany({ where: { importBatchId: id, rowNumber: { lt: 1000 } } });
-    if (step === 'skip') await move(D.id, await elsewhere());
-    const inB: RequestUser = { ...reviewer, accessibleSubsidiaryIds: step === 'skip' ? [B.id] : [B.id, D.id], membership: { kind: 'company', subsidiaryId: B.id, authorityRootId: T } };
+    const inB: RequestUser = { ...reviewer, accessibleSubsidiaryIds: [B.id, D.id], membership: { kind: 'company', subsidiaryId: B.id, authorityRootId: T } };
     const replicas = [connect(2), connect(2)] as const;
+    const priced = vi.fn(async () => { throw new Error('not now'); });
+    const refusing = { previewCreate: priced } as unknown as ActivityRecordsService;
+    const [forming, other] = replicas.map((client) => new BulkPackageFormationService(client, new AuditService(client), refusing));
     const holder = connectOwner(1);
-    let held = false;
-    // The rows as formation locks them (`formGroup`), then as the other step does.
-    const forming = replicas[0].$transaction(async (tx) => {
-      await vi.waitFor(() => expect(held).toBe(true), { timeout: 10_000, interval: 10 });
-      return (await tx.$queryRaw<{ id: string }[]>`
-        SELECT id::text FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND state = 'staged' AND subsidiary_id = ${D.id}::uuid ORDER BY id FOR UPDATE`).length;
-    }, { timeout: 30_000 }).catch((error: Error) => error.message);
-    let other: Promise<unknown> | undefined;
     const waiting = async (count: number) => vi.waitFor(async () => {
       const [{ n }] = await owner.$queryRaw<{ n: number }[]>`
         SELECT count(*)::int AS n FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query ILIKE '%bulk_rows%'`;
       expect(n).toBe(count);
     }, { timeout: 10_000, interval: 20 });
+    const message = (error: Error) => error.message;
+    // Its rows locked, the formation stops at its price: they stay staged.
+    const steps = {
+      form: () => forming!.formPackages(inB, id).then((r) => r.refused.map((x) => x.code), message),
+      other: () => (step === 'release' ? other!.releaseStaged(inB, id, { subsidiaryId: D.id, locationId: null }).then((r) => r.released.rows)
+        : other!.formPackages(inB, id).then((r) => r.outsideAccess.rows)).catch(message),
+    };
+    const running: Promise<unknown>[] = [];
     try {
       await holder.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT 1 FROM bulk_rows WHERE id = ${low}::uuid FOR UPDATE`;
-        held = true;
+        const [first, second] = order === 'after' ? [steps.form, steps.other] : [steps.other, steps.form];
+        running.push(first());
         await waiting(1);
-        const service = new BulkPackageFormationService(replicas[1], new AuditService(replicas[1]), {} as ActivityRecordsService);
-        other = (step === 'release' ? service.releaseStaged(inB, id, { subsidiaryId: D.id, locationId: null }).then((r) => r.released.rows)
-          : service.formPackages(inB, id).then((r) => r.outsideAccess.rows)).catch((error: Error) => error.message);
+        if (step === 'skip') await move(D.id, await elsewhere());
+        running.push(second());
         await waiting(2);
       }, { timeout: 30_000 });
-      expect([await forming, await other]).toEqual([2, 2]);
+      const answers = await Promise.all(running);
+      // Neither is a deadlock's victim: a formation that comes first has all its
+      // rows when it stops at the price, and one that comes second finds no
+      // staged row left.
+      const [formed, others] = order === 'after' ? answers : answers.reverse();
+      expect([formed, priced.mock.calls.length]).toEqual(order === 'after' ? [['unexpected'], 1] : [[], 0]);
+      expect(others).toBe(2);
       expect(await states(id)).toEqual(Array(2).fill([D.id, 'skipped', step === 'release' ? 'skipped_by_user' : 'outside_access']));
     } finally {
-      await Promise.allSettled([forming, other]);
+      await Promise.allSettled(running);
       await Promise.all([holder, ...replicas].map((client) => client.$disconnect()));
     }
   }, 120_000);
+
+  it('the formation\'s answer is of one moment: a company that moves to the sibling and is packaged under the root between any two of its reads is not named (Codex round 3, F31)', async () => {
+    const { B, C } = companies;
+    const replica = connect(2);
+    const refusing = { previewCreate: async () => { throw new Error('not now'); } } as unknown as ActivityRecordsService;
+    /** A company of its own for each pause: one that holds a record moves no more. */
+    const answer = async (after: number) => {
+      const name = `Example Haulage ${100 + after}`;
+      const { id: company } = await owner.subsidiary.create({ data: {
+        organisationId: tenant.organisationId, parentId: B.id, nodeType: 'child_company', legalName: name, tradingName: name, geographyCode: 'TR',
+      }, select: { id: true } });
+      await declareEntryCategories(owner, { ...tenant, subsidiaryId: company, otherSubsidiaryId: company }, [2025], ['Mobile Combustion']);
+      const id = await stagedUnder(B.id, [row(name, `34 ABC ${200 + after}`, 'MOTORİN', at(2025, 3, 4, 8, 0), '100,00', `S-${900_000 + after}`)], [company]);
+      let changed = false;
+      let transactions = 0;
+      let reads = 0;
+      // The step's transactions are its one package's and then its answer's.
+      const client = new Proxy(replica, { get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (key !== '$transaction') return typeof value === 'function' ? value.bind(target) : value;
+        return async (...args: Parameters<PrismaService['$transaction']>) => {
+          transactions += 1;
+          if (transactions !== 2) return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+          const paused = pausing(target, after, async () => {
+            await move(company, C.id);
+            expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
+            changed = true;
+          });
+          const out = await (paused.client.$transaction as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+          reads = paused.reads();
+          return out;
+        };
+      } });
+      const inB: RequestUser = { ...reviewer, accessibleSubsidiaryIds: [B.id, company], membership: { kind: 'company', subsidiaryId: B.id, authorityRootId: T } };
+      const result = await new BulkPackageFormationService(client, new AuditService(replica), refusing).formPackages(inB, id);
+      return { named: result.packages.map((p) => p.subsidiaryId), changed, reads, transactions };
+    };
+    try {
+      const { reads, transactions } = await answer(-1);
+      expect([transactions, reads >= 3]).toEqual([2, true]);
+      for (let after = 0; after < reads; after += 1) {
+        expect(await answer(after), `paused after read ${after}`).toMatchObject({ named: [], changed: true });
+      }
+    } finally {
+      await replica.$disconnect();
+    }
+  }, 180_000);
+
+  describe('a company moves to the sibling once something of the file is written (D-20261230-08; Codex round 3, F24)', () => {
+    it.each([
+      ['formed', 'the deadline passes'], ['formed', 'it comes back'], ['skipped', 'the deadline passes'], ['skipped', 'it comes back'],
+    ] as const)('the first company %s, the second gone, %s: the step ends there, and names every company left', async (wrote, then) => {
+      const { B, C, D } = companies;
+      const E = await addE();
+      const F = { id: (await owner.subsidiary.create({ data: {
+        organisationId: tenant.organisationId, parentId: B.id, nodeType: 'child_company', legalName: 'Example Haulage West', tradingName: 'Example Haulage West', geographyCode: 'TR',
+      }, select: { id: true } })).id, name: 'Example Haulage West' };
+      await declareEntryCategories(owner, { ...tenant, subsidiaryId: F.id, otherSubsidiaryId: F.id }, [2025], ['Mobile Combustion']);
+      const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5), line(F.name, '34 ABC 104', 6)], [D.id, E.id, F.id]);
+      const [first, second, third] = [D.id, E.id, F.id].sort() as [string, string, string];
+      if (wrote === 'skipped') await move(first, await elsewhere());
+      if (then === 'the deadline passes') vi.stubEnv('BULK_DEADLINE_MS', '3000');
+      const last = connectOwner(1);
+      try {
+        const lastPid = await backendPid(last);
+        let answer: Promise<Answer> | undefined;
+        await last.$transaction(async (tx) => {
+          if (then === 'it comes back') await holdRowsOf(id, third)(tx);
+          answer = duringWait(holdRowsOf(id, second), () => call(B.id, 'POST', `${id}/packages`), async () => {
+            await move(second, C.id);
+            if (then === 'the deadline passes') await new Promise((resolve) => setTimeout(resolve, 3_100));
+          });
+          if (then !== 'it comes back') return;
+          // Either the step is over, or it waits at the third company's rows.
+          let over = false;
+          void answer.finally(() => { over = true; });
+          await vi.waitFor(async () => {
+            const [{ waiting }] = await owner.$queryRaw<{ waiting: number }[]>`SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE ${lastPid}::int = ANY(pg_blocking_pids(pid))`;
+            expect(over || waiting > 0).toBe(true);
+          }, { timeout: 15_000, interval: 20 });
+          await move(second, B.id);
+        }, { timeout: 40_000 });
+        const formed = ok(await answer!);
+        expect([formed.formed, formed.outsideAccess.rows, formed.stagedRows]).toEqual(wrote === 'formed' ? [1, 0, 2] : [0, 1, 2]);
+        expect(formed.refused.map((r: any) => [r.subsidiaryId, r.code])).toEqual([second, third].map((company) => [company, 'bulk_upload_outside_selected_company']));
+        expect((await owner.bulkRow.findMany({ where: { importBatchId: id, state: 'staged' } })).map((r) => r.subsidiaryId).sort()).toEqual([second, third]);
+      } finally {
+        vi.unstubAllEnvs();
+        await last.$disconnect();
+      }
+    }, 120_000);
+  });
+
+  it('the values of a file still asking a question name no company by what it became after it left the selected one (Codex round 3, F26)', async () => {
+    const { B, D } = companies;
+    const NEW_NAME = 'Example Haulage Renamed';
+    const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line('Example Haulage Unknown', '34 ABC 102', 4)]);
+    const outside = await elsewhere();
+    const service = http.app.get(BulkUploadsService, { strict: false });
+    const { prisma } = service as unknown as { prisma: PrismaService };
+    const answer = async (after: number) => {
+      const paused = pausing(prisma, after, async () => { await owner.subsidiary.update({ where: { id: D.id }, data: { parentId: outside, legalName: NEW_NAME, tradingName: NEW_NAME } }); });
+      Object.assign(service, { prisma: paused.client });
+      try {
+        return { answer: await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }), reads: paused.reads() };
+      } finally {
+        Object.assign(service, { prisma });
+      }
+    };
+    const { answer: whole, reads } = await answer(-1);
+    expect([ok(whole).eligibility.state === 'eligible', whole.text.includes(D.name)]).toEqual([false, true]);
+    for (let after = 0; after <= reads; after += 1) {
+      const { answer: given } = await answer(after);
+      expect([given.status, given.text.includes(NEW_NAME)], `paused after read ${after}`).toEqual([200, false]);
+      await owner.subsidiary.update({ where: { id: D.id }, data: { parentId: B.id, legalName: D.name, tradingName: D.name } });
+    }
+  }, 120_000);
+
+  /**
+   * F28: Mobile Combustion is ticked on the person's row in B and entered there
+   * by a central reporter. What a step decides on that grant is decided with
+   * the grant held as read, as a record's own write is.
+   */
+  describe('a central reporter\'s grant changes while a standard user\'s step waits (Codex round 3, F28)', () => {
+    let person: RequestUser;
+    let central: RequestUser;
+    let writer: PrismaService;
+    const grant = (input: Parameters<AccessAdminService['setCentralReporterGrant']>[2]) =>
+      new AccessAdminService(writer, new AuditService(writer)).setCentralReporterGrant(tenant.users.masterkey, central.id, input);
+    const give = () => grant(reviewedGrant(companies.B.id, [MC]));
+    const withdrawGrant = () => grant({ role: 'standard_user', subsidiaryIds: [], categories: [] });
+    const asPerson = (method: string, path: string, body?: unknown) => http.call(person.id, method, `/bulk-uploads/${path}`, body, companies.B.id);
+    beforeEach(async () => {
+      writer = connect(1);
+      person = await addMember(owner, tenant, UserRole.standard_user, { grants: [companies.B.id], categories: [MC] });
+      central = await addMember(owner, tenant, UserRole.standard_user);
+      await declareReporterBoundary(owner, tenant.users.masterkey, [{ subsidiaryId: companies.B.id, categories: [MC] }]);
+    });
+    afterEach(() => writer.$disconnect());
+    const previewed = async () => {
+      const { id } = ok(await http.upload(person.id, '/bulk-uploads', { bytes: await cardWorkbook([line(companies.B.name, '34 ABC 101', 3)]), name: 'kart.xlsx', type: XLSX }, { category: MC }, companies.B.id), 201);
+      ok(await asPerson('POST', `${id}/values`, { columns: COLUMNS }));
+      return { id: id as string, previewToken: ok(await asPerson('POST', `${id}/preview`, { columns: COLUMNS })).previewToken as string };
+    };
+    /** Whether `change` commits while `request` waits on `hold`; both are over when this answers. */
+    const overtakes = async (hold: Parameters<typeof duringWait>[0], request: () => Promise<Answer>, change: () => Promise<unknown>) => {
+      let first: 'settled' | 'waits' = 'waits';
+      let changing: Promise<unknown> = Promise.resolve();
+      const pid = await backendPid(writer);
+      const answer = await duringWait(hold, request, async () => {
+        changing = change();
+        let over = false;
+        void changing.finally(() => { over = true; }).catch(() => undefined);
+        await vi.waitFor(async () => {
+          const [{ blocked }] = await owner.$queryRaw<{ blocked: boolean }[]>`SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS blocked`;
+          expect(over || blocked).toBe(true);
+        }, { timeout: 10_000, interval: 20 });
+        if (over) first = 'settled';
+      });
+      await changing;
+      return { answer, first };
+    };
+
+    /**
+     * `change` begun as a transaction of `Service` is about to write `at` (a
+     * statement's text, or a model's method), when all it decides on is read:
+     * whether it commits before that transaction does.
+     */
+    const midway = async (Service: typeof BulkPackageFormationService | typeof BulkUploadsService, at: string, request: () => Promise<Answer>, change: () => Promise<unknown>) => {
+      const service = http.app.get<object>(Service as never, { strict: false });
+      const { prisma } = service as { prisma: PrismaService };
+      const pid = await backendPid(writer);
+      let first: 'settled' | 'waits' | null = null;
+      let changing: Promise<unknown> = Promise.resolve();
+      const between = async () => {
+        if (first !== null) return;
+        first = 'waits';
+        let over = false;
+        changing = change();
+        void changing.finally(() => { over = true; }).catch(() => undefined);
+        await vi.waitFor(async () => {
+          const [{ blocked }] = await owner.$queryRaw<{ blocked: boolean }[]>`SELECT cardinality(pg_blocking_pids(${pid}::int)) > 0 AS blocked`;
+          expect(over || blocked).toBe(true);
+        }, { timeout: 2_500, interval: 20 });
+        if (over) first = 'settled';
+      };
+      const [model, method] = at.split('.') as [string, string | undefined];
+      const watched = (tx: object): object => new Proxy(tx, { get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (method !== undefined && key === model) {
+          return new Proxy(value as object, { get(delegate, name) {
+            const call = Reflect.get(delegate, name) as (...a: unknown[]) => Promise<unknown>;
+            return name === method ? async (...args: unknown[]) => { await between(); return call.apply(delegate, args); } : call;
+          } });
+        }
+        if (method === undefined && key === '$queryRaw') {
+          return async (sql: TemplateStringsArray, ...args: unknown[]) => { if (sql.join('?').includes(at)) await between(); return (value as (...a: unknown[]) => Promise<unknown>).call(target, sql, ...args); };
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      const client = new Proxy(prisma, { get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (key === '$transaction') return (work: (tx: object) => Promise<unknown>, options?: object) => (value as (...a: unknown[]) => Promise<unknown>).call(target, (tx: object) => work(watched(tx)), options);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      Object.assign(service, { prisma: client });
+      try {
+        const answer = await request();
+        await changing;
+        return { answer, first };
+      } finally {
+        Object.assign(service, { prisma });
+        await changing.catch(() => undefined);
+      }
+    };
+
+    it('withdrawn while the skip waits for the rows: they are open to the person again, and wait staged', async () => {
+      const { id, previewToken } = await previewed();
+      await lockMarch(companies.B.id);
+      ok(await asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }));
+      await owner.periodLock.deleteMany({ where: { subsidiaryId: companies.B.id } });
+      await give();
+      const { answer, first } = await overtakes(holdRows(id), () => asPerson('POST', `${id}/packages`), withdrawGrant);
+      // A skip is for good: it follows the grant as it stands when it is made.
+      expect([first, await states(id)], answer.text).toEqual(['settled', [[companies.B.id, 'staged', null]]]);
+      expect(ok(answer).refused).toEqual([expect.objectContaining({ code: 'access_changed' })]);
+      expect(ok(await asPerson('POST', `${id}/packages`)).formed).toBe(1);
+    }, 120_000);
+
+    it('the company is deleted while a send judges the file: the delete waits and is refused for what was stored (review of F28)', async () => {
+      const { id, previewToken } = await previewed();
+      let deleting: Promise<Answer> | undefined;
+      const answer = await duringWait((tx) => tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext('tonyai.year:' || ${tenant.organisationId}::text), 2025)`,
+        () => asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }), async () => {
+          deleting = http.call(tenant.users.masterkey.id, 'DELETE', `/subsidiaries/${companies.B.id}`);
+          await vi.waitFor(async () => {
+            const [{ n }] = await owner.$queryRaw<{ n: number }[]>`
+              SELECT count(*)::int AS n FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query ILIKE '%FOR UPDATE%' AND query ~* 'organisations|subsidiaries'`;
+            expect(n).toBe(1);
+          }, { timeout: 10_000, interval: 20 });
+        });
+      expect(ok(answer).rowsStaged).toBe(1);
+      expect((await deleting!).status).toBe(409);
+      expect(await owner.subsidiary.count({ where: { id: companies.B.id } })).toBe(1);
+    }, 120_000);
+
+    it('withdrawn once the skip has read it: it waits for the skip', async () => {
+      const { id, previewToken } = await previewed();
+      await lockMarch(companies.B.id);
+      ok(await asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }));
+      await owner.periodLock.deleteMany({ where: { subsidiaryId: companies.B.id } });
+      await give();
+      expect(await midway(BulkPackageFormationService, "skip_reason = 'outside_access'", () => asPerson('POST', `${id}/packages`), withdrawGrant)).toMatchObject({ first: 'waits', answer: { status: 200 } });
+      expect(await states(id)).toEqual([[companies.B.id, 'skipped', 'outside_access']]);
+    }, 120_000);
+
+    it('given once the values\' verdict has read it: it waits for the verdict', async () => {
+      const { id } = ok(await http.upload(person.id, '/bulk-uploads', { bytes: await cardWorkbook([line(companies.B.name, '34 ABC 101', 3)]), name: 'kart.xlsx', type: XLSX }, { category: MC }, companies.B.id), 201);
+      const { first, answer } = await midway(BulkUploadsService, 'importBatch.update', () => asPerson('POST', `${id}/values`, { columns: COLUMNS }), give);
+      expect([first, ok(answer).eligibility.state]).toEqual(['waits', 'eligible']);
+    }, 120_000);
+
+    it('grant writes behind a longer step answer 409 and change nothing, never a timeout: also one that waits for another first', async () => {
+      const { id, previewToken } = await previewed();
+      await give();
+      await withdrawGrant();
+      const removal = await owner.membershipAccessRemoval.findFirstOrThrow({ where: { profileId: central.id }, select: { id: true } });
+      const others = [connect(1), connect(1)] as const;
+      const on = (client: PrismaService) => new AccessAdminService(client, new AuditService(client));
+      let refused: unknown[] = [];
+      try {
+        ok(await duringWait((tx) => tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext('tonyai.approval.release_standing'), 0)`,
+          () => asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }), async () => {
+            const told = (write: Promise<unknown>) => write.then(() => 'written', (error: { response?: { code?: string } }) => error.response?.code ?? error);
+            refused = await Promise.all([
+              told(give()),
+              told(on(others[0]).setCentralReporterGrant(tenant.users.masterkey, central.id, reviewedGrant(companies.B.id, [MC]))),
+            ]);
+            refused.push(await told(on(others[1]).restoreAccess(tenant.users.masterkey, central.id, { removalId: removal.id })));
+          }));
+      } finally {
+        await Promise.all(others.map((client) => client.$disconnect()));
+      }
+      expect(refused).toEqual(['access_changed', 'access_changed', 'access_changed']);
+      expect(await owner.userSubsidiaryAccess.count({ where: { userId: central.id } })).toBe(0);
+    }, 120_000);
+
+    it('given while a send stores its rows: it waits for the send', async () => {
+      const { id, previewToken } = await previewed();
+      const { answer, first } = await overtakes((tx) => tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext('tonyai.approval.release_standing'), 0)`,
+        () => asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }), give);
+      expect([first, ok(answer).rowsStaged]).toEqual(['waits', 1]);
+      // Entered by the central reporter from then on.
+      expect((await asPerson('POST', `${id}/packages`)).status).toBe(200);
+      expect(await owner.activityRecord.count({ where: { subsidiaryId: companies.B.id, entryParty: 'central_reporter' } })).toBe(0);
+    }, 120_000);
+  });
 
   it.each([
     ['leaves the selected company and stays below the root: its rows stay staged for a covering selection', 'C'],

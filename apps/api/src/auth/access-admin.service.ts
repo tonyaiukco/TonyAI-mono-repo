@@ -4,6 +4,7 @@ import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-typ
 import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
 import { createHash, randomUUID } from 'node:crypto';
 import { ResourceNotFoundError } from '../common/api-error';
+import { triggerRaise } from '../common/trigger-raise';
 import {
   BadRequestException,
   ForbiddenException,
@@ -417,6 +418,7 @@ export class AccessAdminService {
     const profileId = canonicalId(rawProfileId);
     const grant = normaliseGrant(input);
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+      await boundGrantWait(tx);
       const admin = await lockAndReadActor(tx, actor, organisationId, 'central_reporter.grant');
       const target = await findMember(tx, organisationId, profileId);
       if (can(target.role, 'scope.organisation')) throw new AccessRoleMismatchError();
@@ -519,6 +521,7 @@ export class AccessAdminService {
       throw new BadRequestException('Unknown category');
     }
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+      await boundGrantWait(tx);
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_access');
       const target = await findMember(tx, organisationId, profileId);
       // A scoped actor never learns which accounts are organisation-wide.
@@ -1576,9 +1579,20 @@ async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
   try {
     return await write;
   } catch (err) {
+    if (triggerRaise(err, ['55P03'])) throw new AccessChangedError();
     throw accessTriggerRefusal(err) ?? err;
   }
 }
+
+/**
+ * A grant write waits for the steps that hold what it changes, and a bulk send
+ * may hold it for longer than this transaction may last (Codex review round 3,
+ * F28): the wait ends first, with the 409 of a change under way. For each
+ * lock: short enough for the usual two, the organisation's administration
+ * behind another such write and then the category. More in a row can still
+ * reach the transaction's limit.
+ */
+const boundGrantWait = (tx: Prisma.TransactionClient) => tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
 
 // The first key of the two-int advisory-lock form, so these locks share no key
 // with the lifecycle protocol's period locks ("TPLK") — "TADM".

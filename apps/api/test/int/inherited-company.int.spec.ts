@@ -17,18 +17,24 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, UserRole } from '@tonyai/db';
-import { INHERITED_COMPANIES_HEADER, holdsRecords } from '@tonyai/shared-types';
+import type { ExecutionContext, Type } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, holdsRecords } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ActivityRecordsService } from '../../src/activity-records/activity-records.service';
 import { AuthController } from '../../src/auth/auth.controller';
-import { membershipProfile, readAccess } from '../../src/auth/auth.guard';
+import { SupabaseAuthGuard, readAccess } from '../../src/auth/auth.guard';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { readAuthoritySnapshot } from '../../src/auth/company-authority';
 import type { PreferencesService } from '../../src/auth/preferences.service';
 import { errorCodeOf } from '../../src/common/api-error';
 import { tenantAdminLockKey } from '../../src/auth/access-admin.service';
+import { EmissionsService } from '../../src/emissions/emissions.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
+import { ReportsService } from '../../src/reports/reports.service';
 import type { StorageService } from '../../src/storage/storage.service';
-import { addMember, attachEvidence, backendPid, connect, connectOwner, createRecord, createTenant, type Tenant } from './db';
+import { SubsidiariesService } from '../../src/subsidiaries/subsidiaries.service';
+import { addMember, attachEvidence, backendPid, connect, connectOwner, createRecord, createTenant, pausing, type Tenant } from './db';
 import { declareEntryCategories } from './entry-declaration-fixture';
 import { startHttpApp, type Answer, type HttpApp } from './http-app';
 import { localStorage, removeTenantObjects } from './storage';
@@ -161,34 +167,6 @@ const meOf = (userId: string, selected?: string) =>
   http.call(userId, 'GET', '/me', undefined, selected, undefined, { [INHERITED_COMPANIES_HEADER]: 'true' });
 const companiesOf = (me: any): string[] => me.memberships.map((t: any) => t.subsidiaryId);
 
-/**
- * `runtime`, with `between` run once after its `after`-th read (0: before the
- * first), inside a transaction or not: what another session commits between
- * any two reads of one request.
- */
-function pausing(runtime: PrismaService, after: number, between: () => Promise<void>) {
-  const reads = ['findUnique', 'findMany', '$queryRaw'];
-  let done = 0;
-  const step = (run: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
-    if (after === 0 && done === 0) await between();
-    const out = await run(...args);
-    done += 1;
-    if (done === after) await between();
-    return out;
-  };
-  const wrap = (target: object): object => new Proxy(target, {
-    get(object, key) {
-      const value = Reflect.get(object, key) as unknown;
-      if (key === '$transaction' && typeof value === 'function') {
-        return (work: (tx: object) => Promise<unknown>, options?: object) => value.call(object, (tx: object) => work(wrap(tx)), options);
-      }
-      if (typeof value === 'function') return reads.includes(String(key)) ? step(value.bind(object)) : value.bind(object);
-      return value !== null && typeof value === 'object' && typeof key === 'string' && !key.startsWith('_') ? wrap(value) : value;
-    },
-  });
-  return { client: wrap(runtime) as PrismaService, reads: () => done };
-}
-
 describe('GET /me and the selected company', () => {
   it('offers the current branch, follows a company added, moved and closed, and names the authority root', async () => {
     const me = ok(await meOf(admin.id));
@@ -283,11 +261,8 @@ describe('GET /me and the selected company', () => {
     const change = async () => { await move(B, outside); await move(Y, B); };
     const runtime = connect(1);
     const judge = async (after: number, between: () => Promise<void>) => {
-      const profile = await owner.profile.findUniqueOrThrow({
-        where: { id: admin.id }, select: { id: true, role: true, subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true, organisationId: true } } },
-      });
       const paused = pausing(runtime, after, between);
-      const access = await readAccess(paused.client, membershipProfile(profile, { organisationId: tenant.organisationId, role: 'super_admin' }), B, { allowUnselected: false })
+      const access = await readAccess(paused.client, admin, B, { allowUnselected: false })
         .then((a) => [...a.accessibleSubsidiaryIds].sort(), (e: unknown) => errorCodeOf(e));
       return { access, reads: paused.reads() };
     };
@@ -379,14 +354,11 @@ describe('GET /me and the selected company', () => {
     const row = { userId_subsidiaryId_kind: { userId: person.id, subsidiaryId: B, kind: 'assigned' } };
     const runtime = connect(1);
     const judge = async (after: number) => {
-      const profile = await owner.profile.findUniqueOrThrow({
-        where: { id: person.id }, select: { id: true, role: true, subsidiaryAccess: { select: { subsidiaryId: true, categories: true, kind: true, role: true, organisationId: true } } },
-      });
       const paused = pausing(runtime, after, async () => {
         await owner.userSubsidiaryAccess.update({ where: row, data: { categories: ['Water'] } });
         await owner.userSubsidiaryAccess.update({ where: grant, data: { categories: ['Business Travel'] } });
       });
-      const access = await readAccess(paused.client, membershipProfile(profile, { organisationId: tenant.organisationId, role: 'standard_user' }), B, { allowUnselected: false });
+      const access = await readAccess(paused.client, person, B, { allowUnselected: false });
       return { reads: paused.reads(), open: access.categoryGrants?.[B], closed: access.closedCategories };
     };
     try {
@@ -400,6 +372,197 @@ describe('GET /me and the selected company', () => {
     } finally {
       await runtime.$disconnect();
     }
+  });
+
+  // ── Codex review round 3 ──────────────────────────────────────────────────
+
+  /** The guard alone, over `client`: what a request of `userId` under `selected` is given. */
+  const guarded = async (client: PrismaService, userId: string, selected?: string): Promise<RequestUser> => {
+    const request: { headers: Record<string, string>; user?: RequestUser } = {
+      headers: { authorization: `Bearer ${await http.token(userId)}`, ...(selected ? { [MEMBERSHIP_HEADER.toLowerCase()]: selected } : {}) },
+    };
+    await new SupabaseAuthGuard(new Reflector(), client).canActivate({
+      getHandler: () => () => undefined, getClass: () => class {}, switchToHttp: () => ({ getRequest: () => request }),
+    } as unknown as ExecutionContext);
+    return request.user!;
+  };
+  const lost = {
+    'the role is lowered': [
+      (id: string) => owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: tenant.organisationId } }, data: { role: 'standard_user' } }),
+      (id: string) => owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: tenant.organisationId } }, data: { role: 'auditor' } }),
+    ],
+    'the account is disabled': [
+      (id: string) => owner.profile.update({ where: { id }, data: { disabledAt: new Date() } }),
+      (id: string) => owner.profile.update({ where: { id }, data: { disabledAt: null } }),
+    ],
+    'the membership is withdrawn': [
+      (id: string) => owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: tenant.organisationId } }, data: { removedAt: new Date() } }),
+      (id: string) => owner.organisationMembership.update({ where: { profileId_organisationId: { profileId: id, organisationId: tenant.organisationId } }, data: { removedAt: null } }),
+    ],
+  } as const;
+
+  /**
+   * F25: an auditor loses the organisation, and a company is created after
+   * that. They never had it, so neither the account nor the scope a request is
+   * given ever holds it, whichever two reads the changes fall between.
+   */
+  it.each(Object.keys(lost) as (keyof typeof lost)[])('an auditor is never shown a company created after %s (Codex round 3, F25)', async (change) => {
+    const { auditor } = tenant.users;
+    const [take, give] = lost[change];
+    const runtime = connect(2);
+    let created: string | null = null;
+    const during = async <T>(after: number, run: (client: PrismaService) => Promise<T>) => {
+      const paused = pausing(runtime, after, async () => { await take(auditor.id); created = await child(outside, 'Never theirs'); });
+      const answer = await run(paused.client).catch(() => null);
+      return { answer, reads: paused.reads() };
+    };
+    const back = async () => { await give(auditor.id); if (created) await owner.subsidiary.delete({ where: { id: created } }); created = null; };
+    const account = (client: PrismaService) => new AuthController(client, {} as PreferencesService).me(auditor, 'true');
+    const scope = (client: PrismaService) => guarded(client, auditor.id);
+    try {
+      const [{ answer: me, reads: ofAccount }, { answer: user, reads: ofScope }] = [await during(-1, account), await during(-1, scope)];
+      expect([me!.memberships.length, user!.accessibleSubsidiaryIds.length]).toEqual([6, 6]);
+      for (let after = 0; after <= ofAccount; after += 1) {
+        const { answer } = await during(after, account);
+        expect(JSON.stringify(answer), `the account, paused after read ${after}`).not.toContain(created);
+        await back();
+      }
+      for (let after = 0; after <= ofScope; after += 1) {
+        const { answer } = await during(after, scope);
+        expect(answer?.accessibleSubsidiaryIds ?? [], `the scope, paused after read ${after}`).not.toContain(created);
+        await back();
+      }
+    } finally {
+      await runtime.$disconnect();
+    }
+  }, 60_000);
+
+  /** A membership that does not stand gives neither a role nor a company, whatever the rows and the tree hold. */
+  it('reads no role and no company once the invitation is pending, the membership removed, the account disabled or the organisation offboarded', async () => {
+    const { auditor } = tenant.users;
+    const { organisationId } = tenant;
+    const membership = { profileId_organisationId: { profileId: auditor.id, organisationId } };
+    const seen = async (id = auditor.id) => {
+      const { role, nodes, access } = await readAuthoritySnapshot(owner, id, organisationId);
+      return [role, nodes.length, access.length];
+    };
+    expect(await seen((await addMember(owner, tenant, UserRole.auditor, { invitation: 'pending' })).id)).toEqual([null, 0, 0]);
+    const standing = await seen();
+    expect(standing).toEqual(['auditor', expect.any(Number), 0]);
+    for (const [take, give] of [
+      [() => owner.organisationMembership.update({ where: membership, data: { removedAt: new Date() } }), () => owner.organisationMembership.update({ where: membership, data: { removedAt: null } })],
+      [() => owner.profile.update({ where: { id: auditor.id }, data: { disabledAt: new Date() } }), () => owner.profile.update({ where: { id: auditor.id }, data: { disabledAt: null } })],
+      [() => owner.organisation.update({ where: { id: organisationId }, data: { offboardedAt: new Date() } }), () => owner.organisation.update({ where: { id: organisationId }, data: { offboardedAt: null } })],
+    ] as const) {
+      await take();
+      try { expect(await seen()).toEqual([null, 0, 0]); } finally { await give(); }
+      expect(await seen()).toEqual(standing);
+    }
+  });
+
+  it('an archived organisation is still the one a person reads, though it is listed no more (review of F25)', async () => {
+    const { masterkey } = tenant.users;
+    const { organisationId } = tenant;
+    const me = async () => ok(await http.call(masterkey.id, 'GET', '/me', undefined, undefined, organisationId));
+    const before = await me();
+    await owner.organisation.update({ where: { id: organisationId }, data: { archivedAt: new Date() } });
+    try {
+      expect(await me()).toMatchObject({ role: 'masterkey', organisationId, selectedOrganisationId: organisationId, organisations: [], accessibleSubsidiaryIds: before.accessibleSubsidiaryIds });
+    } finally {
+      await owner.organisation.update({ where: { id: organisationId }, data: { archivedAt: null } });
+    }
+  });
+
+  /** F27: the role a request acts with, and how much of the tree it reaches, are of one moment. */
+  it.each([['standard_user', 'super_admin'], ['super_admin', 'standard_user']] as const)('a person made from %s to %s while a request is let in has the one scope or the other (Codex round 3, F27)', async (from, to) => {
+    const row = { userId_subsidiaryId_kind: { userId: admin.id, subsidiaryId: A, kind: 'assigned' } };
+    const make = (role: 'standard_user' | 'super_admin') => owner.userSubsidiaryAccess.update({ where: row, data: { role, categories: role === 'standard_user' ? ['Electricity'] : [] } });
+    const scopes = { standard_user: [A], super_admin: [A, B, C, D].sort() };
+    await make(from);
+    const runtime = connect(2);
+    const judge = async (after: number) => {
+      const paused = pausing(runtime, after, async () => { await make(to); });
+      const user = await guarded(paused.client, admin.id, A);
+      return { reads: paused.reads(), given: [user.role, [...user.accessibleSubsidiaryIds].sort()] };
+    };
+    try {
+      const { reads, given } = await judge(-1);
+      expect(given).toEqual([from, scopes[from]]);
+      for (let after = 0; after <= reads; after += 1) {
+        expect([[from, scopes[from]], [to, scopes[to]]], `paused after read ${after}`).toContainEqual((await judge(after)).given);
+        await make(from);
+      }
+    } finally {
+      await runtime.$disconnect();
+    }
+  }, 60_000);
+});
+
+/**
+ * Codex review round 3, F26: a request is let in on the scope of its start,
+ * and its reads come later. What a company was renamed to, or recorded, after
+ * it left that scope was never the person's to read.
+ */
+describe('a company leaves the scope while a read is under way', () => {
+  const NEW_NAME = 'Renamed after it left';
+  /** `change`, run between the guard and the handler of the next request to `service.method`. */
+  function beforeHandler(service: object, method: string, change: () => Promise<unknown>) {
+    const original = Reflect.get(service, method) as (...args: unknown[]) => Promise<unknown>;
+    return vi.spyOn(service as Record<string, (...args: unknown[]) => Promise<unknown>>, method).mockImplementationOnce(async (...args) => {
+      await change();
+      return original.apply(service, args);
+    });
+  }
+  const leave = async () => {
+    await owner.subsidiary.update({ where: { id: D }, data: { parentId: outside, legalName: NEW_NAME, tradingName: NEW_NAME } });
+    await createRecord(owner, { ...tenant, subsidiaryId: D }, { status: 'approved', periodValue: 'May', calculation: { tCo2e: 5, factorId: 'int-test-placeholder' } });
+  };
+  const service = (type: Type<object>) => http.app.get(type, { strict: false });
+
+  it.each([
+    ['the companies', () => [SubsidiariesService, 'list', '/subsidiaries']],
+    ['the company', () => [SubsidiariesService, 'get', `/subsidiaries/${D}`]],
+    ['the records', () => [ActivityRecordsService, 'listPage', '/activity-records?limit=100']],
+    ['the size of the records', () => [ActivityRecordsService, 'metadata', '/activity-records/metadata']],
+    ['a dashboard figure', () => [EmissionsService, 'summary', '/emissions/summary?year=2026']],
+    ['an export', () => [ReportsService, 'generateCsv', '/reports/csv?template=ghg_protocol_detail&year=2026']],
+  ] as [string, () => [Type<object>, string, string]][])('%s: refused, naming nothing the company became since', async (_what, route) => {
+    const [type, method, path] = route();
+    const spy = beforeHandler(service(type), method, leave);
+    const answer = await as(B, 'GET', path);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(refusal(answer), answer.text.slice(0, 300)).toEqual(method === 'get' && answer.status === 404 ? [404, 'subsidiary_not_found'] : [409, 'access_changed']);
+    expect(answer.text).not.toContain(NEW_NAME);
+    // Asked again, the same read is of the scope that is left.
+    const again = await as(B, 'GET', path);
+    expect([again.status, again.text.includes(NEW_NAME)]).toEqual([method === 'get' ? 404 : 200, false]);
+  });
+
+  it.each([
+    ['the assignment is withdrawn', () => owner.userSubsidiaryAccess.deleteMany({ where: { userId: admin.id } })],
+    ['the role is lowered', () => owner.userSubsidiaryAccess.updateMany({ where: { userId: admin.id }, data: { role: 'standard_user', categories: ['Electricity'] } })],
+    ['the account is disabled', () => owner.profile.update({ where: { id: admin.id }, data: { disabledAt: new Date() } })],
+  ] as const)('%s: the read under way is refused', async (_what, change) => {
+    beforeHandler(service(ActivityRecordsService), 'listPage', change);
+    expect(refusal(await as(B, 'GET', '/activity-records'))).toEqual([409, 'access_changed']);
+  });
+
+  it('a category closed for a standard user: the read under way is refused; the tick back, it is answered', async () => {
+    const row = { userId_subsidiaryId_kind: { userId: reporter.id, subsidiaryId: B, kind: 'assigned' } };
+    beforeHandler(service(ActivityRecordsService), 'listPage', () => owner.userSubsidiaryAccess.update({ where: row, data: { categories: ['Water'] } }));
+    expect(refusal(await http.call(reporter.id, 'GET', '/activity-records'))).toEqual([409, 'access_changed']);
+    expect((await http.call(reporter.id, 'GET', '/activity-records')).status).toBe(200);
+  });
+
+  it('a scope that only grows, or does not change, is answered', async () => {
+    beforeHandler(service(SubsidiariesService), 'list', () => child(B, 'Added meanwhile'));
+    expect((await as(B, 'GET', '/subsidiaries')).status).toBe(200);
+    // Work of another branch, and a company of the organisation deleted under an auditor's read.
+    const spare = await child(outside, 'Spare');
+    beforeHandler(service(SubsidiariesService), 'list', () => move(C, outside));
+    expect((await as(B, 'GET', '/subsidiaries')).status).toBe(200);
+    beforeHandler(service(SubsidiariesService), 'list', () => owner.subsidiary.delete({ where: { id: spare } }));
+    expect((await http.call(tenant.users.auditor.id, 'GET', '/subsidiaries')).status).toBe(200);
   });
 });
 

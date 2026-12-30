@@ -211,11 +211,13 @@ function fakePrisma(db: Db) {
       const sql = sqlOf(strings);
       if (sql.includes('pg_try_advisory_xact_lock_shared')) return [{ held: true }];
       // The authority snapshot of the person in the organisation.
-      if (sql.includes('LEFT JOIN') && sql.includes('user_subsidiary_access')) {
-        const [userId, organisationId] = values as [string, string];
-        const held = db.profiles.find((p) => p.id === userId && p.organisationId === organisationId)?.subsidiaryAccess ?? [];
-        return authorityRows(db.subsidiaries.filter((s) => s.organisationId === organisationId) as never, held);
+      if (sql.includes('WITH member')) {
+        const person = db.profiles.find((p) => values.includes(p.id) && values.includes(p.organisationId) && p.disabledAt === null);
+        return authorityRows(person?.role ?? null, db.subsidiaries.filter((s) => s.organisationId === person?.organisationId) as never, person?.subsidiaryAccess ?? []);
       }
+      // Whether a central reporter enters the category, held for a standard user's step.
+      if (/FROM (organisations|subsidiaries)/.test(sql) && sql.includes('FOR KEY SHARE')) return [];
+      if (sql.includes('FROM user_subsidiary_access g') && sql.includes('FOR SHARE')) return [];
       if (sql.includes('FROM import_batches') && sql.includes('FOR UPDATE')) {
         const r = db.importBatches.find((x) => x.id === values[0] && x.organisationId === values[1]);
         return r ? [{ state: r.state, sheetName: r.sheetName, headerRow: r.headerRow, storagePath: r.storagePath }] : [];

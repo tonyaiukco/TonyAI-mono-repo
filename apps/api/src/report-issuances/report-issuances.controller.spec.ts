@@ -2,12 +2,13 @@ import 'reflect-metadata';
 import { resolve } from 'node:path';
 import * as nest from '@nestjs/common';
 import { RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, HEADERS_METADATA, METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it, vi } from 'vitest';
 import * as currentUser from '../auth/current-user.decorator';
 import { errorCodeOf } from '../common/api-error';
 import { CodedValidationPipe, GLOBAL_VALIDATION_OPTIONS } from '../common/coded-validation.pipe';
 import { controllerModule } from '../common/controller-metadata.test-support';
+import * as fileAnswer from '../common/file-answer';
 import * as uuidPipe from '../common/parse-uuid-param.pipe';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
 import * as dto from './dto/issue-report.dto';
@@ -44,15 +45,11 @@ describe('ReportIssuancesController', () => {
   it('streams the retained PDF as an attachment, with its length', async () => {
     const bytes = Buffer.from('%PDF-1.4 x');
     const pdfOf = vi.fn().mockResolvedValue({ bytes, filename: 'tonyai-report-2026-executive_summary-en-final.pdf' });
-    const res = { set: vi.fn().mockReturnThis(), send: vi.fn() };
-    await new ReportIssuancesController({ pdfOf } as unknown as ReportIssuancesService).pdf({} as never, 'id', res as never);
-    expect(res.set).toHaveBeenCalledWith({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': 'attachment; filename="tonyai-report-2026-executive_summary-en-final.pdf"',
-      'Content-Length': bytes.length,
-      'Cache-Control': 'no-store',
+    const file = await new ReportIssuancesController({ pdfOf } as unknown as ReportIssuancesService).pdf({} as never, 'id');
+    expect(file.getHeaders()).toEqual({
+      type: 'application/pdf', disposition: 'attachment; filename="tonyai-report-2026-executive_summary-en-final.pdf"', length: bytes.length,
     });
-    expect(res.send).toHaveBeenCalledWith(bytes);
+    expect(file.getStream().read()).toEqual(bytes);
   });
 
   it.each([
@@ -61,13 +58,14 @@ describe('ReportIssuancesController', () => {
   ] as const)('streams the issued %s, never cached, under the issuance\'s file name', async (format, type) => {
     const body = format === 'csv' ? 'issuance_id\n' : Buffer.from('PK');
     const tablesOf = vi.fn().mockResolvedValue({ body, filename: `tonyai-report-x.${format}` });
-    const res = { set: vi.fn().mockReturnThis(), send: vi.fn() };
-    await new ReportIssuancesController({ tablesOf } as unknown as ReportIssuancesService)[format]({} as never, 'id', res as never);
+    const file = await new ReportIssuancesController({ tablesOf } as unknown as ReportIssuancesService)[format]({} as never, 'id');
     expect(tablesOf).toHaveBeenCalledWith({}, 'id', format);
-    expect(res.set).toHaveBeenCalledWith(expect.objectContaining({
-      'Content-Type': type, 'Content-Disposition': `attachment; filename="tonyai-report-x.${format}"`, 'Cache-Control': 'no-store',
-    }));
-    expect(res.send).toHaveBeenCalledWith(body);
+    expect(file.getHeaders()).toEqual({ type, disposition: `attachment; filename="tonyai-report-x.${format}"`, length: body.length });
+    expect(file.getStream().read()).toEqual(Buffer.from(body));
+  });
+
+  it.each(['pdf', 'xlsx', 'csv'] as const)('the %s is never cached on the way (PR D follow-up (16))', (name) => {
+    expect(Reflect.getMetadata(HEADERS_METADATA, ReportIssuancesController.prototype[name])).toEqual([{ name: 'Cache-Control', value: 'no-store' }]);
   });
 
   it.each(['xlsx', 'csv'] as const)('reads the %s route\'s id through the UUID pipe', (name) => {
@@ -107,6 +105,7 @@ const compiled = controllerModule<typeof import('./report-issuances.controller')
   resolve(__dirname, './report-issuances.controller.ts'), {
     '@nestjs/common': nest,
     '../auth/current-user.decorator': currentUser,
+    '../common/file-answer': fileAnswer,
     '../common/parse-uuid-param.pipe': uuidPipe,
     './dto/issue-report.dto': dto,
     './issuance-role.guard': roleGuard,

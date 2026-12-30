@@ -14,6 +14,8 @@ import { apiTokenIssuer } from './db';
 export interface HttpApp {
   app: INestApplication;
   base: string;
+  /** A bearer token of `userId`, for a guard run on its own. */
+  token(userId: string): Promise<string>;
   /** A request as `userId`, JSON in and out; `membership` names the selected company membership,
    *  `organisation` the organisation (`X-TonyAI-Organisation`, phase3-round2-foundation). */
   call(userId: string, method: string, path: string, body?: unknown, membership?: string, organisation?: string, extra?: Record<string, string>): Promise<Answer>;
@@ -76,6 +78,7 @@ export async function startHttpApp(env: Record<string, string> = {}): Promise<Ht
   return {
     app,
     base,
+    token,
     async call(userId, method, path, body, membership, organisation, extra = {}) {
       const headers: Record<string, string> = { ...extra, authorization: `Bearer ${await token(userId)}` };
       if (membership) headers['x-tonyai-membership'] = membership;

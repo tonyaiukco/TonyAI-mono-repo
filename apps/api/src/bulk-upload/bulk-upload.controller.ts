@@ -5,12 +5,12 @@ import {
   Controller,
   Get,
   Post,
-  Res,
+  StreamableFile,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
-import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { AnswersFile, fileAnswer } from '../common/file-answer';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { BulkUploadService } from './bulk-upload.service';
@@ -29,24 +29,12 @@ export class BulkUploadController {
    * Template downloads use the ordinary read quota; imports have a separate budget.
    */
   @Get('template')
+  @AnswersFile()
   async template(
     @CurrentUser() user: RequestUser,
-    @Res() res: Response,
-  ): Promise<void> {
+  ): Promise<StreamableFile> {
     const buffer = await this.service.template(user);
-    res
-      .set({
-        'Content-Type':
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition':
-          'attachment; filename="tonyai-bulk-upload-template.xlsx"',
-        'Content-Length': buffer.length,
-        // The body is this caller's own entity register, and the response
-        // carries no `Vary: Authorization`. Behind a caching intermediary an
-        // ETag match could otherwise serve one tenant's register to another.
-        'Cache-Control': 'no-store',
-      })
-      .send(buffer);
+    return fileAnswer(buffer, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'tonyai-bulk-upload-template.xlsx');
   }
 
   /**

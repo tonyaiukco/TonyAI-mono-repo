@@ -1,9 +1,12 @@
 import 'reflect-metadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Body, Controller, ForbiddenException, Get, Module, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, type CallHandler, Controller, ForbiddenException, Get, Module, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FileInterceptor, type NestExpressApplication } from '@nestjs/platform-express';
+import { tap } from 'rxjs';
 import { configureApp } from '../app-setup';
+import { AccessChangedError } from '../auth/access-errors';
+import { ScopeStandsInterceptor } from '../auth/scope-stands.interceptor';
 import { JsonLogger } from '../observability/json-logger';
 import { BULK_FILE_MAX_ROWS } from '@tonyai/shared-types';
 import { BULK_CHOICES_BODY_MAX_BYTES, RuntimeLimits } from './runtime-limits';
@@ -50,19 +53,23 @@ class HttpProbe {
   @UseInterceptors(FileInterceptor('file', { limits: LOGO_MULTIPART_LIMITS }), RuntimeUploadWorkInterceptor)
   logo(@UploadedFile() file: Express.Multer.File) { return { bytes: file.buffer.length }; }
 }
-@Module({ controllers: [HttpProbe] })
+/** What the scope check meets: the permits held and the lines logged when it runs, and its refusal. */
+const scopeCheck = { seen: null as (() => void) | null };
+@Module({ controllers: [HttpProbe], providers: [{ provide: ScopeStandsInterceptor, useValue: {
+  intercept: (_context: unknown, next: CallHandler) => next.handle().pipe(tap(() => scopeCheck.seen?.())),
+} }] })
 class ProbeModule {}
 
 const apps: NestExpressApplication[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map((a) => a.close())); vi.unstubAllEnvs(); });
-const boot = async (env: NodeJS.ProcessEnv = {}) => {
+const boot = async (env: NodeJS.ProcessEnv = {}, requestLogging = false) => {
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const app = await NestFactory.create<NestExpressApplication>(ProbeModule, { logger: false });
   apps.push(app);
   const limits = new RuntimeLimits();
   const logger = { event: vi.fn() };
   configureApp(app, logger as unknown as JsonLogger, {
-    requestLogging: false,
+    requestLogging,
     runtimeLimits: limits,
     // The bulk choice routes check the bearer before reading the body: a test token.
     // Asynchronous, as jose's verification is: the body must wait for it.
@@ -93,6 +100,20 @@ const boot = async (env: NodeJS.ProcessEnv = {}) => {
 };
 
 describe('real HTTP protections without a database', () => {
+  it('confirms a read\'s scope within its capacity permit and before its log line (Codex review round 3, F26)', async () => {
+    const { url, limits, logger } = await boot({}, true);
+    const at: unknown[] = [];
+    scopeCheck.seen = () => { at.push(activePermits(limits).get('http'), logger.event.mock.calls.length); throw new AccessChangedError(); };
+    try {
+      expect((await fetch(`${url}/api/v1/read`)).status).toBe(409);
+    } finally {
+      scopeCheck.seen = null;
+    }
+    expect(at).toEqual([1, 0]);
+    // One line, of the refusal: never one of an answer that was not given.
+    expect(logger.event.mock.calls.map((call) => JSON.stringify(call).includes('409'))).toEqual([true]);
+    await waitFor(() => !activePermits(limits).get('http'));
+  });
   it('accepts the exact JSON byte budget; refuses over it, malformed JSON and compression with CORS', async () => {
     const { url } = await boot({ BODY_MAX_BYTES: '16' });
     const post = (body: string, extra = {}) => fetch(`${url}/api/v1/json`, {

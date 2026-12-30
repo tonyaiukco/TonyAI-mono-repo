@@ -8,13 +8,19 @@ import { INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, ORGANISATION_HEADER } fr
  * longer recognises is dropped and the account read again.
  */
 
-/** `then`: another person's session from the n-th read of it on. */
-const session = vi.hoisted(() => ({ userId: 'user-a', then: null as { reads: number; userId: string } | null }));
+/** `then`: another person's session from the n-th read of it on; `onRead`: what happens while a read of it waits. */
+const session = vi.hoisted(() => ({
+  userId: 'user-a' as string | null,
+  then: null as { reads: number; userId: string } | null,
+  onRead: null as (() => Promise<void>) | null,
+}));
 vi.mock('./supabase', () => ({
   getSupabaseBrowserClient: () => ({
     auth: { getSession: async () => {
       if (session.then && (session.then.reads -= 1) <= 0) session.userId = session.then.userId;
-      return { data: { session: { access_token: `token-of-${session.userId}`, user: { id: session.userId } } } };
+      const { userId } = session;
+      await session.onRead?.();
+      return { data: { session: userId === null ? null : { access_token: `token-of-${userId}`, user: { id: userId } } } };
     } },
   }),
 }));
@@ -39,6 +45,7 @@ afterEach(() => {
   fetchMock.mockReset();
   session.userId = 'user-a';
   session.then = null;
+  session.onRead = null;
   store().clear();
 });
 
@@ -246,6 +253,47 @@ describe('an account answer is the one of the selection the tab holds when it ar
       expect(saved()).toEqual([['company-a', 'tr'], ['company-b', 'en']]);
     });
 
+    it('nobody was signed in when it was asked: it is refused, and never sent as the person who signs in next (Codex round 3, F30)', async () => {
+      for (let reads = 1; reads <= 4; reads += 1) {
+        fetchMock.mockReset();
+        fetchMock.mockImplementation(async () => answer({ id: session.userId, selectedMembership: null }));
+        session.userId = null;
+        let left = reads;
+        session.onRead = async () => { if ((left -= 1) === 0) session.userId = 'user-b'; };
+        await expect(api.updateMyPreferences({ language: 'tr' }), `signed in after read ${reads}`).rejects.toMatchObject({ status: 401 });
+        expect(saved()).toEqual([]);
+        session.onRead = null;
+      }
+    });
+
+    it('a newer choice made at any point of the repeat is not overwritten by the older one (Codex round 3, F30)', async () => {
+      let sent = 0;
+      for (let at_ = 1; at_ <= 6; at_ += 1) {
+        fetchMock.mockReset();
+        store().clear();
+        store().selectMembership('user-a', 'company-a', 'org');
+        let language = 'en';
+        let newer: Promise<unknown> | null = null;
+        let left = Infinity;
+        session.onRead = async () => {
+          if ((left -= 1) !== 0) return;
+          newer = api.updateMyPreferences({ language: 'en' });
+          await newer;
+        };
+        fetchMock.mockImplementationOnce(async () => { left = at_; return gone(); }).mockImplementation(async (_url: string, init: RequestInit) => {
+          if (init.method === 'PATCH') ({ language } = JSON.parse(init.body as string));
+          return answer({ ...at(null), language });
+        });
+        await expect(api.updateMyPreferences({ language: 'tr' })).resolves.toMatchObject({ id: 'user-a' });
+        await newer;
+        session.onRead = null;
+        if (newer === null) continue;
+        sent += 1;
+        expect(language, `the newer choice at read ${at_} after the refusal`).toBe('en');
+      }
+      expect(sent).toBeGreaterThan(2);
+    });
+
     it('the person\'s own company was lost: saved once more, with none selected', async () => {
       store().selectMembership('user-a', 'company-a', 'org');
       fetchMock.mockImplementationOnce(async () => gone()).mockImplementation(async () => answer(at(null)));
@@ -305,6 +353,18 @@ describe('a screen\'s request refused as an unknown company (Codex review, F11)'
     await settled(2);
     expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org', dropped: true });
     expect(location.assign).not.toHaveBeenCalled(); // the gate opens the picker
+  });
+
+  it('a read refused for access that changed while it was answered is confirmed too: the lost selection opens the picker now (review of F26)', async () => {
+    store().selectMembership('user-a', 'company-b', 'org');
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      const key = (init.headers as Record<string, string>)[MEMBERSHIP_HEADER];
+      if (!String(url).endsWith('/me')) return answer({ statusCode: 409, code: 'access_changed', message: 'Changed' }, 409);
+      return key ? gone() : answer({ id: 'user-a', selectedMembership: null });
+    });
+    await expect(api.listSubsidiaries()).rejects.toMatchObject({ code: 'access_changed' });
+    await settled(2);
+    expect(store().membership).toMatchObject({ key: null, dropped: true });
   });
 
   it('the request\'s own target is unknown: the selection stands, after one read', async () => {

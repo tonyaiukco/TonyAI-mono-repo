@@ -24,29 +24,37 @@ vi.mock('./token-verifier', async (importOriginal) => ({
 
 function createPrismaMock() {
   const profile = { findUnique: vi.fn() };
-  const tree: { nodes: Parameters<typeof authorityRows>[0] } = { nodes: [] };
+  const tree: { nodes: Parameters<typeof authorityRows>[1] } = { nodes: [] };
+  // phase3-round2-foundation: the person's active memberships — by default the
+  // home membership the profile just read mirrors (its organisation and role),
+  // none when it has no organisation or that organisation was offboarded.
+  // A case about several organisations stubs its own.
+  const organisationMembership = {
+    findMany: vi.fn(async () => {
+      const read = await profile.findUnique.mock.results.at(-1)?.value;
+      if (!read?.organisationId || read.organisation?.offboardedAt) return [];
+      return [{ organisationId: read.organisationId, role: read.role }];
+    }),
+  };
   return {
     tree,
-    // The authority snapshot: the tree a case sets, with the rows of the profile just read.
-    $queryRaw: vi.fn(async (_query: TemplateStringsArray, _user: string, organisationId: string) => {
+    // The authority snapshot: the tree a case sets, with the rows of the profile
+    // just read and the role of the membership just read. A case about what
+    // changed between the two reads says so (`atSnapshot`).
+    $queryRaw: vi.fn(async (_query: TemplateStringsArray, ...values: unknown[]) => {
       const read = await profile.findUnique.mock.results.at(-1)?.value;
-      return authorityRows(tree.nodes, read.subsidiaryAccess.filter((a: { organisationId: string }) => a.organisationId === organisationId));
+      const memberships: { organisationId: string; role: string }[] = await organisationMembership.findMany.mock.results.at(-1)?.value;
+      const organisationId = values.at(-1) as string;
+      return authorityRows(
+        memberships.find((m) => m.organisationId === organisationId)?.role ?? null, tree.nodes,
+        read.subsidiaryAccess.filter((a: { organisationId: string }) => a.organisationId === organisationId),
+      );
     }),
     reviewedNotice: { findMany: vi.fn().mockResolvedValue([]) },
     consent: { findMany: vi.fn().mockResolvedValue([]) },
     profile,
     subsidiary: { findMany: vi.fn().mockResolvedValue([]) },
-    // phase3-round2-foundation: the person's active memberships — by default the
-    // home membership the profile just read mirrors (its organisation and role),
-    // none when it has no organisation or that organisation was offboarded.
-    // A case about several organisations stubs its own.
-    organisationMembership: {
-      findMany: vi.fn(async () => {
-        const read = await profile.findUnique.mock.results.at(-1)?.value;
-        if (!read?.organisationId || read.organisation?.offboardedAt) return [];
-        return [{ organisationId: read.organisationId, role: read.role }];
-      }),
-    },
+    organisationMembership,
   };
 }
 type PrismaMock = ReturnType<typeof createPrismaMock>;
@@ -95,6 +103,9 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     prisma.subsidiary.findMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) =>
       where.id ? inOrg.filter((id) => where.id!.in.includes(id)).map((id) => ({ id })) : nodes.map((n) => ({ nodeType: 'company', control: 'controlled', ...n })));
   };
+  // What the authority snapshot finds, whatever the reads before it found.
+  const atSnapshot = (role: string | null, access: Parameters<typeof authorityRows>[2]) =>
+    prisma.$queryRaw.mockImplementation(async () => authorityRows(role, prisma.tree.nodes, access) as never);
   const A = '11111111-1111-4111-8111-11111111111a';
   const B = '11111111-1111-4111-8111-11111111111b';
   const FOREIGN = '99999999-9999-4999-8999-999999999999';
@@ -103,6 +114,14 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     await guard.canActivate(context);
     return request.user!;
   };
+
+  it('a request of no organisation has no scope and refuses no selection: the web names the open company on personnel routes too', async () => {
+    prisma.profile.findUnique.mockResolvedValue(profileOf('masterkey', [], null));
+    for (const membership of [undefined, A, 'central_reporter']) {
+      expect(await run(membership)).toMatchObject({ role: 'standard_user', organisationId: null, accessibleSubsidiaryIds: [], membership: null });
+    }
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
 
   it('enforces pending editions on protected routes and admits the notice bootstrap handlers', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('masterkey', []));
@@ -175,7 +194,7 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     expect((await run(B)).accessibleSubsidiaryIds).toEqual([B]);
     expect(await run(leaf)).toMatchObject({ accessibleSubsidiaryIds: [leaf], role: 'standard_user' });
     // One statement each, for the person in the selected organisation; the tree is read nowhere else.
-    expect(prisma.$queryRaw.mock.calls.map(([, ...values]) => values)).toEqual(Array(4).fill(['user-1', 'org-1', 'org-1', true]));
+    expect(prisma.$queryRaw.mock.calls.map(([, ...values]) => [...new Set(values.filter((v) => typeof v === 'string'))])).toEqual(Array(4).fill(['user-1', 'org-1']));
     expect(prisma.subsidiary.findMany).not.toHaveBeenCalled();
   });
 
@@ -235,12 +254,29 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
     organisation([], [{ id: A, parentId: null }, { id: B, parentId: null }]);
     // The assignment moved from A to B between the two reads.
-    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [{ subsidiaryId: B, kind: 'assigned', role: 'super_admin' }]) as never);
+    atSnapshot('super_admin', [{ subsidiaryId: B, kind: 'assigned', role: 'super_admin' }]);
     await expect(run(A)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
     expect(await run()).toMatchObject({ role: 'super_admin', accessibleSubsidiaryIds: [B] });
     // Withdrawn altogether: no company, and no role left over from the profile.
-    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, []) as never);
+    atSnapshot('super_admin', []);
     expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], membership: null });
+  });
+
+  it('takes the role from the moment of the tree and the rows, not from the memberships read before it (Codex round 3, F25, F27)', async () => {
+    organisation([], [{ id: A, parentId: null }, { id: B, parentId: A }]);
+    // An auditor made a standard user meanwhile: that user's own company, and nothing the auditor read.
+    prisma.profile.findUnique.mockResolvedValue(profileOf('auditor', []));
+    atSnapshot('standard_user', [{ subsidiaryId: B, kind: 'assigned', role: 'standard_user', categories: ['Electricity'] }]);
+    expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [B] });
+    // A standard user made a super admin of the company meanwhile: its whole branch.
+    prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity'] }]));
+    atSnapshot('super_admin', [{ subsidiaryId: A, kind: 'assigned', role: 'super_admin' }]);
+    expect(await run(A)).toMatchObject({ role: 'super_admin', accessibleSubsidiaryIds: [A, B] });
+    // The membership withdrawn meanwhile: nothing, by whatever name.
+    prisma.profile.findUnique.mockResolvedValue(profileOf('auditor', []));
+    atSnapshot(null, []);
+    expect(await run()).toMatchObject({ role: 'standard_user', accessibleSubsidiaryIds: [], membership: null });
+    await expect(run(A)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
   });
 
   it('a parent cycle in the tree ends the walk', async () => {
@@ -334,9 +370,9 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
   it("masks a category a central reporter enters for the company from its standard user, and lists it as closed (design D7)", async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [{ subsidiaryId: A, categories: ['Electricity', 'Mobile Combustion'] }]));
     organisation([A]);
-    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [
+    atSnapshot('standard_user', [
       { subsidiaryId: A, kind: 'assigned', role: 'standard_user', categories: ['Electricity', 'Mobile Combustion'], reported: ['Mobile Combustion', 'Water'] },
-    ]) as never);
+    ]);
     const user = await run();
     expect(user.categoryGrants).toEqual({ [A]: ['Electricity'] });
     expect(user.closedCategories).toEqual({ [A]: ['Mobile Combustion'] });
@@ -345,9 +381,9 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
   it('a super_admin is never masked', async () => {
     prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
     organisation([A]);
-    prisma.$queryRaw.mockImplementation(async () => authorityRows(prisma.tree.nodes, [
+    atSnapshot('super_admin', [
       { subsidiaryId: A, kind: 'assigned', role: 'super_admin', categories: ['Mobile Combustion'], reported: ['Mobile Combustion'] },
-    ]) as never);
+    ]);
     expect(await run()).toMatchObject({ role: 'super_admin', closedCategories: {} });
   });
 

@@ -69,20 +69,6 @@ export function resolveOrganisation(
 }
 
 /**
- * The membership of `userId` in `organisationId` as it stands — null when it
- * is missing, not accepted, removed, or its organisation offboarded.
- */
-export async function standingMembership(prisma: MembershipReader, userId: string, organisationId: string | null): Promise<ActiveMembership | null> {
-  if (!organisationId) return null;
-  const row = await prisma.organisationMembership.findUnique({
-    where: { profileId_organisationId: { profileId: userId, organisationId } },
-    select: { organisationId: true, role: true, acceptedAt: true, removedAt: true, organisation: { select: { offboardedAt: true } } },
-  });
-  if (!row || !row.acceptedAt || row.removedAt || row.organisation.offboardedAt) return null;
-  return { organisationId: row.organisationId, role: row.role as UserRole };
-}
-
-/**
  * The membership of `userId` in `organisationId` re-read inside a write's
  * transaction, the profile and the membership locked FOR SHARE in that order
  * (the order every access write takes them: the profile first): its role, and

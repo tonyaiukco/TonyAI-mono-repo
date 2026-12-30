@@ -330,7 +330,8 @@ export async function apiError(res: Response, options: { accountRead?: boolean }
   // A person in several organisations whose request named none, like one with
   // several companies: the picker (phase3-round2-foundation).
   if (code === "company_selection_required" || code === "organisation_selection_required") toCompanyPicker();
-  if (!options.accountRead && isUnknownSelection(code)) confirmSelection();
+  // `access_changed`: a read whose company left the scope while it was answered.
+  if (!options.accountRead && (isUnknownSelection(code) || code === "access_changed")) confirmSelection();
   return new ApiError(
     Array.isArray(message) ? message.join(", ") : String(message),
     res.status,
@@ -393,8 +394,8 @@ let confirmingSelection = false;
 let refusedMeanwhile: SelectedMembership | null = null;
 
 /**
- * A request refused as an unknown company or organisation: the one it asked
- * for, or the selected one every request names. `GET /me` tells them apart —
+ * A request refused as an unknown company or organisation, or for access that
+ * changed meanwhile: the one it asked for, or the selected one every request names. `GET /me` tells them apart —
  * it names nothing but the selection — and drops a lost one (`readAccount`),
  * on which the gate opens the picker from any screen. A selection that stands
  * changes nothing, so a screen is not read again. One read at a time, however
@@ -424,8 +425,8 @@ const sessionUserId = async () => (await getSupabaseBrowserClient().auth.getSess
 const readMe = () => accountFetch("/me");
 
 /** An account answer, asked with the inherited companies this web can open and lose safely. */
-function accountFetch(path: string, options: RequestInit = {}, by?: string): Promise<AuthUser> {
-  return apiFetch<AuthUser>(path, { ...options, headers: { [INHERITED_COMPANIES_HEADER]: "true" } }, { accountRead: true, by });
+function accountFetch(path: string, options: RequestInit = {}, only: SendOnly = {}): Promise<AuthUser> {
+  return apiFetch<AuthUser>(path, { ...options, headers: { [INHERITED_COMPANIES_HEADER]: "true" } }, { accountRead: true, ...only });
 }
 
 /**
@@ -439,9 +440,11 @@ function accountFetch(path: string, options: RequestInit = {}, by?: string): Pro
  * previous company. Each further read follows such a change, never a failure.
  *
  * `write` is a change answered with the account. It is made again only when it
- * was refused with the selection and `mayRepeat` still holds.
+ * was refused with the selection, and `repeat` answers null, sending nothing,
+ * once it is no longer to be made.
  */
-async function readAccount(write?: { send: () => Promise<AuthUser>; mayRepeat: () => boolean }): Promise<AuthUser> {
+async function readAccount(write?: { send: () => Promise<AuthUser>; repeat: () => Promise<AuthUser | null> }): Promise<AuthUser> {
+  const repeat = async () => (await write!.repeat()) ?? readMe();
   for (let read = write?.send ?? readMe; ;) {
     const askedBy = await sessionUserId();
     const asked = useReportingContextStore.getState().membership;
@@ -459,13 +462,11 @@ async function readAccount(write?: { send: () => Promise<AuthUser>; mayRepeat: (
         // current companies are then listed.
         store.dropMembership(userId, error.code === "subsidiary_not_found" ? organisationId : undefined);
       }
-      if (askedBy !== await sessionUserId()) {
-        // A refused change was the previous person's: the one signed in now neither repeats nor answers it.
-        if (write && read === write.send) throw error;
-        read = readMe;
-      } else if (write && read === write.send && !write.mayRepeat()) {
-        read = readMe;
-      }
+      const changing = read === write?.send || read === repeat;
+      const samePerson = askedBy === await sessionUserId();
+      // A refused change was the previous person's: the one signed in now neither repeats nor answers it.
+      if (changing && !samePerson) throw error;
+      read = changing ? repeat : readMe;
       continue;
     }
     const stillAskedBy = await sessionUserId();
@@ -485,18 +486,27 @@ let preferenceWrites = 0;
 async function savePreferences(body: UpdatePreferencesRequest): Promise<AuthUser> {
   const turn = ++preferenceWrites;
   const by = await sessionUserId();
+  // Nobody's choice: whoever signs in next did not make it.
+  if (by === undefined) throw new ApiError("Nobody is signed in.", 401);
+  const change: RequestInit = { method: "PATCH", body: JSON.stringify(body) };
   return readAccount({
-    send: () => accountFetch("/me/preferences", { method: "PATCH", body: JSON.stringify(body) }, by),
-    mayRepeat: () => turn === preferenceWrites,
+    send: () => accountFetch("/me/preferences", change, { by }),
+    repeat: () => accountFetch("/me/preferences", change, { by, unless: () => turn !== preferenceWrites })
+      .catch((error: unknown) => { if (error instanceof Superseded) return null; throw error; }),
   });
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}, { by, ...refusal }: { accountRead?: boolean; by?: string } = {}): Promise<T> {
+/** Whom a request is sent for, and what is asked at the moment it would leave: true sends nothing. */
+interface SendOnly { by?: string; unless?: () => boolean }
+class Superseded extends Error {}
+
+async function apiFetch<T>(path: string, options: RequestInit = {}, { by, unless, ...refusal }: { accountRead?: boolean } & SendOnly = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(await authHeaders(by)),
     ...((options.headers as Record<string, string>) ?? {}),
   };
+  if (unless?.()) throw new Superseded();
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
   if (!res.ok) throw await apiError(res, refusal);
   if (res.status === 204) return undefined as T;

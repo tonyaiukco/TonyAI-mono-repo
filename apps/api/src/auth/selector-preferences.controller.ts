@@ -41,12 +41,12 @@ function selectable(userId: string): Prisma.OrganisationWhereInput {
 async function offeredIn(tx: Prisma.TransactionClient, userId: string, organisationIds: string[]): Promise<Set<string>> {
   const memberships = await tx.organisationMembership.findMany({
     where: { profileId: userId, organisationId: { in: organisationIds }, acceptedAt: { not: null }, removedAt: null, organisation: { archivedAt: null, offboardedAt: null } },
-    select: { organisationId: true, role: true },
+    select: { organisationId: true },
   });
   const offered = new Set<string>();
-  for (const { organisationId, role } of memberships) {
-    const { nodes, access } = await readAuthoritySnapshot(tx, userId, organisationId);
-    for (const { node } of offeredCompanies(nodes, role, access)) offered.add(node.id);
+  for (const { organisationId } of memberships) {
+    const { role, nodes, access } = await readAuthoritySnapshot(tx, userId, organisationId);
+    if (role) for (const { node } of offeredCompanies(nodes, role, access)) offered.add(node.id);
   }
   return offered;
 }

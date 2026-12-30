@@ -133,7 +133,7 @@ export interface ReportedCategory {
  * and while holding them it waits only on a grant write, which holds no lock
  * on any of them.
  */
-async function lockReportedCategories(db: Db, keys: readonly ReportedCategory[], mode: 'shared' | 'exclusive'): Promise<void> {
+async function lockReportedCategories(db: Pick<Db, '$executeRaw'>, keys: readonly ReportedCategory[], mode: 'shared' | 'exclusive'): Promise<void> {
   const distinct = new Map<string, ReportedCategory>();
   for (const k of keys) distinct.set(`${k.subsidiaryId}|${k.category}`, k);
   for (const [, k] of [...distinct.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -152,6 +152,36 @@ async function lockReportedCategories(db: Db, keys: readonly ReportedCategory[],
 /** A grant write's side of {@link lockReportedCategories}: every (company, category) it adds. */
 export function lockReportedCategoriesForGrant(db: Db, added: readonly ReportedCategory[]): Promise<void> {
   return lockReportedCategories(db, added, 'exclusive');
+}
+
+/**
+ * Whether a central reporter enters the category for the company, held as read
+ * until the write commits: a grant adding it waits for the lock, one dropping
+ * it for its row. After the company, `FOR KEY SHARE`, as a company delete
+ * locks it before its rows.
+ */
+async function lockReportedCategory(tx: Pick<Db, '$queryRaw' | '$executeRaw'>, subsidiaryId: string, category: string): Promise<boolean> {
+  await lockReportedCategories(tx, [{ subsidiaryId, category }], 'shared');
+  const reported = await tx.$queryRaw<{ found: number }[]>`
+    SELECT 1 AS found
+      FROM user_subsidiary_access g
+     WHERE g.subsidiary_id = ${subsidiaryId}::uuid
+       AND g.kind = 'central_reporter'
+       AND ${category}::text = ANY (g.categories)
+     ORDER BY g.user_id
+       FOR SHARE`;
+  return reported.length > 0;
+}
+
+/**
+ * {@link lockReportedCategory} for a step that judges a file of a company's
+ * standard user. The organisation first: a delete locks it before the company
+ * (`inspectNode`), and what the step stores next refers to it.
+ */
+export async function holdReportedCategory(tx: Pick<Db, '$queryRaw' | '$executeRaw'>, organisationId: string, subsidiaryId: string, category: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM organisations WHERE id = ${organisationId}::uuid FOR KEY SHARE`;
+  await tx.$queryRaw`SELECT 1 FROM subsidiaries WHERE id = ${subsidiaryId}::uuid FOR KEY SHARE`;
+  await lockReportedCategory(tx, subsidiaryId, category);
 }
 
 /**
@@ -283,16 +313,7 @@ export async function lockAuthorAccess(
   if (kind === 'assigned') {
     // Before the mask is read: a grant closing the category either committed
     // (and is read below) or waits for this write (`lockReportedCategories`).
-    await lockReportedCategories(tx, [{ subsidiaryId, category }], 'shared');
-    const reported = await tx.$queryRaw<{ found: number }[]>`
-      SELECT 1 AS found
-        FROM user_subsidiary_access g
-       WHERE g.subsidiary_id = ${subsidiaryId}::uuid
-         AND g.kind = 'central_reporter'
-         AND ${category}::text = ANY (g.categories)
-       ORDER BY g.user_id
-         FOR SHARE`;
-    if (reported.length > 0) throw new CategoryEnteredByCentralReporterError(category);
+    if (await lockReportedCategory(tx, subsidiaryId, category)) throw new CategoryEnteredByCentralReporterError(category);
   }
 }
 

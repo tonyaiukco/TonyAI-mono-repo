@@ -76,6 +76,8 @@ import { stagedEntityGroups } from './package-seam';
 const GROUP_TX = { timeout: 60_000, maxWait: 10_000 } as const;
 /** A release may first wait for a send of the same upload on another replica (`SEND_TX`, 120 s). */
 const RELEASE_TX = { timeout: 180_000, maxWait: 10_000 } as const;
+/** The refusal that ends a step: a company of the upload is the authority root's alone. */
+const OUTSIDE_SELECTED = 'bulk_upload_outside_selected_company';
 /** The answer of a formation step: reads alone, all of one moment. */
 const RESULT_TX = { isolationLevel: 'RepeatableRead', timeout: 30_000, maxWait: 10_000 } as const;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
@@ -241,14 +243,18 @@ export class BulkPackageFormationService {
     let outsideRows = 0;
     const outsideQuantity: string[] = [];
     const refused: BulkPackageRefusalDTO[] = [];
-    const refuse = (group: BulkStagedGroupDTO, error: unknown) => {
+    let ended = false;
+    const refuse = (index: number, error: unknown) => {
       const code = refusalCode(error);
-      if (isCallerRefused(error) || (code === 'bulk_upload_outside_selected_company' && formed + outsideRows === 0)) throw error;
+      if (isCallerRefused(error) || (code === OUTSIDE_SELECTED && formed + outsideRows === 0)) throw error;
       if (code === 'unexpected') this.logger.warn(`Package of upload ${upload.id} not formed: ${error instanceof Error ? error.name : 'Error'}`);
-      refused.push({ subsidiaryId: group.subsidiaryId, locationId: group.locationId, rows: group.rows, code });
+      // An upload no longer the selected company's ends the step for every
+      // entity left, whatever becomes of it next (D-20261230-08).
+      ended = code === OUTSIDE_SELECTED;
+      for (const { subsidiaryId, locationId, rows } of groups.slice(index, ended ? undefined : index + 1)) refused.push({ subsidiaryId, locationId, rows, code });
     };
-    for (const group of groups) {
-      if (deadline.expired) break;
+    for (const [index, group] of groups.entries()) {
+      if (ended || deadline.expired) break;
       const judged: { rowIds?: string[] } = {};
       if (authorised.has(group.subsidiaryId)) {
         try {
@@ -256,7 +262,7 @@ export class BulkPackageFormationService {
           continue;
         } catch (error) {
           if (!isAuthorityLost(error)) {
-            refuse(group, error);
+            refuse(index, error);
             continue;
           }
         }
@@ -270,7 +276,7 @@ export class BulkPackageFormationService {
         // Anything else — the uploader refused, a failed query — ends the
         // step, every row left as it was.
         if (!(error instanceof ConflictException)) throw error;
-        refuse(group, error);
+        refuse(index, error);
       }
     }
 
@@ -406,8 +412,10 @@ export class BulkPackageFormationService {
    * reach after all (`access_changed`) or a company of the upload is within the
    * authority root's alone (`bulk_upload_outside_selected_company`).
    *
-   * The rows are locked in the order of their ids, as a formation and a release
-   * lock them: two steps on one entity wait for each other, never both.
+   * The rows are locked first and in the order of their ids, as a formation
+   * locks them: two steps on one entity wait for each other, never both, and
+   * what is decided is decided after that wait — a central reporter's grant
+   * withdrawn during it opens the category again (Codex review round 3, F28).
    */
   private async skipOutsideAccess(
     user: RequestUser,
@@ -417,22 +425,23 @@ export class BulkPackageFormationService {
     rowIds: string[] | null,
   ): Promise<BulkReasonTotalDTO> {
     return this.prisma.$transaction(async (tx) => {
-      const reader = await lockedReader(tx, user);
+      const held = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM bulk_rows
+         WHERE import_batch_id = ${upload.id}::uuid AND state = 'staged'
+           AND subsidiary_id = ${group.subsidiaryId}::uuid AND location_id IS NOT DISTINCT FROM ${group.locationId}::uuid
+           AND (${rowIds}::uuid[] IS NULL OR id = ANY(${rowIds}::uuid[]))
+         ORDER BY id FOR UPDATE`;
+      if (held.length === 0) return { rows: 0, quantity: '0' };
+      const reader = await lockedReader(tx, user, category);
       await lockHierarchy(tx, upload.organisationId);
       await assertStagedCovered(tx, reader, upload);
       const register = await loadRegister(tx, upload.organisationId);
       if (authorisedCompanies(reader, category, register).has(group.subsidiaryId)) throw new AccessChangedError();
       const [out] = await tx.$queryRaw<Array<{ rows: number; quantity: string | null }>>`
-        WITH held AS MATERIALIZED (
-          SELECT id FROM bulk_rows
-           WHERE import_batch_id = ${upload.id}::uuid AND state = 'staged'
-             AND subsidiary_id = ${group.subsidiaryId}::uuid AND location_id IS NOT DISTINCT FROM ${group.locationId}::uuid
-             AND (${rowIds}::uuid[] IS NULL OR id = ANY(${rowIds}::uuid[]))
-           ORDER BY id FOR UPDATE
-        ), s AS (
-          UPDATE bulk_rows r SET state = 'skipped', skip_reason = 'outside_access', updated_at = now()
-            FROM held WHERE r.id = held.id
-          RETURNING r.quantity
+        WITH s AS (
+          UPDATE bulk_rows SET state = 'skipped', skip_reason = 'outside_access', updated_at = now()
+           WHERE id = ANY(${held.map((r) => r.id)}::uuid[]) AND state = 'staged'
+          RETURNING quantity
         ) SELECT count(*)::int AS rows, sum(quantity)::text AS quantity FROM s`;
       return { rows: out?.rows ?? 0, quantity: out?.quantity ? sumDecimals([out.quantity]) : '0' };
     }, GROUP_TX);
@@ -463,7 +472,7 @@ export class BulkPackageFormationService {
            ORDER BY id FOR UPDATE`;
         if (rows.length === 0) return false;
         judged.rowIds = rows.map((r) => r.id);
-        const user = await lockedReader(tx, caller);
+        const user = await lockedReader(tx, caller, category);
         await assertStagedCovered(tx, user, upload);
         const sums = recordSums(rows);
 

@@ -81,7 +81,10 @@ function fakePrisma() {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       sql.push(strings.join('?').replace(/\s+/g, ' '));
       // The person's rows, as the authority snapshot reads them.
-      if (sql.at(-1)!.includes('LEFT JOIN')) return authorityRows([{ id: A }, { id: B }], profiles.find((p) => p.id === values[0])?.subsidiaryAccess ?? []);
+      if (sql.at(-1)!.includes('WITH member')) {
+        const person = profiles.find((p) => values.includes(p.id) && p.disabledAt === null);
+        return authorityRows(person?.role ?? null, [{ id: A }, { id: B }], person?.subsidiaryAccess ?? []);
+      }
       return [];
     }),
   };
