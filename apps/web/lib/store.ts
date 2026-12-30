@@ -32,6 +32,10 @@ export interface SelectedMembership {
    *  `X-TonyAI-Organisation`; left out by a selection made before Round 2,
    *  which the API reads in the person's one organisation. */
   organisationId?: string;
+  /** The person's company left their access (`GET /me` no longer knew it): with
+   *  no key, until they choose again. Kept with the selection, so neither the
+   *  gate nor a reload opens another company in its place (LP4-10, change 01). */
+  dropped?: true;
 }
 
 /**
@@ -51,16 +55,21 @@ function tabStorage(): Storage | null {
   }
 }
 
+function droppedMembership(userId: string, organisationId?: string): SelectedMembership {
+  return organisationId ? { userId, key: null, organisationId, dropped: true } : { userId, key: null, dropped: true };
+}
+
 function readStoredMembership(): SelectedMembership | null {
   try {
     const raw = tabStorage()?.getItem(MEMBERSHIP_STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object") {
-      const { userId, key, organisationId } = parsed as Record<string, unknown>;
+      const { userId, key, organisationId, dropped } = parsed as Record<string, unknown>;
       const org = typeof organisationId === "string" && organisationId ? organisationId : null;
       if (typeof userId === "string" && userId && typeof key === "string" && key) {
         return org ? { userId, key, organisationId: org } : { userId, key };
       }
+      if (typeof userId === "string" && userId && key === null && dropped === true) return droppedMembership(userId, org ?? undefined);
       // An organisation chosen before any of its memberships.
       if (typeof userId === "string" && userId && key === null && org) return { userId, key: null, organisationId: org };
     }
@@ -104,6 +113,10 @@ interface ReportingContextState {
   /** Choose an organisation before any of its memberships (phase3-round2 task
    *  3.1): its companies are read next, under `X-TonyAI-Organisation` alone. */
   selectOrganisation: (userId: string, organisationId: string) => void;
+  /** The selected company left the person's access: none is selected, and the picker says so. */
+  dropMembership: (userId: string, organisationId?: string) => void;
+  /** Put back the selection a failed choice replaced. */
+  restoreMembership: (membership: SelectedMembership | null) => void;
   /** Drop the selection alone (a `company_selection_required` answer). */
   forgetMembership: () => void;
   /** Drop everything: the context and the selection. */
@@ -129,6 +142,15 @@ export const useReportingContextStore = create<ReportingContextState>((set, get)
   },
   selectOrganisation: (userId, organisationId) => {
     const membership: SelectedMembership = { userId, key: null, organisationId };
+    writeStoredMembership(membership);
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
+  },
+  dropMembership: (userId, organisationId) => {
+    const membership = droppedMembership(userId, organisationId);
+    writeStoredMembership(membership);
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
+  },
+  restoreMembership: (membership) => {
     writeStoredMembership(membership);
     set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
   },
@@ -173,6 +195,11 @@ export function organisationIdFor(membership: SelectedMembership | null, userId:
 /** The selected membership's key, only for the user it belongs to. */
 export function membershipKeyFor(membership: SelectedMembership | null, userId: string | undefined): string | null {
   return membership && userId !== undefined && membership.userId === userId ? membership.key : null;
+}
+
+/** Whether this person's selected company was dropped and none chosen since. */
+export function membershipDroppedFor(membership: SelectedMembership | null, userId: string | undefined): boolean {
+  return membership?.dropped === true && userId !== undefined && membership.userId === userId;
 }
 
 /** A Supabase auth event in this tab — including another tab's sign-in or

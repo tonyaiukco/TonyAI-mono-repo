@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ForbiddenException } from '@nestjs/common';
 import type { RequestUser } from '../auth/auth.types';
 import type { AuditService } from '../audit/audit.service';
 import type { ActivityRecordsService } from '../activity-records/activity-records.service';
 import { PeriodLockedError } from '../activity-records/errors';
 import { CategoryNotGrantedError } from '../activity-records/record-scope';
-import { errorCodeOf } from '../common/api-error';
+import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
 import type { PrismaService } from '../prisma/prisma.service';
+import { currentReader, rootCompanies } from './current-reader';
 import { BulkPackageFormationService, recordSums } from './package-formation.service';
 
 /**
@@ -38,11 +40,16 @@ const uploader: RequestUser = {
 };
 
 let authorised = new Set<string>([A, B]);
-vi.mock('./current-reader', () => ({ currentReader: vi.fn(async (_p: unknown, user: unknown) => user) }));
+/** What the uploader's authority root reaches, when it works in a company below it. */
+let reached: Set<string> | null = null;
+vi.mock('./current-reader', () => ({
+  currentReader: vi.fn(async (_p: unknown, user: unknown) => user),
+  rootCompanies: vi.fn(async () => reached),
+}));
 vi.mock('./entities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./entities')>()),
   loadRegister: vi.fn(async () => ({ entities: [], byKey: new Map() })),
-  authorisedCompanies: vi.fn(() => authorised),
+  authorisedCompanies: vi.fn((user: RequestUser) => (reached && user.accessibleSubsidiaryIds.length === reached.size ? reached : authorised)),
 }));
 
 interface StagedRow {
@@ -73,16 +80,34 @@ const row = (subsidiaryId: string, locationId: string | null, fuel: string, usag
 const sqlOf = (strings: TemplateStringsArray | unknown) => (Array.isArray(strings) ? (strings as string[]).join('?') : String(strings));
 const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => errorCodeOf(e) ?? (e as { getStatus?: () => number }).getStatus?.());
 
-function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, unknown>) => Error | undefined; upload?: Record<string, unknown> | null } = {}) {
+function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, unknown>) => Error | undefined; upload?: Record<string, unknown> | null; treeBusy?: boolean } = {}) {
   const rows = staged.map((r) => ({ ...r, state: 'staged' as string, fuelBatchId: null as string | null, skipReason: null as string | null }));
   const batches: Array<Record<string, unknown>> = [];
   const records: Array<Record<string, unknown>> = [];
   const order: string[] = [];
   const audits: unknown[] = [];
   const live = () => rows.filter((r) => r.state === 'staged');
+  const bulkRow = {
+    // The seam's own grouping, over the rows still staged.
+    groupBy: vi.fn(async () => {
+      const groups = new Map<string, { subsidiaryId: string; locationId: string | null; _count: { _all: number }; _sum: { quantity: { toString: () => string } } }>();
+      for (const r of live()) {
+        const key = `${r.subsidiaryId}|${r.locationId}`;
+        const g = groups.get(key) ?? { subsidiaryId: r.subsidiaryId, locationId: r.locationId, _count: { _all: 0 }, _sum: { quantity: { toString: () => '0' } } };
+        g._count._all += 1;
+        groups.set(key, g);
+      }
+      return [...groups.values()].sort((x, y) => (`${x.subsidiaryId}|${x.locationId}` < `${y.subsidiaryId}|${y.locationId}` ? -1 : 1));
+    }),
+    count: vi.fn(async () => live().length),
+  };
   const tx = {
+    bulkRow,
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = sqlOf(strings);
+      const held = /FROM (profiles|organisation_memberships) .*FOR SHARE$/.exec(sql.trim());
+      if (held) order.push(held[1]!);
+      if (sql.includes('pg_try_advisory_xact_lock_shared')) { order.push('hierarchy'); return [{ held: options.treeBusy !== true }]; }
       if (sql.includes('FROM bulk_rows') && sql.includes('FOR UPDATE')) {
         const [, subsidiaryId, locationId] = values;
         return live()
@@ -123,20 +148,7 @@ function harness(staged: StagedRow[], options: { refuse?: (dto: Record<string, u
         options.upload === null ? null : { id: UPLOAD, organisationId: ORG, uploadedBy: UPLOADER, category: 'Mobile Combustion', state: 'sent', ...options.upload }),
       findUniqueOrThrow: vi.fn(async () => ({ status: live().length === 0 && batches.every((b) => b.submissionCount !== 0) ? 'completed' : 'processing' })),
     },
-    bulkRow: {
-      // The seam's own grouping, over the rows still staged.
-      groupBy: vi.fn(async () => {
-        const groups = new Map<string, { subsidiaryId: string; locationId: string | null; _count: { _all: number }; _sum: { quantity: { toString: () => string } } }>();
-        for (const r of live()) {
-          const key = `${r.subsidiaryId}|${r.locationId}`;
-          const g = groups.get(key) ?? { subsidiaryId: r.subsidiaryId, locationId: r.locationId, _count: { _all: 0 }, _sum: { quantity: { toString: () => '0' } } };
-          g._count._all += 1;
-          groups.set(key, g);
-        }
-        return [...groups.values()].sort((x, y) => (`${x.subsidiaryId}|${x.locationId}` < `${y.subsidiaryId}|${y.locationId}` ? -1 : 1));
-      }),
-      count: vi.fn(async () => live().length),
-    },
+    bulkRow,
     fuelBatch: {
       count: vi.fn(async () => batches.filter((b) => b.status === 'draft' && b.submissionCount === 0).length),
       findMany: vi.fn(async () => batches.map((b) => ({ id: b.id, subsidiaryId: b.subsidiaryId, locationId: b.locationId, status: b.status, submissionCount: b.submissionCount }))),
@@ -344,7 +356,7 @@ describe('the upload\'s membership (security review 11.3, F2)', () => {
     role: 'standard_user',
     accessibleSubsidiaryIds: [A],
     categoryGrants: { [A]: ['Mobile Combustion'] },
-    membership: { kind: 'company', subsidiaryId: A },
+    membership: { kind: 'company', subsidiaryId: A, authorityRootId: A },
   };
   const asReporter: RequestUser = { ...asCompany, accessibleSubsidiaryIds: [A, B], categoryGrants: { [A]: ['Mobile Combustion'], [B]: ['Mobile Combustion'] }, membership: { kind: 'central_reporter' } };
 
@@ -366,6 +378,91 @@ describe('the upload\'s membership (security review 11.3, F2)', () => {
     expect((await h.service.formPackages(asReporter, UPLOAD)).formed).toBe(1);
     const legacy = harness([row(A, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 })], { upload: { membershipKey: null } });
     expect((await legacy.service.formPackages(asCompany, UPLOAD)).formed).toBe(1);
+  });
+});
+
+describe('an upload continued under a company below its authority root (LP4-10, change 01)', () => {
+  const R = '00000000-0000-4000-8000-0000000000e1';
+  const OUTSIDE = '00000000-0000-4000-8000-0000000000e2';
+  // Assigned to R, working in A; B is A's sibling under R.
+  const inA: RequestUser = { ...uploader, role: 'super_admin', accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A, authorityRootId: R } };
+  const upload = { upload: { membershipKey: R } };
+  const diesel = (company: string) => row(company, null, 'diesel', 'on_road', '10', { year: 2025, month: 3 });
+  const under = (root: string[] | null) => {
+    authorised = new Set([A]);
+    reached = root && new Set(root);
+  };
+  afterEach(() => { reached = null; authorised = new Set([A, B]); });
+
+  it('covered: every staged row is of the selected company, and its package is formed', async () => {
+    under([R, A, B]);
+    const h = harness([diesel(A)], upload);
+    expect(await h.service.formPackages(inA, UPLOAD)).toMatchObject({ formed: 1, refused: [], stagedRows: 0 });
+  });
+
+  it('not covered: formation and release are refused before the first group, every row still staged', async () => {
+    under([R, A, B]);
+    const h = harness([diesel(A), diesel(B)], upload);
+    expect(await codeOf(h.service.formPackages(inA, UPLOAD))).toBe('bulk_upload_outside_selected_company');
+    for (const subsidiaryId of [A, B]) {
+      expect(await codeOf(h.service.releaseStaged(inA, UPLOAD, { subsidiaryId, locationId: null }))).toBe('bulk_upload_outside_selected_company');
+    }
+    expect(h.rows.map((r) => r.state)).toEqual(['staged', 'staged']);
+    expect([h.batches.length, h.audits.length]).toEqual([0, 0]);
+  });
+
+  it('a failed read of the root is an error, never a lost assignment: nothing is skipped', async () => {
+    under([R, A, B]);
+    const down = new Error('pool timeout');
+    const before = harness([diesel(A), diesel(B)], upload);
+    vi.mocked(rootCompanies).mockRejectedValueOnce(down);
+    await expect(before.service.formPackages(inA, UPLOAD)).rejects.toBe(down);
+    expect(before.rows.map((r) => r.state)).toEqual(['staged', 'staged']);
+
+    const during = harness([diesel(A)], {
+      ...upload,
+      refuse: () => { vi.mocked(rootCompanies).mockRejectedValueOnce(down); return new ResourceNotFoundError('subsidiary_not_found'); },
+    });
+    await expect(during.service.formPackages(inA, UPLOAD)).rejects.toBe(down);
+    expect(during.rows.map((r) => r.state)).toEqual(['staged']);
+  });
+
+  it('a release judges the uploader as it stands under the hierarchy lock', async () => {
+    under([R, A, B]);
+    const covered = harness([diesel(A)], upload);
+    expect((await covered.service.releaseStaged(inA, UPLOAD, { subsidiaryId: A, locationId: null })).released.rows).toBe(1);
+    expect(covered.order).toEqual(['profiles', 'organisation_memberships', 'hierarchy']);
+
+    // The assignment withdrawn after the guard, and a move under way.
+    const withdrawn = harness([diesel(A)], upload);
+    vi.mocked(currentReader).mockRejectedValueOnce(new ForbiddenException());
+    expect(await codeOf(withdrawn.service.releaseStaged(inA, UPLOAD, { subsidiaryId: A, locationId: null }))).toBe(403);
+    const moving = harness([diesel(A)], { ...upload, treeBusy: true });
+    expect(await codeOf(moving.service.releaseStaged(inA, UPLOAD, { subsidiaryId: A, locationId: null }))).toBe('access_changed');
+    for (const h of [withdrawn, moving]) expect([h.rows[0]!.state, h.audits.length]).toEqual(['staged', 0]);
+  });
+
+  it('a company outside the root as well keeps the permanent skip', async () => {
+    under([R, A, B]);
+    const h = harness([diesel(A), diesel(OUTSIDE)], upload);
+    expect(await h.service.formPackages(inA, UPLOAD)).toMatchObject({ formed: 1, outsideAccess: { rows: 1 } });
+    expect(h.rows.map((r) => r.skipReason)).toEqual([null, 'outside_access']);
+  });
+
+  it.each([
+    ['still below the root: refused, its rows staged for a step there', [R, A, B], 'staged', null, ['bulk_upload_outside_selected_company']],
+    ['outside the root as well: skipped', [R, B], 'skipped', 'outside_access', []],
+    ['the root assignment withdrawn: skipped', [], 'skipped', 'outside_access', []],
+  ] as const)('a company moved out while its package is formed, %s', async (_label, after, state, skipReason, codes) => {
+    under([R, A, B]);
+    const h = harness([diesel(A)], {
+      ...upload,
+      refuse: () => { reached = new Set(after); return new ResourceNotFoundError('subsidiary_not_found'); },
+    });
+    const out = await h.service.formPackages(inA, UPLOAD);
+    expect(out.refused.map((r) => r.code)).toEqual(codes);
+    expect(h.rows[0]).toMatchObject({ state, skipReason });
+    expect(h.batches).toHaveLength(0);
   });
 });
 

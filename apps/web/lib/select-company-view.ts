@@ -43,8 +43,11 @@ export function organisationsOf(user: MembershipAccount | null | undefined): Org
 }
 
 /** Signed-in users can visit the picker to manage their personal list. */
-export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, _storedKey?: string | null): string | null {
+export function companySelectionRedirect(user: MembershipAccount | null, pathname: string, _storedKey?: string | null, dropped = false): string | null {
   if (!user || isWizardPath(pathname)) return null;
+  // The company worked in left the person's access: they choose the next one,
+  // whatever `/me` selected by default.
+  if (dropped) return isSelectCompanyPath(pathname) ? null : SELECT_COMPANY_PATH;
   // An explicitly selected archived organisation is readable but absent from the selector.
   if (user.selectedOrganisationId && user.organisations && !user.organisations.some(org => org.organisationId === user.selectedOrganisationId)) return null;
   // Retired companies lose their picker tiles but remain readable through /me.
@@ -64,12 +67,13 @@ export function setupOrCompanyRedirect(
   pathname: string,
   justFinished: boolean,
   storedKey?: string | null,
+  dropped = false,
 ): string | null {
   const wizardTarget = onboardingRedirect(user, pathname, justFinished);
-  if (wizardTarget === '/subsidiaries' && companySelectionRedirect(user, wizardTarget, storedKey)) {
+  if (wizardTarget === '/subsidiaries' && companySelectionRedirect(user, wizardTarget, storedKey, dropped)) {
     return `${SELECT_COMPANY_PATH}?after=onboarding`;
   }
-  return wizardTarget ?? companySelectionRedirect(user, pathname, storedKey);
+  return wizardTarget ?? companySelectionRedirect(user, pathname, storedKey, dropped);
 }
 
 /** Where a chosen tile leads (spec "A person with several memberships chooses one"). */
@@ -93,11 +97,36 @@ export function afterCompanySelection(after: string | null): string {
   return after === 'onboarding' ? '/subsidiaries' : '/';
 }
 
-/** Select the sole membership in this tab while keeping the personal selector available. */
-export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, _pathname?: string): string | null {
-  if (!user || user.memberships.length !== 1) return null;
-  const only = user.memberships[0]!.key;
-  return storedKey === only ? null : only;
+/**
+ * The person's only stored membership, or null with none or several. A super
+ * admin's inherited companies (an authority root above the company) are tiles
+ * to choose from, never a second membership (LP4-10, change 01); an API from
+ * before they were listed names no root.
+ */
+function onlyAssignedMembership(user: MembershipAccount): MembershipDTO | null {
+  const assigned = user.memberships.filter((m) => !m.authorityRootId || m.authorityRootId === m.subsidiaryId);
+  return assigned.length === 1 ? assigned[0]! : null;
+}
+
+/**
+ * Select the sole stored membership in this tab while keeping the personal
+ * selector available. A company the person chose stays: an inherited tile, or
+ * a retired company, which has no tile and is still answered as selected.
+ * Nothing is selected for them once their company was dropped.
+ */
+export function automaticMembership(user: MembershipAccount | null, storedKey: string | null, _pathname?: string, dropped = false): string | null {
+  if (!user || dropped || user.memberships.some((m) => m.key === storedKey)) return null;
+  if (storedKey !== null && user.selectedMembership === storedKey) return null;
+  return onlyAssignedMembership(user)?.key ?? null;
+}
+
+/**
+ * Whether `/me` answered without the membership asked for: the company left
+ * the person's access since its tile was read. The picker then says so and
+ * stays open — the answer's own selection is a default, not their choice.
+ */
+export function selectionDropped(requestedKey: string | null, me: Pick<AuthUser, 'selectedMembership'>): boolean {
+  return requestedKey !== null && me.selectedMembership !== requestedKey;
 }
 
 /** The selected membership, as `/me` answered it; null when none is. */
@@ -238,14 +267,13 @@ export function pickerIsEmpty(user: MembershipAccount): boolean {
 }
 
 /**
- * What choosing another organisation does next: its only membership is
+ * What choosing another organisation does next: its only stored membership is
  * selected and opened (unless the person may create an organisation there,
  * who then sees its tile and "Add company"); otherwise the picker shows its
  * tiles. `null`: stay on the picker.
  */
 export function membershipAfterOrganisation(user: MembershipAccount): MembershipDTO | null {
-  if (user.memberships.length !== 1) return null;
-  return user.memberships[0]!;
+  return onlyAssignedMembership(user);
 }
 
 /**

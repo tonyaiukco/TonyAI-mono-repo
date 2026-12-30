@@ -1,3 +1,4 @@
+import { AUTHORITY_NODE_SELECT, companyAuthorities } from './company-authority';
 import { companyBranch } from './company-branch';
 import { requireNotices } from './reviewed-notices';
 import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
@@ -219,7 +220,10 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  *    selected company of the organisation that holds records only sets
  *    `viewSubsidiaryId` (null for the root company or no selection).
  *  - A person with company roles acts with the role of the selected company's
- *    row. A super admin reads its branch, a standard user its company. Under central reporting,
+ *    row. A super admin reads its branch, a standard user its company. A
+ *    company with no row of its own, below an assigned super-admin company, is
+ *    selectable too: the same role, narrowed to that company's branch
+ *    (LP4-10, change 01). Under central reporting,
  *    as a standard user in the grant's companies and categories alone,
  *    whatever role the grant names. With one membership the selection may be
  *    left out; with several it must be named (`company_selection_required`)
@@ -319,6 +323,17 @@ export async function readAccess(
 
   if (!UUID_SHAPE.test(key)) throw new ResourceNotFoundError('subsidiary_not_found');
   const row = companyRows.find((a) => a.subsidiaryId === key);
+  if (!row && companyRows.some((a) => a.role === 'super_admin')) {
+    const nodes = await prisma.subsidiary.findMany({ where: { organisationId: profile.organisationId }, select: AUTHORITY_NODE_SELECT });
+    const inherited = companyAuthorities(nodes, companyRows).get(key);
+    if (!inherited) throw new ResourceNotFoundError('subsidiary_not_found');
+    return {
+      ...none(inherited.role),
+      accessibleSubsidiaryIds: await companyBranch(prisma, profile.organisationId, key),
+      grantKinds: { [inherited.rootId]: 'assigned' },
+      membership: { kind: 'company', subsidiaryId: key, authorityRootId: inherited.rootId },
+    };
+  }
   if (!row || !isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
   const access: ResolvedAccess = {
     ...none(row.role),
@@ -326,7 +341,7 @@ export async function readAccess(
       ? await companyBranch(prisma, profile.organisationId, row.subsidiaryId)
       : [row.subsidiaryId],
     grantKinds: { [row.subsidiaryId]: 'assigned' },
-    membership: { kind: 'company', subsidiaryId: row.subsidiaryId },
+    membership: { kind: 'company', subsidiaryId: row.subsidiaryId, authorityRootId: row.subsidiaryId },
   };
   if (can(row.role, 'scope.categories')) {
     // A category a central reporter enters for this company is closed for its

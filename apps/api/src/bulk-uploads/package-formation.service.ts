@@ -22,6 +22,7 @@ import {
   type ManualFuel,
 } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
+import { lockHierarchy } from '../auth/company-branch';
 import { AuditService } from '../audit/audit.service';
 import { ResourceNotFoundError, errorCodeOf } from '../common/api-error';
 import { readRuntimeConfig } from '../common/runtime-config';
@@ -34,13 +35,14 @@ import { lockSingleEntryYears } from '../central-reporting/record-entities';
 import { sumPackageLines } from '../fuel-batches/package-summary';
 import { NoEmissionFactorError, FactorLibraryConflictError } from '../calculations/errors';
 import type { PlannedRow } from './plan';
-import { currentReader } from './current-reader';
+import { assertGroupsCovered, uncoveredCompanies } from './coverage';
+import { currentReader, rootCompanies } from './current-reader';
 import { sumDecimals } from '../common/decimal';
 import { settleUpload } from '../fuel-batches/settle-upload';
 import { PrismaService } from '../prisma/prisma.service';
 import { authorisedCompanies, loadRegister } from './entities';
-import { BulkUploadNotFoundError } from './errors';
-import { assertUploadMembership } from './upload-membership';
+import { BulkUploadNotFoundError, OUTSIDE_SELECTED_COMPANY } from './errors';
+import { assertUploadMembership, showsPackageOf } from './upload-membership';
 import { stagedEntityGroups } from './package-seam';
 
 /**
@@ -217,6 +219,7 @@ export class BulkPackageFormationService {
 
     const deadline = new WorkDeadline(readRuntimeConfig().BULK_DEADLINE_MS);
     const groups = await stagedEntityGroups(this.prisma, upload.organisationId, upload.id);
+    assertGroupsCovered(groups, await uncoveredCompanies(this.prisma, reader, definition.category, register, authorised));
     let formed = 0;
     let outsideRows = 0;
     const outsideQuantity: string[] = [];
@@ -234,6 +237,12 @@ export class BulkPackageFormationService {
         if (await this.formGroup(reader, upload.id, definition.category, group, judged)) formed += 1;
       } catch (error) {
         if (isAuthorityLost(error)) {
+          // Moved out of the selected company meanwhile, but still the
+          // uploader's at its authority root: kept staged for a step there.
+          if ((await rootCompanies(this.prisma, reader))?.has(group.subsidiaryId)) {
+            refused.push({ subsidiaryId: group.subsidiaryId, locationId: group.locationId, rows: group.rows, code: OUTSIDE_SELECTED_COMPANY });
+            continue;
+          }
           const skipped = await this.skipOutsideAccess(upload.id, group, judged.rowIds ?? null);
           outsideRows += skipped.rows;
           outsideQuantity.push(skipped.quantity);
@@ -247,7 +256,7 @@ export class BulkPackageFormationService {
 
     // An upload whose every entity was skipped, with no package to submit, is finished here.
     await settleUpload(this.prisma, upload.id);
-    return this.result(upload.id, {
+    return this.result(reader, upload.id, {
       formed,
       outsideAccess: { rows: outsideRows, quantity: sumDecimals(outsideQuantity) },
       refused,
@@ -256,6 +265,7 @@ export class BulkPackageFormationService {
 
   /** The upload's packages and staged rows as they stand, with this step's own counts. */
   private async result(
+    user: RequestUser,
     uploadId: string,
     step: { formed: number; outsideAccess: BulkReasonTotalDTO; refused: BulkPackageRefusalDTO[] },
   ): Promise<BulkPackagesResultDTO> {
@@ -271,7 +281,7 @@ export class BulkPackageFormationService {
       this.prisma.bulkRow.count({ where: { importBatchId: uploadId, state: 'staged' } }),
     ]);
     const neverSubmitted = packages.some((p) => p.status === 'draft' && p.submissionCount === 0);
-    const list: BulkUploadPackageDTO[] = packages.map((p) => {
+    const list: BulkUploadPackageDTO[] = packages.filter((p) => showsPackageOf(user, p.subsidiaryId)).map((p) => {
       const sum = sums.find((s) => s.id === p.id);
       return {
         fuelBatchId: p.id,
@@ -304,12 +314,24 @@ export class BulkPackageFormationService {
   async releaseStaged(user: RequestUser, uploadId: string, entity: { subsidiaryId: string; locationId: string | null }): Promise<BulkReleaseResultDTO> {
     const upload = await this.prisma.importBatch.findFirst({
       where: { id: uploadId, organisationId: user.organisationId ?? NIL_UUID, source: 'bulk' },
-      select: { id: true, uploadedBy: true, state: true, membershipKey: true },
+      select: { id: true, organisationId: true, uploadedBy: true, state: true, category: true, membershipKey: true },
     });
     if (!upload || (upload.uploadedBy !== user.id && !can(user.role, 'import_batch.read_all'))) throw new BulkUploadNotFoundError();
     if (upload.uploadedBy !== user.id) throw new ForbiddenException();
     assertUploadMembership(user, upload);
+    const category = upload.category ?? '';
     const released = await this.prisma.$transaction(async (tx) => {
+      // The uploader and the tree held until the commit, as at the send: a
+      // release is for good, so neither may change between check and write.
+      await tx.$queryRaw`SELECT 1 FROM profiles WHERE id = ${user.id}::uuid FOR SHARE`;
+      await tx.$queryRaw`SELECT 1 FROM organisation_memberships WHERE profile_id = ${user.id}::uuid AND organisation_id = ${upload.organisationId}::uuid FOR SHARE`;
+      if (user.role === 'super_admin' && user.membership?.kind === 'company') await lockHierarchy(tx, upload.organisationId);
+      const reader = await currentReader(tx, user);
+      const register = await loadRegister(tx, upload.organisationId);
+      assertGroupsCovered(
+        await stagedEntityGroups(tx, upload.organisationId, upload.id),
+        await uncoveredCompanies(tx, reader, category, register, authorisedCompanies(reader, category, register)),
+      );
       const [out] = await tx.$queryRaw<Array<{ rows: number; quantity: string | null }>>`
         WITH s AS (
           UPDATE bulk_rows SET state = 'skipped', skip_reason = 'skipped_by_user', updated_at = now()

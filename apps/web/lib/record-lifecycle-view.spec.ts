@@ -57,6 +57,17 @@ describe('record lifecycle controls — the approver decides (inc26-roles-approv
     expect(canApproveRecord(me('masterkey'), null)).toBe(false);
   });
 
+  it('a super_admin decides as the reviewer of the authority root, not of the company selected below it (LP4-10, change 01)', () => {
+    const user = { ...me('super_admin'), selectedMembership: 'b', selectedAuthorityRoot: 'a' };
+    const routedTo = (receivingSubsidiaryId: string) =>
+      ({ ...record('other', 'super_admin'), subsidiaryId: 'b', routing: { kind: 'assigned', assignment: { subsidiaryId: 'b', receivingSubsidiaryId } } }) as never;
+    expect(canApproveRecord(user, routedTo('a'))).toBe(true);
+    expect(canApproveRecord(user, routedTo('b'))).toBe(false);
+    // Without the field the selected company decides, as before.
+    expect(canApproveRecord({ ...me('super_admin'), selectedMembership: 'b' } as never, routedTo('b'))).toBe(true);
+    expect(canApproveRecord({ ...me('super_admin'), selectedMembership: 'b' } as never, routedTo('a'))).toBe(false);
+  });
+
   it('opens the queue to a masterkey and a super_admin only', () => {
     expect(USER_ROLES.filter((role) => mayUseReviewQueue(me(role)))).toEqual(['masterkey', 'super_admin']);
     expect(mayUseReviewQueue(null)).toBe(false);

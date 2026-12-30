@@ -32,6 +32,7 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261230-06](log/2026-12.md#d-20261230-06) | 2026-12-30 | A bulk upload with rows of companies outside the selected company, but inside the assignment, is refused with 409 instead of skipping those rows; the message is approved (owner) |  |
 | [D-20261230-05](log/2026-12.md#d-20261230-05) | 2026-12-30 | Natural gas follows specification v3.1 (billed GCV raises energy; gross kWh ÷ 10.64), in code only, accepting that results differ from the assured file; not built yet (owner; replaces D-20261130-02 (1), D-20261120-01 D2 and the billed-GCV part of D-20261105-01 (3)) |  |
 | [D-20261230-04](log/2026-12.md#d-20261230-04) | 2026-12-30 | Changes 01–08 of the product package plan may each carry their migrations and contract changes in one pull request (owner; named exceptions under D-20261202-05 (3)) |  |
 | [D-20261230-03](log/2026-12.md#d-20261230-03) | 2026-12-30 | The product package v1.1 plan is approved: 13 pull requests, 01–08 before G6, 09–13 blocked on their decisions (owner) |  |

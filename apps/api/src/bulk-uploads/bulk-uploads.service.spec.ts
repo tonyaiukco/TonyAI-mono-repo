@@ -321,7 +321,7 @@ const reporter = person(REPORTER, 'standard_user', ORG, {
 const standard = person(STANDARD, 'standard_user', ORG, {
   accessibleSubsidiaryIds: [A],
   categoryGrants: { [A]: [MC] },
-  membership: { kind: 'company', subsidiaryId: A },
+  membership: { kind: 'company', subsidiaryId: A, authorityRootId: A },
 });
 
 // ── Files ───────────────────────────────────────────────────────────────────
@@ -559,7 +559,7 @@ describe("the upload's membership (security review 11.3, F2)", () => {
   const reporterInA = person(REPORTER, 'standard_user', ORG, {
     accessibleSubsidiaryIds: [A],
     categoryGrants: { [A]: [MC] },
-    membership: { kind: 'company', subsidiaryId: A },
+    membership: { kind: 'company', subsidiaryId: A, authorityRootId: A },
   });
 
   it('keeps the membership a draft was made under: a company role\'s company, the central reporter, none for a masterkey', async () => {
@@ -604,6 +604,103 @@ describe("the upload's membership (security review 11.3, F2)", () => {
     const draft = await service.create(reporter, csv([JAN]), { category: MC });
     db.importBatches[0]!.membershipKey = null;
     await expect(service.preview(reporterInA, draft.id, choices())).resolves.toMatchObject({ uploadId: draft.id });
+  });
+});
+
+// ── Another company of the same authority root (LP4-10, change 01) ───────────
+
+describe('a draft resumed under another company of its authority root', () => {
+  const SUPER = '00000000-0000-4000-8000-00000000005a';
+  const S = '00000000-0000-4000-8000-00000000005b';
+  const at = (subsidiaryId: string, accessibleSubsidiaryIds: string[]) =>
+    person(SUPER, 'super_admin', ORG, { accessibleSubsidiaryIds, membership: { kind: 'company', subsidiaryId, authorityRootId: A } });
+  // Assigned to A; B and C are below it, S is its sibling.
+  const inA = at(A, [A, B, C]);
+  const inB = at(B, [B]);
+  const ROW_B = 'Beta;34 ABC 201;Motorin;10;14.01.2025';
+  const ROW_C = 'Gamma;34 ABC 202;Motorin;20;14.01.2025';
+  const ROW_S = 'Sigma;34 ABC 203;Motorin;30;14.01.2025';
+  const refusal = { status: 409, code: 'bulk_upload_outside_selected_company' };
+  let below: Record<string, string[]>;
+
+  beforeEach(() => {
+    db.profiles.push({ id: SUPER, organisationId: ORG, role: 'super_admin', disabledAt: null, subsidiaryAccess: [{ subsidiaryId: A, kind: 'assigned', role: 'super_admin', categories: [] }] });
+    for (const id of [B, C]) db.subsidiaries.find((s) => s.id === id)!.parentId = A;
+    db.subsidiaries.push({ id: S, organisationId: ORG, legalName: 'Sigma A.Ş.', tradingName: 'Sigma', nodeType: 'company', control: 'controlled', parentId: 'root' });
+    below = { [A]: [A, B, C], [B]: [B], [C]: [C] };
+    const real = prisma.$queryRaw.getMockImplementation()!;
+    prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) =>
+      (sqlOf(strings).includes('public.company_branch') ? (below[values[1] as string] ?? []).map((id) => ({ id })) : real(strings, ...values)));
+  });
+
+  it("belongs to the root: B's rows started with A selected are the same draft, previewed and sent, with B selected", async () => {
+    const draft = await service.create(inA, csv([ROW_B]), { category: MC });
+    expect(db.importBatches[0]!.membershipKey).toBe(A);
+    expect(await service.create(inB, csv([ROW_B]), { category: MC })).toMatchObject({ id: draft.id, existingDraft: true });
+    await service.values(inB, draft.id, choices());
+    expect(await sendReviewed(inB, draft.id, choices())).toMatchObject({ state: 'sent', rowsStaged: 1, rowsSkipped: 0 });
+  });
+
+  it('rows of a sibling below the same root: every step refused with nothing stored or retired, then sent whole with A selected', async () => {
+    const draft = await service.create(inA, csv([ROW_B, ROW_C]), { category: MC });
+    await service.values(inA, draft.id, choices());
+    const { previewToken } = await service.preview(inA, draft.id, choices());
+    const before = structuredClone(db.importBatches);
+    const audits = audit.record.mock.calls.length;
+    for (const step of [
+      () => service.values(inB, draft.id, choices()),
+      () => service.preview(inB, draft.id, choices()),
+      () => service.send(inB, draft.id, { ...choices(), previewToken } as never),
+    ]) expect(await codeOf(step())).toEqual(refusal);
+    expect(db.importBatches).toEqual(before);
+    expect([db.bulkRows.length, audit.record.mock.calls.length]).toEqual([0, audits]);
+    expect(await service.send(inA, draft.id, { ...choices(), previewToken } as never)).toMatchObject({ rowsStaged: 2, rowsSkipped: 0 });
+  });
+
+  it("a draft holding only the sibling's rows is never retired as an empty one", async () => {
+    const draft = await service.create(inA, csv([ROW_C]), { category: MC });
+    // Stored before intakes existed: a final zero would discard it with its file.
+    db.importBatches[0]!.state = 'draft';
+    expect(await codeOf(service.values(inB, draft.id, choices()))).toEqual(refusal);
+    expect(db.importBatches[0]).toMatchObject({ state: 'draft', storagePath: expect.any(String) });
+    expect(objects.size).toBe(1);
+  });
+
+  it('a name two companies outside the selection share, and a saved answer naming one, are refused too', async () => {
+    db.subsidiaries.find((s) => s.id === C)!.tradingName = 'Ortak';
+    db.locations.push({ id: '00000000-0000-4000-8000-00000000005c', name: 'Ortak', subsidiaryId: C });
+    const shared = await service.create(inA, csv(['Ortak;34 ABC 204;Motorin;5;14.01.2025', ROW_B]), { category: MC });
+    expect(await codeOf(service.preview(inB, shared.id, choices()))).toEqual(refusal);
+    db.bulkMappings.push({ id: 'map-c', organisationId: ORG, category: MC, kind: 'entity', fieldKey: null, foldedKey: foldCompanyName('Eski Ad'), value: null, subsidiaryId: C, locationId: null });
+    const saved = await service.create(inA, csv(['Eski Ad;34 ABC 205;Motorin;5;14.01.2025', ROW_B]), { category: MC });
+    expect(await codeOf(service.preview(inB, saved.id, choices()))).toEqual(refusal);
+  });
+
+  it('a company outside the root as well is skipped as before, under either company', async () => {
+    const draft = await service.create(inA, csv([ROW_B, ROW_S]), { category: MC });
+    for (const caller of [inA, inB]) {
+      expect(await service.preview(caller, draft.id, choices())).toMatchObject({ rowsToSend: 1, skipped: [{ reason: 'outside_access' }] });
+    }
+  });
+
+  it('another assignment is another membership; a selection withdrawn or under a changed root before the send stores nothing', async () => {
+    const draft = await service.create(inA, csv([ROW_B]), { category: MC });
+    const explicitB = person(SUPER, 'super_admin', ORG, { accessibleSubsidiaryIds: [B], membership: { kind: 'company', subsidiaryId: B, authorityRootId: B } });
+    expect(await codeOf(service.preview(explicitB, draft.id, choices()))).toEqual({ status: 409, code: 'bulk_upload_other_membership' });
+    const { previewToken } = await service.preview(inB, draft.id, choices());
+    const send = () => codeOf(service.send(inB, draft.id, { ...choices(), previewToken } as never));
+    const profile = db.profiles.find((p) => p.id === SUPER)!;
+    // Assigned to B itself meanwhile: B now answers under another root.
+    profile.subsidiaryAccess = [...profile.subsidiaryAccess, { subsidiaryId: B, kind: 'assigned', role: 'super_admin', categories: [] }];
+    expect(await send()).toMatchObject({ status: 403 });
+    // Moved out of A.
+    profile.subsidiaryAccess = [{ subsidiaryId: A, kind: 'assigned', role: 'super_admin', categories: [] }];
+    db.subsidiaries.find((s) => s.id === B)!.parentId = 'root';
+    expect(await send()).toMatchObject({ status: 403 });
+    // The assignment withdrawn.
+    profile.subsidiaryAccess = [];
+    expect(await send()).toMatchObject({ status: 403 });
+    expect(db.bulkRows).toHaveLength(0);
   });
 });
 
@@ -1076,7 +1173,7 @@ describe('saved choices (9.5)', () => {
 
 describe('an answer that leaves rows out is saved by a manager of the saved choices only (item 14)', () => {
   const SUPER = '66666666-0000-4000-8000-000000000006';
-  const superAdmin = person(SUPER, 'super_admin', ORG, { accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } });
+  const superAdmin = person(SUPER, 'super_admin', ORG, { accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A, authorityRootId: A } });
 
   beforeEach(() => {
     db.profiles.push(
@@ -1179,7 +1276,7 @@ describe('an answer that leaves rows out is saved by a manager of the saved choi
   it('saves no row-hiding answer from a person who holds a central reporter grant but uploads under its company membership', async () => {
     // The person's company role in A, not the central reporter membership: a company uploader.
     db.profiles.find((p) => p.id === REPORTER)!.subsidiaryAccess.push({ subsidiaryId: C, kind: 'assigned', role: 'standard_user', categories: [MC] });
-    const reporterInC = person(REPORTER, 'standard_user', ORG, { accessibleSubsidiaryIds: [C], categoryGrants: { [C]: [MC] }, membership: { kind: 'company', subsidiaryId: C } });
+    const reporterInC = person(REPORTER, 'standard_user', ORG, { accessibleSubsidiaryIds: [C], categoryGrants: { [C]: [MC] }, membership: { kind: 'company', subsidiaryId: C, authorityRootId: C } });
     const draft = await service.create(
       reporterInC,
       csv(['Gamma;34 ABC 109;Motorin;4;19.01.2025', 'Epsilon;34 ABC 105;Motorin;7;18.01.2025', 'Gamma;34 ABC 110;Ultimate Pro;5;19.01.2025', 'Gamma;34 ABC 111;Kahve Makinesi;1;19.01.2025']),

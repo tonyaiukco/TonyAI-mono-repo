@@ -18,11 +18,12 @@ import {
   membershipTiles,
   organisationGroups,
   pickerIsEmpty,
+  selectionDropped,
   tileDestination,
   type MembershipTile,
   type OrganisationGroup,
 } from "@/lib/select-company-view";
-import { isCurrentOrganisationGeneration, organisationGeneration, useAuthStore, useReportingContextStore } from "@/lib/store";
+import { isCurrentOrganisationGeneration, membershipDroppedFor, membershipKeyFor, organisationGeneration, useAuthStore, useReportingContextStore } from "@/lib/store";
 import type { AuthUser, SelectorTarget } from "@/lib/types";
 import { useSignOut } from "@/lib/use-sign-out";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,9 @@ import { cn } from "@/lib/utils";
  * own tile. phase3-round2 (task 3.1): with several organisations the tiles are
  * grouped by organisation; another organisation is one tile that selects it
  * and reads its companies.
+ * Opening it reads the account again, then the person's hidden entries, so a
+ * company added to, moved in or taken out of the tree since is shown as it
+ * stands (LP4-10, change 01); nothing is listed before both answered.
  * Choosing a tile stores it for this session, reads the account again under it
  * and opens its screen — Companies for an administrator or auditor, the
  * dashboard for a standard user, data entry for the central reporter. Leaving
@@ -66,25 +70,50 @@ export default function SelectCompanyPage() {
     return () => { active = false; };
   }, [accountId]);
   const [preferences, setPreferences] = useState<{ userId: string; hidden: SelectorTarget[] } | null>(null);
-  const [preferenceError, setPreferenceError] = useState<string | null>(null);
-  const [preferenceAttempt, setPreferenceAttempt] = useState(0);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
+  // The selected company is no longer the person's: said until the next choice.
+  const dropped = useReportingContextStore(s => membershipDroppedFor(s.membership, accountId));
   const [hiddenViewUser, setHiddenViewUser] = useState<string | null>(null);
   const showHidden = !!accountId && hiddenViewUser === accountId;
   const [saving, setSaving] = useState(false);
-  const preferenceRead = useRef<{ id: string; attempt: number; promise: ReturnType<typeof api.listSelectorPreferences> } | null>(null);
+  const screenRead = useRef<{
+    id: string;
+    attempt: number;
+    selected: string | null;
+    account: ReturnType<typeof api.me>;
+    preferences: ReturnType<typeof api.listSelectorPreferences>;
+  } | null>(null);
   useEffect(() => {
     if (!accountId) return;
     let active = true;
-    setPreferenceError(null);
-    if (preferenceRead.current?.id !== accountId || preferenceRead.current.attempt !== preferenceAttempt) {
-      preferenceRead.current = { id: accountId, attempt: preferenceAttempt, promise: api.listSelectorPreferences() };
+    setReadError(null);
+    if (screenRead.current?.id !== accountId || screenRead.current.attempt !== readAttempt) {
+      // The account first: it drops a selection the API no longer knows, which
+      // the preferences would be refused under.
+      const selected = membershipKeyFor(useReportingContextStore.getState().membership, accountId);
+      const me = api.me();
+      screenRead.current = { id: accountId, attempt: readAttempt, selected, account: me, preferences: me.then(() => api.listSelectorPreferences()) };
     }
-    preferenceRead.current.promise.then(
+    const read = screenRead.current;
+    read.account.then(
+      me => {
+        if (!active || me.id !== accountId) return;
+        setUser(me);
+        // Unless a tile was chosen while it was read.
+        const store = useReportingContextStore.getState();
+        if (selectionDropped(read.selected, me) && membershipKeyFor(store.membership, me.id) === read.selected) {
+          store.dropMembership(me.id, me.selectedOrganisationId ?? undefined);
+        }
+      },
+      () => undefined, // reported with the preferences, which wait for it
+    );
+    read.preferences.then(
       ({ hidden }) => { if (active) setPreferences({ userId: accountId, hidden }); },
-      error => { if (active) { setPreferenceError(accountId); showError(error); } },
+      error => { if (active) { setReadError(accountId); showError(error); } },
     );
     return () => { active = false; };
-  }, [accountId, preferenceAttempt, showError]);
+  }, [accountId, readAttempt, setUser, showError]);
 
   function isHidden(target: SelectorTarget) {
     return preferences?.userId === accountId && preferences?.hidden.some(item =>
@@ -144,15 +173,22 @@ export default function SelectCompanyPage() {
     setOpening(tile.key);
     const store = useReportingContextStore.getState();
     const organisationId = account.selectedOrganisationId ?? undefined;
+    const previous = store.membership;
     store.selectMembership(account.id, tile.key, organisationId);
     try {
       // The role and the scope are the selected company's: read them before
       // any screen opens, so no screen shows the previous company's.
       const me = await api.me();
       setUser(me);
+      if (selectionDropped(tile.key, me)) {
+        store.dropMembership(me.id, organisationId);
+        setOpening(null);
+        return;
+      }
       open(tileDestination({ kind: tile.kind, role: tile.roleKey }, after()), me.selectedOrganisationId ?? organisationId);
     } catch (e) {
-      store.forgetMembership();
+      // The account on screen is still the previous selection's.
+      store.restoreMembership(previous);
       showError(e);
       setOpening(null);
     }
@@ -162,6 +198,7 @@ export default function SelectCompanyPage() {
     if (!account || opening) return;
     setOpening(group.organisationId);
     const store = useReportingContextStore.getState();
+    const previous = store.membership;
     store.selectOrganisation(account.id, group.organisationId);
     const generation = organisationGeneration();
     try {
@@ -183,10 +220,17 @@ export default function SelectCompanyPage() {
       const settled = await api.me();
       if (!isCurrentOrganisationGeneration(generation)) return;
       setUser(settled);
+      if (selectionDropped(only.key, settled)) {
+        store.dropMembership(settled.id, group.organisationId);
+        setOpening(null);
+        return;
+      }
       open(tileDestination(only, after()), group.organisationId);
     } catch (e) {
       if (!isCurrentOrganisationGeneration(generation)) return;
-      store.forgetMembership();
+      // Back to the selection and the account the choice started from.
+      store.restoreMembership(previous);
+      setUser(account);
       showError(e);
       setOpening(null);
     }
@@ -204,7 +248,7 @@ export default function SelectCompanyPage() {
             onClick={() => void choose(tile)}
             disabled={opening !== null}
             busy={opening === tile.key}
-            current={tile.current}
+            current={tile.current && !dropped}
             testId={`membership-tile-${tile.key}`}
             mark={<MembershipMark tile={tile} alt={t("logoAlt", { name: tile.name })} />}
             name={tile.name}
@@ -244,8 +288,14 @@ export default function SelectCompanyPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
 
-        {account && preferenceError === account.id ? (
-          <Button variant="outline" onClick={() => setPreferenceAttempt(n => n + 1)}>{t("deletion.retry")}</Button>
+        {dropped && (
+          <p role="alert" className="mt-6 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="select-company-dropped">
+            {t(empty ? "droppedNoneLeft" : "dropped")}
+          </p>
+        )}
+
+        {account && readError === account.id ? (
+          <Button variant="outline" onClick={() => setReadAttempt(n => n + 1)}>{t("deletion.retry")}</Button>
         ) : !account || preferences?.userId !== account.id ? (
           <p className="mt-8 flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />

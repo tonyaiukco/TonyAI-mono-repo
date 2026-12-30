@@ -1,4 +1,4 @@
-import { lockedCompanyBranch } from '../auth/company-branch';
+import { lockedSelectedBranch } from '../auth/company-branch';
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@tonyai/db';
 import {
@@ -258,9 +258,12 @@ export async function lockAuthorAccess(
     throw new ResourceNotFoundError('subsidiary_not_found');
   }
   if (organisationWide) return;
-  const root = user.membership?.kind === 'company' ? user.membership.subsidiaryId : subsidiaryId;
-  if (user.role === 'super_admin' && root !== subsidiaryId) {
-    const branch = await lockedCompanyBranch(tx, user.organisationId, root);
+  // The person's row stands at the authority root; the record's company must be
+  // in the selected company's branch, which may be narrower than the root's.
+  const company = user.membership?.kind === 'company' ? user.membership : null;
+  const root = company?.authorityRootId ?? subsidiaryId;
+  if (user.role === 'super_admin' && company && (root !== subsidiaryId || company.subsidiaryId !== subsidiaryId)) {
+    const branch = await lockedSelectedBranch(tx, user.organisationId, company);
     if (!branch.includes(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
   } else if (user.role === 'standard_user' && root !== subsidiaryId) {
     throw new ResourceNotFoundError('subsidiary_not_found');

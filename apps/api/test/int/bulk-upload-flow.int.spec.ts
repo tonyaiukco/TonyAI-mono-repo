@@ -1239,6 +1239,197 @@ describe("the upload's membership (security review 11.3, F2)", () => {
   }, 120_000);
 });
 
+/**
+ * LP4-10, change 01: a draft belongs to the authority root — the company of the
+ * uploader's stored assignment — and is worked on under any selected company
+ * that covers it. Tree: S (outside) > T (assigned) > { B > D, C }.
+ */
+describe('a draft under a company below the assigned one (bulk-upload)', () => {
+  let reviewer: RequestUser;
+  const companies: Record<'B' | 'C' | 'D', { id: string; name: string }> = {} as never;
+  beforeEach(async () => {
+    reviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [T] });
+    const add = async (key: 'B' | 'C' | 'D', parentId: string, name: string) => {
+      const { id } = await owner.subsidiary.create({ data: {
+        organisationId: tenant.organisationId, parentId, nodeType: 'child_company', legalName: name, tradingName: name, geographyCode: 'TR',
+      }, select: { id: true } });
+      companies[key] = { id, name };
+    };
+    await add('B', T, 'Example Haulage');
+    await add('C', T, 'Example Quarry');
+    await add('D', companies.B.id, 'Example Haulage North');
+    await declareEntryCategories(owner, { ...tenant, subsidiaryId: companies.B.id, otherSubsidiaryId: companies.C.id }, [2025], ['Mobile Combustion']);
+    await declareEntryCategories(owner, { ...tenant, subsidiaryId: companies.D.id, otherSubsidiaryId: companies.D.id }, [2025], ['Mobile Combustion']);
+  });
+
+  const line = (company: string, plate: string, day: number) => row(company, plate, 'MOTORİN', at(2025, 3, day, 8, 0), '100,00');
+  const call = (membership: string, method: string, path: string, body?: unknown) => http.call(reviewer.id, method, `/bulk-uploads/${path}`, body, membership);
+  const upload = async (membership: string, rows: CardRow[]): Promise<string> =>
+    ok(await http.upload(reviewer.id, '/bulk-uploads', { bytes: await cardWorkbook(rows), name: 'kart.xlsx', type: XLSX }, { category: MC }, membership), 201).id;
+  const OUTSIDE = [409, 'bulk_upload_outside_selected_company'];
+  const told = (answer: Answer) => [answer.status, answer.json?.code];
+  /** Lock March of each company, so a send leaves its rows staged. */
+  const lockMarch = (...ids: string[]) => owner.periodLock.createMany({ data: ids.map((subsidiaryId) =>
+    ({ subsidiaryId, reportingYear: 2025, reportingPeriod: 'monthly', periodValue: 'March', lockedBy: tenant.users.masterkey.id })) });
+  const states = async (id: string) => (await bulkRows(id)).map((r) => [r.subsidiaryId, r.state, r.skipReason]);
+  /** Everything a refused step must leave as it was. */
+  const kept = async (id: string) => ({
+    batch: await owner.importBatch.findUniqueOrThrow({ where: { id }, select: { state: true, status: true, membershipKey: true } }),
+    rows: await states(id), packages: await owner.fuelBatch.count({ where: { importBatchId: id } }),
+    audit: await owner.auditLog.count({ where: { organisationId: tenant.organisationId } }),
+  });
+
+  it('is stored under the root, resumed under every covering company, and refused under a narrower one until a covering one is selected', async () => {
+    const { B, C } = companies;
+    const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line(C.name, '34 ABC 102', 4), line(LOJISTIK, '34 ABC 103', 5)]);
+    const values = ok(await call(T, 'POST', `${id}/values`, { columns: COLUMNS }));
+    expect((await kept(id)).batch.membershipKey).toBe(T);
+    expect(values.entityValues).toContainEqual(expect.objectContaining({ name: LOJISTIK, mark: 'outside_access' }));
+    for (const selected of [B.id, C.id, T]) {
+      expect(ok(await http.call(reviewer.id, 'GET', `/bulk-uploads?${MC_QUERY}`, undefined, selected)).items.map((u: any) => u.id)).toEqual([id]);
+    }
+    const preview = ok(await call(T, 'POST', `${id}/preview`, { columns: COLUMNS }));
+    const send = { columns: COLUMNS, previewToken: preview.previewToken };
+
+    const before = await kept(id);
+    for (const [step, body] of [['values', { columns: COLUMNS }], ['preview', { columns: COLUMNS }], ['send', send]] as const) {
+      expect([step, ...told(await call(B.id, 'POST', `${id}/${step}`, body))]).toEqual([step, ...OUTSIDE]);
+    }
+    expect(await kept(id)).toEqual(before);
+
+    // March locked for C alone: B's package forms, C's rows wait staged; S, outside the root too, is skipped for good.
+    await lockMarch(C.id);
+    expect(ok(await call(T, 'POST', `${id}/send`, send)).formation.formed).toBe(1);
+    expect(await states(id)).toEqual([[B.id, 'packaged', null], [C.id, 'staged', null], [null, 'skipped', 'outside_access']]);
+
+    const staged = await kept(id);
+    expect(told(await call(B.id, 'POST', `${id}/packages`))).toEqual(OUTSIDE);
+    expect(told(await call(B.id, 'POST', `${id}/release`, { subsidiaryId: C.id }))).toEqual(OUTSIDE);
+    expect(await kept(id)).toEqual(staged);
+
+    await owner.periodLock.deleteMany({ where: { subsidiaryId: C.id } });
+    expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
+    expect(await states(id)).toEqual([[B.id, 'packaged', null], [C.id, 'packaged', null], [null, 'skipped', 'outside_access']]);
+
+    // Both packages wait for evidence: each selection is shown its own companies' only, the upload unfinished under both.
+    for (const [selected, shown] of [[T, [B.id, C.id]], [B.id, [B.id]], [C.id, [C.id]]] as const) {
+      const [listed] = ok(await http.call(reviewer.id, 'GET', `/bulk-uploads?${MC_QUERY}`, undefined, selected)).items;
+      const resumed = ok(await call(selected, 'POST', `${id}/packages`));
+      for (const answer of [listed, resumed]) expect(answer.packages.map((p: any) => p.subsidiaryId).sort()).toEqual([...shown].sort());
+      expect([listed.status, resumed.unfinished]).toEqual(['unfinished', true]);
+    }
+    // B's own package submitted: the upload still waits for C's, and says so under B too.
+    const mine = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: id, subsidiaryId: B.id } });
+    ok(await http.upload(reviewer.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([mine.id]) }, B.id), 201);
+    ok(await http.call(reviewer.id, 'POST', `/fuel-batches/${mine.id}/submit`, { varianceReason: 'Verified against the invoice' }, B.id));
+    const after = ok(await call(B.id, 'POST', `${id}/packages`));
+    expect([after.packages.map((p: any) => p.status), after.unfinished]).toEqual([['submitted'], true]);
+  }, 120_000);
+
+  it.each(['the assignment is withdrawn', 'the selected company moves out of the root'] as const)('%s between the preview and the send: nothing is sent, and the upload stays a draft', async (change) => {
+    const { B, D } = companies;
+    const id = await upload(B.id, [line(D.name, '34 ABC 102', 4)]);
+    ok(await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const preview = ok(await call(B.id, 'POST', `${id}/preview`, { columns: COLUMNS }));
+    const before = await kept(id);
+    if (change === 'the assignment is withdrawn') await owner.userSubsidiaryAccess.deleteMany({ where: { userId: reviewer.id, subsidiaryId: T } });
+    else {
+      const elsewhere = await owner.subsidiary.create({ data: { organisationId: tenant.organisationId, parentId: S, legalName: 'Example Sibling', geographyCode: 'TR' }, select: { id: true } });
+      await owner.subsidiary.update({ where: { id: B.id }, data: { parentId: elsewhere.id } });
+    }
+    const sent = await call(B.id, 'POST', `${id}/send`, { columns: COLUMNS, previewToken: preview.previewToken });
+    expect([403, 404], sent.text).toContain(sent.status);
+    expect(await kept(id)).toEqual(before);
+  }, 120_000);
+
+  it('a file of the selected branch is previewed and sent under it, a company outside the root being skipped as before', async () => {
+    const { B, D } = companies;
+    const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line(D.name, '34 ABC 102', 4), line(LOJISTIK, '34 ABC 103', 5)]);
+    ok(await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const preview = ok(await call(B.id, 'POST', `${id}/preview`, { columns: COLUMNS }));
+    const sent = ok(await call(B.id, 'POST', `${id}/send`, { columns: COLUMNS, previewToken: preview.previewToken }));
+    expect(sent.formation.formed).toBe(2);
+    expect(await states(id)).toEqual([[B.id, 'packaged', null], [D.id, 'packaged', null], [null, 'skipped', 'outside_access']]);
+
+    // The packages are B's branch's: opened under B and T, not under the sibling.
+    const pkg = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: id, subsidiaryId: D.id } });
+    for (const [selected, status] of [[B.id, 200], [T, 200], [companies.C.id, 404]] as const) {
+      expect([selected, (await http.call(reviewer.id, 'GET', `/fuel-batches/${pkg.id}`, undefined, selected)).status]).toEqual([selected, status]);
+    }
+  }, 120_000);
+
+  it('a package routed to the assigned company is reviewed and approved from the company below it, not from the sibling', async () => {
+    const { B, C } = companies;
+    vi.stubEnv('REVIEW_ANCESTOR_ROUTING', 'true');
+    try {
+      const author = await addMember(owner, tenant, UserRole.standard_user, { grants: [B.id], categories: [MC] });
+      const sent = await sendFile(author, await cardWorkbook([line(B.name, '34 ABC 101', 3)]));
+      const { id } = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: sent.id } });
+      ok(await http.upload(author.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([id]) }), 201);
+      const submitted = ok(await http.call(author.id, 'POST', `/fuel-batches/${id}/submit`, { varianceReason: 'Verified against the invoice' }));
+      expect(await owner.reviewAssignment.findFirstOrThrow({ where: { fuelBatchId: id, subject: 'package' }, select: { receivingSubsidiaryId: true } })).toEqual({ receivingSubsidiaryId: T });
+      const waiting = async (selected: string) =>
+        ok(await http.call(reviewer.id, 'GET', '/fuel-batches?awaitingMyDecision=true', undefined, selected)).map((b: any) => b.id);
+      expect([await waiting(T), await waiting(B.id), await waiting(C.id)]).toEqual([[id], [id], []]);
+      const decide = (selected: string, step: string) =>
+        http.call(reviewer.id, 'POST', `/fuel-batches/${id}/${step}`, { seenSubmittedAt: submitted.submittedAt }, selected);
+      expect((await decide(C.id, 'approve')).status).toBe(404);
+      expect(ok(await decide(B.id, 'review')).status).toBe('under_review');
+      expect(ok(await decide(B.id, 'approve')).status).toBe('approved');
+      expect([await waiting(T), await waiting(B.id)]).toEqual([[], []]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+
+  it.each([
+    ['leaves the selected company and stays below the root: its rows stay staged for a covering selection', 'C'],
+    ['leaves the root: its rows are skipped for good', 'S'],
+  ] as const)('a company that moves while its package is formed %s', async (_, to) => {
+    const { B, C, D } = companies;
+    const sibling = await owner.subsidiary.create({ data: { organisationId: tenant.organisationId, parentId: S, legalName: 'Example Sibling', geographyCode: 'TR' }, select: { id: true } });
+    await lockMarch(D.id);
+    const id = await upload(B.id, [line(D.name, '34 ABC 102', 4)]);
+    ok(await call(B.id, 'POST', `${id}/values`, { columns: COLUMNS }));
+    const preview = ok(await call(B.id, 'POST', `${id}/preview`, { columns: COLUMNS }));
+    ok(await call(B.id, 'POST', `${id}/send`, { columns: COLUMNS, previewToken: preview.previewToken }));
+    expect(await states(id)).toEqual([[D.id, 'staged', null]]);
+    await owner.periodLock.deleteMany({ where: { subsidiaryId: D.id } });
+
+    // Another session holds D's staged row; formation, past its reading of the register, waits on it while D moves.
+    const holder = connectOwner(1);
+    let pending: Promise<Answer> | undefined;
+    try {
+      const pid = await backendPid(holder);
+      await holder.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM bulk_rows WHERE import_batch_id = ${id}::uuid FOR UPDATE`;
+        pending = call(B.id, 'POST', `${id}/packages`);
+        for (const deadline = Date.now() + 10_000; ;) {
+          const [{ waiting }] = await owner.$queryRaw<{ waiting: number }[]>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+          if (waiting > 0) break;
+          if (Date.now() > deadline) throw new Error('formation never reached the held row');
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        await tx.subsidiary.update({ where: { id: D.id }, data: { parentId: to === 'C' ? C.id : sibling.id } });
+      }, { timeout: 20_000 });
+    } finally {
+      await holder.$disconnect();
+    }
+    const formed = ok(await pending!);
+    expect(formed.formed).toBe(0);
+    expect(await owner.fuelBatch.count({ where: { importBatchId: id } })).toBe(0);
+    if (to === 'C') {
+      expect(formed.refused).toEqual([expect.objectContaining({ subsidiaryId: D.id, code: 'bulk_upload_outside_selected_company' })]);
+      expect(await states(id)).toEqual([[D.id, 'staged', null]]);
+      expect(ok(await call(T, 'POST', `${id}/packages`)).formed).toBe(1);
+      expect(await states(id)).toEqual([[D.id, 'packaged', null]]);
+    } else {
+      expect(await states(id)).toEqual([[D.id, 'skipped', 'outside_access']]);
+    }
+  }, 120_000);
+});
+
 describe('tenant isolation and roles (bulk-upload)', () => {
   it('another organisation’s masterkey, and a colleague who did not upload it, meet an unknown upload everywhere', async () => {
     const sent = await sendFile(entry(), await cardWorkbook([row(LOJISTIK, '34 ABC 101', 'MOTORİN', at(2025, 3, 3, 8, 0), '100,00')]));

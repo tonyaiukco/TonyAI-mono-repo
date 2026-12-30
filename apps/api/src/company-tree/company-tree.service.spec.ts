@@ -60,7 +60,7 @@ const holds = async (service: CompanyTreeService, user: RequestUser) =>
   Object.fromEntries((await service.read(user)).nodes.map((n) => [n.id, n.holdsRecords]));
 
 describe('CompanyTreeService.read — holdsRecords discloses nothing outside the reader\'s records (PR2 review)', () => {
-  const saOfA = makeSuperAdmin({ organisationId: ORG, accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A } as never });
+  const saOfA = makeSuperAdmin({ organisationId: ORG, accessibleSubsidiaryIds: [A], membership: { kind: 'company', subsidiaryId: A, authorityRootId: A } as never });
   const inB: Held[] = [{ subsidiaryId: B, locationId: 'loc-b' }];
 
   it('offers close in place of location retirement and only shows the operator to a masterkey', async () => {

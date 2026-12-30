@@ -1,5 +1,5 @@
 import { lockReviewAuthority } from '../auth/access-admin.service';
-import { lockedCompanyBranch } from '../auth/company-branch';
+import { lockedSelectedBranch } from '../auth/company-branch';
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma, type ReviewAssignment } from '@tonyai/db';
 import {
@@ -295,8 +295,8 @@ export type DecisionKind = 'review' | 'reject' | 'approve';
  * The approver check of a decision, inside `withLockedRecord` AFTER the
  * re-gate (so a stale submission answers `record_changed` first): re-reads,
  * in the decision's own transaction, the decider's role (its organisation-wide
- * role, or the role of its company row in the record's company under the
- * request's company membership), its disabled state, the author's role in the
+ * role, or the role of its company row at the authority root of the request's
+ * company membership), its disabled state, the author's role in the
  * record's company, and whether the company has an active super_admin — so a
  * role or row changed since the request was authenticated cannot be used.
  * Refusals, in order:
@@ -362,13 +362,16 @@ async function checkRecordApprover(
     : new Map<string, CurrentAssignment>();
   const assignment = record.id ? routed.get(record.id) : undefined;
   const receiver = assignment?.receivingSubsidiaryId ?? record.subsidiaryId;
-  const selected = user.membership?.kind === 'company' ? user.membership.subsidiaryId : record.subsidiaryId;
+  // The decider's authority is its row at the authority root; what it may
+  // decide on is the selected company's branch.
+  const company = user.membership?.kind === 'company' ? user.membership : null;
+  const root = company?.authorityRootId ?? record.subsidiaryId;
   const [decider, authors, superAdmins] = await Promise.all([
     tx.profile.findUnique({
       where: { id: user.id },
       select: {
         disabledAt: true,
-        subsidiaryAccess: { where: { subsidiaryId: selected, kind: 'assigned' }, select: { role: true } },
+        subsidiaryAccess: { where: { subsidiaryId: root, kind: 'assigned' }, select: { role: true } },
         // phase3-round2-foundation: the decider's membership of the organisation
         // the request acts in — its role there, never the profile's.
         organisationMemberships: { where: { organisationId: user.organisationId ?? undefined }, select: { role: true, removedAt: true, acceptedAt: true, organisation: { select: { offboardedAt: true } } } },
@@ -386,7 +389,7 @@ async function checkRecordApprover(
   } else {
     // Under the central reporter membership a person decides nothing, whatever
     // role the grant names (design D3); under a company membership, with the
-    // role of its row in the record's company, which must still exist.
+    // role of its row at the authority root, which must still exist.
     if (user.membership?.kind === 'central_reporter') {
       throw new ForbiddenException('Only a masterkey or a super_admin may decide records');
     }
@@ -415,11 +418,11 @@ async function checkRecordApprover(
       });
   if (deciderRole === 'super_admin') {
     if (!user.accessibleSubsidiaryIds.includes(record.subsidiaryId)) throw new ResourceNotFoundError('record_not_found');
-    if (selected !== record.subsidiaryId && (!user.organisationId ||
-      !(await lockedCompanyBranch(tx, user.organisationId, selected)).includes(record.subsidiaryId))) {
+    if (company && (root !== record.subsidiaryId || company.subsidiaryId !== record.subsidiaryId) && (!user.organisationId ||
+      !(await lockedSelectedBranch(tx, user.organisationId, company)).includes(record.subsidiaryId))) {
       throw new ResourceNotFoundError('record_not_found');
     }
-    if (receiver !== selected) throw new NotRecordApproverError(approver);
+    if (receiver !== root) throw new NotRecordApproverError(approver);
   }
   if (!mayDecideRecord({ id: user.id, role: deciderRole }, record, approver)) {
     throw new NotRecordApproverError(approver);
@@ -485,8 +488,10 @@ export async function awaitingDecisionWhere(
     legacy = { ...pending, OR: toMasterkeys };
   } else {
     // A super_admin: the records of its companies routed to their super_admin.
-    const selected = user.membership?.kind === 'company' ? [user.membership.subsidiaryId] : user.accessibleSubsidiaryIds;
-    const mine = selected.filter((id) => staffed.includes(id));
+    // Such a record waits on its own company's reviewer, so under a company
+    // selected below the authority root none is the caller's.
+    const reviewed = user.membership?.kind === 'company' ? [user.membership.authorityRootId] : user.accessibleSubsidiaryIds;
+    const mine = reviewed.filter((id) => staffed.includes(id) && user.accessibleSubsidiaryIds.includes(id));
     legacy = { ...pending, AND: [{ subsidiaryId: { in: mine } }, { NOT: { OR: toMasterkeys } }] };
   }
   // PR2 (item 27, task 4.2): every pending item of the organisation whose
@@ -509,7 +514,7 @@ export async function awaitingDecisionWhere(
     const approver = routedApprover(r.queue, staffedBesidesAuthor(superAdminsByCompany.get(receiver), r.createdBy));
     if (user.role === 'masterkey') return approver === 'masterkey';
     // A super_admin of the company, who is not its author (never a self-decision).
-    return approver === 'super_admin' && (user.membership?.kind !== 'company' || user.membership.subsidiaryId === receiver) && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
+    return approver === 'super_admin' && (user.membership?.kind !== 'company' || user.membership.authorityRootId === receiver) && scope.has(r.subsidiaryId) && r.createdBy !== user.id;
   }).map((r) => r.id);
   const assigned = routed.map((r) => r.id);
   if (!assigned.length) return legacy;

@@ -6,6 +6,8 @@
   "current": "Current",
   "logoAlt": "{name} logo",
   "opening": "Opening…",
+  "droppedNoneLeft": "You no longer have access to the company you chose.",
+  "dropped": "You no longer have access to the company you chose. The list below is up to date; choose another company.",
   "currentOrganisation": "Current organisation",
   "openOrganisation": "Open this organisation",
   "empty": {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { isWizardPath, retriesOnAuthEvent } from "@/lib/onboarding-view";
 import { automaticMembership, setupOrCompanyRedirect } from "@/lib/select-company-view";
-import { membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
+import { membershipDroppedFor, membershipKeyFor, useAuthStore, useReportingContextStore } from "@/lib/store";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { useSignOut } from "@/lib/use-sign-out";
 import type { AuthUser } from "@/lib/types";
@@ -131,14 +131,16 @@ export function OnboardingGate({ path, children }: { path: string; children: Rea
   // phase3-round2 (task 3.1): the tab's own choice decides whether a masterkey
   // with one company still meets the picker (it offers "Add company").
   const storedKey = useReportingContextStore((s) => membershipKeyFor(s.membership, user?.id));
+  // The selected company left the person's access: the picker, never another company.
+  const dropped = useReportingContextStore((s) => membershipDroppedFor(s.membership, user?.id));
   const pending = user?.pendingNotices;
   const staffPage = path === "/staff/organisations";
-  const target = pending?.length || staffPage ? null : setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey);
+  const target = pending?.length || staffPage ? null : setupOrCompanyRedirect(user, path, finishedInThisTab, storedKey, dropped);
   useEffect(() => {
     if (target) router.replace(target);
   }, [target, router]);
 
-  const onlyKey = staffPage ? null : automaticMembership(user, storedKey, path);
+  const onlyKey = staffPage ? null : automaticMembership(user, storedKey, path, dropped);
   // The membership is selected inside the organisation `/me` was read in, so
   // a person in several organisations keeps naming it.
   const organisationId = user?.selectedOrganisationId ?? undefined;

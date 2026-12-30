@@ -332,6 +332,7 @@ const THROWERS: Record<DomainErrorCode, () => HttpException> = {
   bulk_pricing_unavailable: () => bulkErrors.pricingUnavailable(),
   bulk_preview_required: () => bulkErrors.previewRequired(),
   bulk_upload_other_membership: () => bulkErrors.otherMembership(),
+  bulk_upload_outside_selected_company: () => bulkErrors.outsideSelectedCompany(),
   bulk_columns_invalid: () => bulkErrors.columnsInvalid(),
   bulk_values_unanswered: () => bulkErrors.valuesUnanswered(3),
   bulk_mapping_not_found: () => new BulkMappingNotFoundError(),

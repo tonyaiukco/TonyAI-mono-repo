@@ -84,7 +84,35 @@ describe('GET /me with a selection the API no longer recognises', () => {
     await expect(api.me()).resolves.toMatchObject({ id: 'user-a' });
     expect(sent(0)[MEMBERSHIP_HEADER]).toBe('company-gone');
     expect(sent(1)[MEMBERSHIP_HEADER]).toBeUndefined();
-    expect(store().membership).toBeNull();
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, dropped: true });
+    // A request naming none is then refused; what was dropped is still to be said.
+    fetchMock.mockImplementation(async () => answer({ statusCode: 409, code: 'company_selection_required', message: 'Select a company.' }, 409));
+    await expect(api.listSubsidiaries()).rejects.toMatchObject({ status: 409 });
+    expect(store().membership?.dropped).toBe(true);
+  });
+
+  it('inside a named organisation, drops the company and keeps the organisation, whose companies are read', async () => {
+    store().selectMembership('user-a', 'company-gone', 'org-b');
+    fetchMock
+      .mockResolvedValueOnce(answer({ statusCode: 404, code: 'subsidiary_not_found', message: 'Not found' }, 404))
+      .mockResolvedValueOnce(answer({ id: 'user-a', selectedMembership: null }));
+    await api.me();
+    expect(sent(1)).toMatchObject({ [ORGANISATION_HEADER]: 'org-b' });
+    expect(sent(1)[MEMBERSHIP_HEADER]).toBeUndefined();
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, organisationId: 'org-b', dropped: true });
+  });
+
+  it('a refusal that arrives after another choice drops nothing of it', async () => {
+    store().selectMembership('user-a', 'company-gone', 'org-b');
+    fetchMock
+      .mockImplementationOnce(async () => {
+        store().selectMembership('user-a', 'company-next', 'org-b');
+        return answer({ statusCode: 404, code: 'subsidiary_not_found', message: 'Not found' }, 404);
+      })
+      .mockResolvedValueOnce(answer({ id: 'user-a', selectedMembership: 'company-next' }));
+    await expect(api.me()).resolves.toMatchObject({ selectedMembership: 'company-next' });
+    expect(sent(1)[MEMBERSHIP_HEADER]).toBe('company-next');
+    expect(store().membership).toEqual({ userId: 'user-a', key: 'company-next', organisationId: 'org-b' });
   });
 
   it('any other failure, or a 404 with no selection sent, is the caller\'s', async () => {

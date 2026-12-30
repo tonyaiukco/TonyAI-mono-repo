@@ -1985,7 +1985,7 @@ describe('a company role with no company row holds no power (owner review of pha
 
   it.each([
     ['no membership (as the guard admitted it before the fix)', { membership: null }],
-    ['the company membership it held (withdrawn since)', { membership: { kind: 'company' as const, subsidiaryId: A } }],
+    ['the company membership it held (withdrawn since)', { membership: { kind: 'company' as const, subsidiaryId: A, authorityRootId: A } }],
   ])('under %s: a standard-user invitation is refused, nothing written', async (_label, over) => {
     const w = world(people());
     const before = snapshot(w);

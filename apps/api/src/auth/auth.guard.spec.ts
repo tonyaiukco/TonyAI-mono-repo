@@ -133,7 +133,7 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     const { context, request } = makeContext(undefined, ORG_B.toUpperCase());
     await guard.canActivate(context);
     expect(request.user).toMatchObject({
-      organisationId: ORG_B, role: 'standard_user', accessibleSubsidiaryIds: [B], membership: { kind: 'company', subsidiaryId: B },
+      organisationId: ORG_B, role: 'standard_user', accessibleSubsidiaryIds: [B], membership: { kind: 'company', subsidiaryId: B, authorityRootId: B },
     });
   });
 
@@ -151,7 +151,7 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     const user = await run();
     expect(user).toMatchObject({
       role: 'standard_user', accessibleSubsidiaryIds: [A], categoryGrants: { [A]: ['Electricity', 'Natural Gas'] },
-      grantKinds: { [A]: 'assigned' }, membership: { kind: 'company', subsidiaryId: A }, closedCategories: {},
+      grantKinds: { [A]: 'assigned' }, membership: { kind: 'company', subsidiaryId: A, authorityRootId: A }, closedCategories: {},
     });
   });
 
@@ -172,6 +172,59 @@ describe('SupabaseAuthGuard — the selected membership (phase3 design D3)', () 
     expect((await run(B)).accessibleSubsidiaryIds).toEqual([B]);
     expect(await run(leaf)).toMatchObject({ accessibleSubsidiaryIds: [leaf], role: 'standard_user' });
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
+  });
+
+  describe('a company below a super-admin assignment (LP4-10, change 01)', () => {
+    const C = '11111111-1111-4111-8111-11111111111c';
+    const D = '11111111-1111-4111-8111-11111111111d';
+    const CLOSED = '11111111-1111-4111-8111-11111111111e';
+    const branches: Record<string, string[]> = { [A]: [A, B, C, D, CLOSED], [B]: [B, D] };
+    beforeEach(() => {
+      prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: A, role: 'super_admin' }]));
+      organisation([A, B, C, D, CLOSED], [
+        { id: A, parentId: null }, { id: B, parentId: A }, { id: C, parentId: A }, { id: D, parentId: B },
+        { id: CLOSED, parentId: A, nodeType: 'sector_group' },
+      ]);
+      prisma.$queryRaw.mockImplementation(async (_query, _org, root) => (branches[root] ?? [root]).map(id => ({ id })));
+    });
+
+    it('selected, it narrows the scope to its own branch and names the assignment above as the authority root', async () => {
+      expect(await run(B)).toMatchObject({
+        role: 'super_admin', accessibleSubsidiaryIds: [B, D], categoryGrants: {}, closedCategories: {},
+        membership: { kind: 'company', subsidiaryId: B, authorityRootId: A },
+      });
+      expect(await run(A)).toMatchObject({ accessibleSubsidiaryIds: branches[A], membership: { subsidiaryId: A, authorityRootId: A } });
+    });
+
+    it('none named: the one assignment, whatever is below it', async () => {
+      expect(await run()).toMatchObject({ membership: { kind: 'company', subsidiaryId: A, authorityRootId: A } });
+    });
+
+    it('a sector group below it, a company outside it and a foreign id all answer as an unknown company', async () => {
+      for (const id of [CLOSED, FOREIGN, 'not-a-company']) {
+        await expect(run(id)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+      }
+      // Assigned to B alone, A and the sibling C are outside.
+      prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [{ subsidiaryId: B, role: 'super_admin' }]));
+      for (const id of [A, C]) await expect(run(id)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+    });
+
+    it('a standard role or a central reporter grant above reaches nothing below', async () => {
+      for (const row of [{ subsidiaryId: A, role: 'standard_user' }, { subsidiaryId: A, role: 'super_admin', kind: 'central_reporter' }]) {
+        prisma.profile.findUnique.mockResolvedValue(profileOf('standard_user', [row]));
+        await expect(run(B)).rejects.toMatchObject({ response: { code: 'subsidiary_not_found' } });
+      }
+    });
+
+    it('the explicit role at a company wins over the assignment above it', async () => {
+      prisma.profile.findUnique.mockResolvedValue(profileOf('super_admin', [
+        { subsidiaryId: A, role: 'super_admin' }, { subsidiaryId: B, role: 'standard_user', categories: ['Electricity'] },
+      ]));
+      expect(await run(B)).toMatchObject({
+        role: 'standard_user', accessibleSubsidiaryIds: [B], categoryGrants: { [B]: ['Electricity'] }, membership: { subsidiaryId: B, authorityRootId: B },
+      });
+      expect(await run(D)).toMatchObject({ role: 'super_admin', membership: { subsidiaryId: D, authorityRootId: A } });
+    });
   });
 
   it('refuses a withdrawn selected root before reading descendants', async () => {

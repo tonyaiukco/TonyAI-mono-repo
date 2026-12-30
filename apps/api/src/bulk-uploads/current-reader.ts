@@ -1,8 +1,10 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, HttpException } from '@nestjs/common';
 import type { RequestUser } from '../auth/auth.types';
 import { membershipKey, membershipProfile, readAccess } from '../auth/auth.guard';
 import { standingMembership } from '../auth/organisation-membership';
 import type { PrismaService } from '../prisma/prisma.service';
+
+export type ReaderClient = Pick<PrismaService, 'profile' | 'subsidiary' | 'userSubsidiaryAccess' | 'organisationMembership' | '$queryRaw'>;
 
 /**
  * The caller re-read after a long step (a file read, an apply, a formation):
@@ -12,7 +14,7 @@ import type { PrismaService } from '../prisma/prisma.service';
  * WP9 PR B).
  */
 export async function currentReader(
-  prisma: Pick<PrismaService, 'profile' | 'subsidiary' | 'userSubsidiaryAccess' | 'organisationMembership' | '$queryRaw'>,
+  prisma: ReaderClient,
   user: RequestUser,
 ): Promise<RequestUser> {
   // phase3-round2-foundation: the membership of the organisation the request
@@ -25,9 +27,33 @@ export async function currentReader(
   let access: Awaited<ReturnType<typeof readAccess>>;
   try {
     access = await readAccess(prisma, membershipProfile(profile, membership), membershipKey(user.membership), { allowUnselected: true });
-  } catch {
-    throw new ForbiddenException();
+  } catch (error) {
+    // A refusal only: a failed query is not a lost assignment, and read as one
+    // it would skip rows for good (`rootCompanies`).
+    if (error instanceof HttpException) throw new ForbiddenException();
+    throw error;
   }
   if (access.role !== user.role) throw new ForbiddenException();
+  // The same company under another assignment is another membership.
+  if (user.membership?.kind === 'company' && access.membership?.kind === 'company'
+    && access.membership.authorityRootId !== user.membership.authorityRootId) throw new ForbiddenException();
   return { ...user, ...access };
+}
+
+/**
+ * The companies the caller's authority root reaches now, when the caller works
+ * in a company selected below it: none when the assignment no longer stands.
+ * Null when the caller works at the root itself, or under another kind of
+ * membership — nothing is then wider than the caller's own scope.
+ */
+export async function rootCompanies(prisma: ReaderClient, user: RequestUser): Promise<ReadonlySet<string> | null> {
+  const membership = user.membership;
+  if (membership?.kind !== 'company' || membership.authorityRootId === membership.subsidiaryId) return null;
+  try {
+    const atRoot = await currentReader(prisma, { ...user, membership: { ...membership, subsidiaryId: membership.authorityRootId } });
+    return new Set(atRoot.accessibleSubsidiaryIds);
+  } catch (error) {
+    if (error instanceof ForbiddenException) return new Set();
+    throw error;
+  }
 }

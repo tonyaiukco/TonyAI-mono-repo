@@ -4,13 +4,13 @@ import {
   CENTRAL_REPORTER_MEMBERSHIP,
   DEFAULT_LOCALE,
   can,
-  holdsRecords,
   isLocale,
   type AuthUser,
   type MembershipDTO,
   type UserRole,
 } from '@tonyai/shared-types';
 import { membershipKey } from './auth.guard';
+import { AUTHORITY_NODE_SELECT, offeredCompanies } from './company-authority';
 import { NoticeBootstrap, AllowUnselected } from './public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser } from './current-user.decorator';
@@ -42,7 +42,7 @@ export class AuthController {
     });
     const current = contexts.find((c) => c.organisationId === user.organisationId);
     const selectedAccess = user.role === 'super_admin' && user.membership?.kind === 'company'
-      ? [user.membership.subsidiaryId] : user.accessibleSubsidiaryIds;
+      ? [user.membership.authorityRootId] : user.accessibleSubsidiaryIds;
     const pendingNotices = (await currentNotices(this.prisma, user.id)).filter(n => n.pending);
     return {
       ...(pendingNotices.length ? { pendingNotices } : {}),
@@ -54,7 +54,8 @@ export class AuthController {
       accessibleSubsidiaryIds: user.accessibleSubsidiaryIds,
       // The caller's own rows under the selected membership (Data Entry
       // filters its category picker by them): a standard user's with their
-      // open categories, a super_admin's with none; the organisation-wide
+      // open categories, a super_admin's with none — under an inherited
+      // company the assignment above that gives it; the organisation-wide
       // roles hold none.
       access: can(user.role, 'scope.granted')
         ? selectedAccess.map((subsidiaryId) => ({
@@ -65,6 +66,7 @@ export class AuthController {
         : [],
       memberships: profile && current ? await this.memberships(user, current.role) : [],
       selectedMembership: membershipKey(user.membership) ?? null,
+      selectedAuthorityRoot: user.membership?.kind === 'company' ? user.membership.authorityRootId : null,
       closedCategories: Object.entries(user.closedCategories ?? {}).map(([subsidiaryId, categories]) => ({ subsidiaryId, categories: [...categories] })),
       // The column's CHECK admits only supported locales; a row from before it
       // (or a missing profile) reads as the default rather than as a string
@@ -89,9 +91,10 @@ export class AuthController {
   /**
    * Every membership the caller may select (phase3 design D4): one per company
    * of the organisation that holds records for a masterkey or an auditor (the
-   * root first), one per company role, and one central reporter membership for
-   * a grant. Read from the stored rows, not the request's narrowed scope, so
-   * the picker lists them all whatever is selected.
+   * root first), one per company role, one per company below a super-admin
+   * assignment (`offeredCompanies`), and one central reporter membership for
+   * a grant. Read from the stored rows and the current tree, not the request's
+   * narrowed scope, so the picker lists them all whatever is selected.
    *
    * A retired company is offered for selection no more (phase3-round2 PR2,
    * "future selection and entry omit retired nodes"): its tile goes, and the
@@ -103,34 +106,32 @@ export class AuthController {
    */
   private async memberships(user: RequestUser, accountRole: UserRole): Promise<MembershipDTO[]> {
     if (!user.organisationId) return [];
-    const company = (node: { id: string; tradingName: string | null; legalName: string; logo: { subsidiaryId: string } | null }, role: UserRole, root: boolean): MembershipDTO => ({
+    const nodes = await this.prisma.subsidiary.findMany({
+      where: { organisationId: user.organisationId },
+      select: { ...AUTHORITY_NODE_SELECT, tradingName: true, legalName: true, logo: { select: { subsidiaryId: true } } },
+      orderBy: { legalName: 'asc' },
+    });
+    const organisationWide = can(accountRole, 'scope.organisation');
+    const rows = organisationWide ? [] : await this.prisma.userSubsidiaryAccess.findMany({
+      where: { userId: user.id, organisationId: user.organisationId },
+      select: { subsidiaryId: true, kind: true, role: true },
+      orderBy: { subsidiaryId: 'asc' },
+    });
+    const out = offeredCompanies(nodes, accountRole, rows).map(({ node, role, authorityRootId }): MembershipDTO => ({
       key: node.id,
       kind: 'company',
       subsidiaryId: node.id,
       shortName: node.tradingName?.trim() || node.legalName,
       hasLogo: node.logo !== null,
       role,
-      root,
-    });
-    const select = { id: true, tradingName: true, legalName: true, parentId: true, nodeType: true, control: true, retiredAt: true, logo: { select: { subsidiaryId: true } } } as const;
-    if (can(accountRole, 'scope.organisation')) {
-      const nodes = await this.prisma.subsidiary.findMany({ where: { organisationId: user.organisationId }, select, orderBy: { legalName: 'asc' } });
-      return nodes
-        // The root is never retired (company-tree's retire refuses the holding).
-        .filter((n) => n.retiredAt === null && (n.parentId === null || holdsRecords(n)))
-        .sort((a, b) => Number(b.parentId === null) - Number(a.parentId === null))
-        .map((n) => company(n, accountRole, n.parentId === null));
-    }
-    const rows = await this.prisma.userSubsidiaryAccess.findMany({
-      where: { userId: user.id, organisationId: user.organisationId, subsidiary: { organisationId: user.organisationId } },
-      select: { kind: true, role: true, subsidiary: { select } },
-      orderBy: { subsidiary: { legalName: 'asc' } },
-    });
-    const active = rows.filter((r) => r.subsidiary.retiredAt === null);
-    const out = active.filter((r) => r.kind !== 'central_reporter').map((r) => company(r.subsidiary, r.role, false));
-    const grant = active.find((r) => r.kind === 'central_reporter');
+      root: organisationWide && node.parentId === null,
+      authorityRootId,
+    }));
+    if (organisationWide) return out.sort((a, b) => Number(b.root) - Number(a.root));
+    const active = new Set(nodes.filter((n) => n.retiredAt === null).map((n) => n.id));
+    const grant = rows.find((r) => r.kind === 'central_reporter' && active.has(r.subsidiaryId));
     if (grant) {
-      out.push({ key: CENTRAL_REPORTER_MEMBERSHIP, kind: 'central_reporter', subsidiaryId: null, shortName: null, hasLogo: false, role: grant.role, root: false });
+      out.push({ key: CENTRAL_REPORTER_MEMBERSHIP, kind: 'central_reporter', subsidiaryId: null, shortName: null, hasLogo: false, role: grant.role, root: false, authorityRootId: null });
     }
     return out;
   }

@@ -375,7 +375,9 @@ let leavingForPicker = false;
  * selection is dropped.
  */
 function toCompanyPicker(): void {
-  useReportingContextStore.getState().forgetMembership();
+  const { membership, forgetMembership } = useReportingContextStore.getState();
+  // A dropped company names nothing already, and the picker still has to say so.
+  if (!membership?.dropped) forgetMembership();
   if (leavingForPicker || typeof window === "undefined") return;
   if (isSelectCompanyPath(window.location.pathname)) return;
   leavingForPicker = true;
@@ -687,16 +689,24 @@ export const api = {
   /**
    * `GET /me`. A selection the API no longer recognises (the role in that
    * company was withdrawn) is answered 404 `subsidiary_not_found`: it is
-   * dropped and the account read again with none, so the picker is offered.
+   * dropped and the account read again with none, so the picker is offered and
+   * says so (`dropMembership`).
    */
   me: async (): Promise<AuthUser> => {
+    const asked = useReportingContextStore.getState().membership;
     try {
       return await apiFetch<AuthUser>("/me");
     } catch (error) {
       const store = useReportingContextStore.getState();
       const stale = error instanceof ApiError && (error.code === "subsidiary_not_found" || error.code === "organisation_not_found");
       if (!stale || !store.membership) throw error;
-      store.forgetMembership();
+      // Another choice was made while this was read: the refusal is not of it.
+      if (store.membership !== asked) return apiFetch<AuthUser>("/me");
+      // A company that is gone leaves the person in its organisation, whose
+      // current companies are then listed.
+      const { userId, organisationId } = store.membership;
+      if (error.code === "subsidiary_not_found") store.dropMembership(userId, organisationId);
+      else store.forgetMembership();
       return apiFetch<AuthUser>("/me");
     }
   },

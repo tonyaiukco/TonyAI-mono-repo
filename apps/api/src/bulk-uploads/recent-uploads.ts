@@ -19,7 +19,7 @@ import {
   type KeysetSort,
   type KeyValue,
 } from '../common/keyset-cursor';
-import { ownUploadsUnderMembership } from './upload-membership';
+import { ownUploadsUnderMembership, showsPackageOf } from './upload-membership';
 
 /** How many uploads "Son yüklemeler" lists, newest first, beside the caller's open ones. */
 export const RECENT_UPLOADS_LIMIT = BULK_RECENT_UPLOADS_LIMIT;
@@ -173,7 +173,7 @@ async function toRecentUploads(db: Reader, user: RequestUser, category: string, 
     mine: u.uploadedBy === user.id,
     status: u.state === 'draft' ? 'draft' : u.status === 'completed' ? 'completed' : 'unfinished',
     stagedRows: stagedBy.get(u.id) ?? 0,
-    packages: u.fuelBatches.map((b) => ({
+    packages: u.fuelBatches.filter((b) => showsPackageOf(user, b.subsidiaryId)).map((b) => ({
       fuelBatchId: b.id,
       subsidiaryId: b.subsidiaryId,
       locationId: b.locationId,

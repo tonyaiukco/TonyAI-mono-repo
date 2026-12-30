@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException } from '@nestjs/common';
 import { AccountDisabledError } from '../auth/access-errors';
 import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
@@ -526,7 +526,7 @@ describe('assertRecordApprover — the decision\'s own re-read and its refusals,
       const db = dbOf(org([{ id: 'u-rep-sa', role: 'standard_user', rows: [{ subsidiaryId: 'sub-a', kind: 'central_reporter', role: 'super_admin' }] }]));
       const refusal = await assertRecordApprover(
         asTx(db),
-        sa({ id: 'u-rep-sa', membership: { kind: 'company', subsidiaryId: 'sub-a' } }),
+        sa({ id: 'u-rep-sa', membership: { kind: 'company', subsidiaryId: 'sub-a', authorityRootId: 'sub-a' } }),
         { createdBy: STD, subsidiaryId: 'sub-a' },
         'approve',
       ).catch((e) => e);
@@ -776,7 +776,7 @@ describe('the approver follows the author\'s role in the record\'s company (phas
     const saWhere = (await awaitingDecisionWhere(asTx(db), sa()))!;
     expect(records.filter((r) => matches(r, saWhere)).map((r) => r.id)).toEqual(['dual-a', 'std-a']);
     // The person, under their B membership, sees nothing of A — and not their own record of B.
-    const dualWhere = (await awaitingDecisionWhere(asTx(db), sa({ id: DUAL, accessibleSubsidiaryIds: ['sub-b'], membership: { kind: 'company', subsidiaryId: 'sub-b' } })))!;
+    const dualWhere = (await awaitingDecisionWhere(asTx(db), sa({ id: DUAL, accessibleSubsidiaryIds: ['sub-b'], membership: { kind: 'company', subsidiaryId: 'sub-b', authorityRootId: 'sub-b' } })))!;
     expect(records.filter((r) => matches(r, dualWhere)).map((r) => r.id)).toEqual([]);
   });
 
@@ -889,7 +889,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
 
     it('their own approval under A\'s company membership is self_approval_forbidden (and a review self_review_forbidden)', async () => {
       const db = dbOf(selfOrg());
-      const self = sa({ id: REP, membership: { kind: 'company', subsidiaryId: 'sub-a' } });
+      const self = sa({ id: REP, membership: { kind: 'company', subsidiaryId: 'sub-a', authorityRootId: 'sub-a' } });
       const record = { createdBy: REP, subsidiaryId: 'sub-a' };
       await expect(assertRecordApprover(asTx(db), self, record, 'approve')).rejects.toBeInstanceOf(SelfApprovalRefusedError);
       await expect(assertRecordApprover(asTx(db), self, record, 'review')).rejects.toBeInstanceOf(SelfReviewRefusedError);
@@ -917,7 +917,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
     for (const kind of ['review', 'reject', 'approve'] as const) {
       const refusal = await assertRecordApprover(
         asTx(db),
-        sa({ id: SAT, accessibleSubsidiaryIds: ['sub-t'], membership: { kind: 'company', subsidiaryId: 'sub-t' } }),
+        sa({ id: SAT, accessibleSubsidiaryIds: ['sub-t'], membership: { kind: 'company', subsidiaryId: 'sub-t', authorityRootId: 'sub-t' } }),
         { createdBy: REP, subsidiaryId: 'sub-a' },
         kind,
       ).catch((e) => e);
@@ -968,7 +968,7 @@ describe('the membership decides, never the profile (phase3-round2-foundation)',
     await expect(assertRecordApprover(asTx(removed), mk(), { createdBy: STD, subsidiaryId: 'sub-c' }, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
     // Profile masterkey, member of org-1 only as sub-a's super_admin: decides as that super_admin, not as a masterkey.
     const guest = dbOf(org([{ id: 'u-guest-mk', role: 'masterkey', memberRole: 'super_admin', rows: [{ subsidiaryId: 'sub-c', role: 'super_admin' }] }]));
-    const refusal = await assertRecordApprover(asTx(guest), mk({ id: 'u-guest-mk', membership: { kind: 'company', subsidiaryId: 'sub-c' } }), { createdBy: MK2, subsidiaryId: 'sub-c' }, 'approve')
+    const refusal = await assertRecordApprover(asTx(guest), mk({ id: 'u-guest-mk', membership: { kind: 'company', subsidiaryId: 'sub-c', authorityRootId: 'sub-c' } }), { createdBy: MK2, subsidiaryId: 'sub-c' }, 'approve')
       .catch((e: unknown) => e);
     expect(refusal).toBeInstanceOf(NotRecordApproverError);
   });
@@ -1088,7 +1088,7 @@ describe('the stored route of the current attempt decides (PR2, task 4.2)', () =
     await expect(assertRecordApprover(asTx(dbOf(accounts)), mk(), { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' }, 'approve')).resolves.toBe('masterkey');
     const db = dbOf(accounts, { assignments: [assignment()] });
     const record = { createdBy: STD, subsidiaryId: 'sub-a', id: 'r1', submissionCount: 2, status: 'submitted' };
-    await expect(assertRecordApprover(asTx(db), sa({ membership: { kind: 'company', subsidiaryId: 'sub-a' } }), record, 'approve')).resolves.toBe('super_admin');
+    await expect(assertRecordApprover(asTx(db), sa({ membership: { kind: 'company', subsidiaryId: 'sub-a', authorityRootId: 'sub-a' } }), record, 'approve')).resolves.toBe('super_admin');
     await expect(assertRecordApprover(asTx(db), mk(), record, 'approve')).rejects.toBeInstanceOf(NotRecordApproverError);
   });
   describe("item 27: the author promoted to the company's ONLY active super_admin", () => {
@@ -1139,5 +1139,95 @@ describe('the stored route of the current attempt decides (PR2, task 4.2)', () =
       expect(staffedBesidesAuthor(new Set([STD, SA]), STD)).toBe(true);
       expect(staffedBesidesAuthor(new Set([SA]), null)).toBe(true);
     });
+  });
+});
+
+describe('deciding from a company below the assigned one (LP4-10, change 01)', () => {
+  // SA is assigned to 'sub-a'; 'sub-b' and 'sub-c' are below it, 'sub-d' below 'sub-b'.
+  let tree: Record<string, string[]>;
+  beforeEach(() => { tree = { 'sub-a': ['sub-a', 'sub-b', 'sub-c', 'sub-d'], 'sub-b': ['sub-b', 'sub-d'], 'sub-c': ['sub-c'] }; });
+  const routed = (id: string, subsidiaryId: string, receiver: string | null, createdBy = STD) =>
+    ({ id, subsidiaryId, createdBy, queue: 'company_super_admins', receiver });
+  const dbWith = (accounts: Account[], items: ReturnType<typeof routed>[]) => {
+    const db = dbOf(accounts, {
+      routed: items,
+      assignments: items.map((i) => ({
+        id: `as-${i.id}`, organisationId: 'org-1', subsidiaryId: i.subsidiaryId, subject: 'record', activityRecordId: i.id, fuelBatchId: null,
+        packageAssignmentId: null, submissionCount: 1, submittedAt: new Date(), submittedBy: i.createdBy, queue: i.queue,
+        reason: 'company_super_admin', receivingSubsidiaryId: i.receiver,
+      })),
+    });
+    const real = db.$queryRaw.getMockImplementation()!;
+    db.$queryRaw.mockImplementation((async (sql: TemplateStringsArray, ...values: string[]) =>
+      (sql.join('').includes('company_branch') ? (tree[values[1]!] ?? []).map((id) => ({ id })) : real(sql))) as never);
+    return db;
+  };
+  const accounts: Account[] = [
+    { id: MK, role: 'masterkey' }, { id: SA, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'standard_user', grants: ['sub-b'] },
+  ];
+  const under = (subsidiaryId: string, authorityRootId = 'sub-a') =>
+    sa({ accessibleSubsidiaryIds: tree[subsidiaryId], membership: { kind: 'company', subsidiaryId, authorityRootId } });
+  const itemOf = (r: ReturnType<typeof routed>) => ({ id: r.id, createdBy: r.createdBy, subsidiaryId: r.subsidiaryId, submissionCount: 1, status: 'submitted' });
+  const decide = (db: ReturnType<typeof dbOf>, user: RequestUser, r: ReturnType<typeof routed>, kind: 'review' | 'reject' | 'approve' = 'approve') =>
+    assertRecordApprover(asTx(db), user, itemOf(r), kind).then(() => 'decides', (e: unknown) => errorCodeOf(e) ?? (e as { getStatus(): number }).getStatus());
+  const queueOf = async (db: ReturnType<typeof dbOf>, user: RequestUser, items: ReturnType<typeof routed>[]) => {
+    const where = (await awaitingDecisionWhere(asTx(db), user))!;
+    return items.filter((r) => matches({ id: r.id, status: 'submitted', subsidiaryId: r.subsidiaryId, createdBy: r.createdBy }, where)).map((r) => r.id);
+  };
+
+  it('a record routed to the assigned company is decided there and in the owning company below it, never from a sibling', async () => {
+    const items = [routed('of-b', 'sub-b', 'sub-a'), routed('of-c', 'sub-c', 'sub-a'), routed('of-d', 'sub-d', 'sub-a')];
+    const db = dbWith(accounts, items);
+    for (const [selected, expected] of [['sub-a', ['of-b', 'of-c', 'of-d']], ['sub-b', ['of-b', 'of-d']], ['sub-c', ['of-c']]] as const) {
+      expect(await queueOf(db, under(selected), items)).toEqual(expected);
+      for (const kind of ['review', 'reject', 'approve'] as const) {
+        const outcomes = await Promise.all(items.map((r) => decide(db, under(selected), r, kind)));
+        expect(outcomes).toEqual(items.map((r) => ((expected as readonly string[]).includes(r.id) ? 'decides' : 'record_not_found')));
+      }
+    }
+  });
+
+  it('a record moved out of the selected company, and a selected company moved out of the root, are refused under lock', async () => {
+    const [ofB, ofD] = [routed('of-b', 'sub-b', 'sub-a'), routed('of-d', 'sub-d', 'sub-a')];
+    const db = dbWith(accounts, [ofB, ofD]);
+    const caller = under('sub-b');
+    tree['sub-b'] = ['sub-b'];
+    expect(await decide(db, caller, ofD)).toBe('record_not_found');
+    // The owner IS the selected company: the path from the root is still checked.
+    tree['sub-a'] = ['sub-a', 'sub-c'];
+    expect(await decide(db, caller, ofB)).toBe('record_not_found');
+  });
+
+  it('their own record is refused under either company and is in neither queue', async () => {
+    const own = routed('own', 'sub-b', 'sub-a', SA);
+    const db = dbWith([...accounts, { id: SA2, role: 'super_admin', grants: ['sub-a'] }], [own]);
+    for (const selected of ['sub-a', 'sub-b']) {
+      expect(await decide(db, under(selected), own)).toBe('self_approval_forbidden');
+      expect(await queueOf(db, under(selected), [own])).toEqual([]);
+    }
+  });
+
+  it("an attempt addressed to the company's own reviewer is read, not decided, through the assignment above", async () => {
+    const own = routed('to-b', 'sub-b', null);
+    const db = dbWith([...accounts, { id: SA2, role: 'super_admin', grants: ['sub-b'] }], [own]);
+    expect(await decide(db, under('sub-b'), own)).toBe('not_record_approver');
+    expect(await queueOf(db, under('sub-b'), [own])).toEqual([]);
+    const reviewer = sa({ id: SA2, accessibleSubsidiaryIds: tree['sub-b'], membership: { kind: 'company', subsidiaryId: 'sub-b', authorityRootId: 'sub-b' } });
+    expect(await decide(db, reviewer, own)).toBe('decides');
+    expect(await queueOf(db, reviewer, [own])).toEqual(['to-b']);
+  });
+
+  it('the assignment withdrawn, or changed to a standard role, gives nothing below it', async () => {
+    const item = routed('of-b', 'sub-b', 'sub-a');
+    const others: Account[] = [{ id: SA2, role: 'super_admin', grants: ['sub-a'] }, { id: STD, role: 'standard_user', grants: ['sub-b'] }];
+    expect(await decide(dbWith([...others, { id: SA, role: 'super_admin', grants: [] }], [item]), under('sub-b'), item)).toBe('record_not_found');
+    expect(await decide(dbWith([...others, { id: SA, role: 'super_admin', rows: [{ subsidiaryId: 'sub-a', role: 'standard_user' }] }], [item]), under('sub-b'), item)).toBe(403);
+  });
+
+  it('a legacy attempt with no stored route stays with its own company: no queue, no decision, from below the root', async () => {
+    const db = dbWith([...accounts, { id: SA2, role: 'super_admin', grants: ['sub-b'] }], []);
+    const legacy = { ...routed('legacy', 'sub-b', null) };
+    expect(await queueOf(db, under('sub-b'), [legacy])).toEqual([]);
+    expect(await decide(db, under('sub-b'), legacy)).toBe('not_record_approver');
   });
 });

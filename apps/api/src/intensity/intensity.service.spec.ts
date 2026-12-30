@@ -299,8 +299,8 @@ describe('IntensityService', () => {
   // phase3-follow-ups-group-a, item 25 (design D6): a company membership's
   // company is the one selected company, picked or held alone.
   it.each([
-    ['a super_admin', makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1' } })],
-    ['a standard user', makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1' } })],
+    ['a super_admin', makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1', authorityRootId: 'sub-1' } })],
+    ['a standard user', makeStandardUser({ accessibleSubsidiaryIds: ['sub-1'], membership: { kind: 'company', subsidiaryId: 'sub-1', authorityRootId: 'sub-1' } })],
   ])('%s working in one company reads its physical metrics with the year alone, on both routes', async (_label, user) => {
     prisma.subsidiaryDenominator.findMany.mockResolvedValue([makeDenominator({ subsidiaryId: 'sub-1', metric: 'headcount', value: 10, unit: 'FTE' })]);
     emissions.summary.mockResolvedValue(summaryOf(30, 0));

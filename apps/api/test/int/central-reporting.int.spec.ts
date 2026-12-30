@@ -866,7 +866,7 @@ describe('a record follows the access committed when it is stored (task 4.2, C10
     accessAdmin(client).setCentralReporterGrant(tenant.users.masterkey, id, { role: 'standard_user', subsidiaryIds: [], categories: [] });
 
   it('writes through the selected ancestor when the same author reports centrally at the target', async () => {
-    const user = { ...tenant.users.superAdmin, membership: { kind: 'company' as const, subsidiaryId: S() }, accessibleSubsidiaryIds: [S(), T()] };
+    const user = { ...tenant.users.superAdmin, membership: { kind: 'company' as const, subsidiaryId: S(), authorityRootId: S() }, accessibleSubsidiaryIds: [S(), T()] };
     await grantRow(user.id, ['Electricity'], T());
     const row = await lifecycleServices(runtime).records.create(user, { ...dto, subsidiaryId: T() });
     expect(row.entryParty).toBeNull();
@@ -1096,7 +1096,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
     } });
     const reviewer = await addMember(owner, tenant, UserRole.super_admin, { grants: [root] });
     const reporter = await addMember(owner, tenant, UserRole.standard_user, { grants: [child.id, elsewhere], categories: ['Water'] });
-    const actor = { ...reviewer, membership: { kind: 'company' as const, subsidiaryId: root }, accessibleSubsidiaryIds: [root, child.id] };
+    const actor = { ...reviewer, membership: { kind: 'company' as const, subsidiaryId: root, authorityRootId: root }, accessibleSubsidiaryIds: [root, child.id] };
     const manager = accessAdmin(runtime);
     const save = () => manager.replaceSubsidiaryAccess(actor, reporter.id, [{ subsidiaryId: child.id, categories: ['Electricity'] }]);
     await save();
@@ -1183,7 +1183,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
       await addMember(owner, tenant, UserRole.super_admin, { grants: [await company('Staffed sibling')] });
       const masterkey = { ...tenant.users.masterkey, accessibleSubsidiaryIds: [S(), T(), leaf.id] };
       await declareReporterBoundary(runtime, masterkey, [{ subsidiaryId: leaf.id, categories: ['Electricity'] }], 2026);
-      const author = { ...reporter, membership: { kind: 'company' as const, subsidiaryId: leaf.id } };
+      const author = { ...reporter, membership: { kind: 'company' as const, subsidiaryId: leaf.id, authorityRootId: leaf.id } };
       const attempt = async (periodValue: string) => {
         const draft = await decisions().create(author, {
           subsidiaryId: leaf.id, reportingYear: 2026, reportingPeriod: 'monthly', periodValue,
@@ -1221,8 +1221,8 @@ describe("a central reporter's record is decided by its company's super_admin, e
       submissionCount: 1, submittedAt, submittedBy: reporter.id, subsidiaryId: T(), receivingSubsidiaryId: S(),
       queue: 'company_super_admins', reason: 'company_super_admin',
     } });
-    const selected = { ...tenant.users.superAdmin, accessibleSubsidiaryIds: [S(), T()], membership: { kind: 'company' as const, subsidiaryId: S() } };
-    const local = { ...await reportingSuperAdmin(), membership: { kind: 'company' as const, subsidiaryId: T() } };
+    const selected = { ...tenant.users.superAdmin, accessibleSubsidiaryIds: [S(), T()], membership: { kind: 'company' as const, subsidiaryId: S(), authorityRootId: S() } };
+    const local = { ...await reportingSuperAdmin(), membership: { kind: 'company' as const, subsidiaryId: T(), authorityRootId: T() } };
     const queue = async (user: RequestUser) => (await decisions().listPage(user, { awaitingMyDecision: true } as never)).items.map(row => row.id);
     expect(await queue(selected)).toContain(record.id);
     expect(await queue(local)).not.toContain(record.id);
@@ -1273,7 +1273,7 @@ describe("a central reporter's record is decided by its company's super_admin, e
     await attachEvidence(runtime, tenant, [record.id]);
     expect(record.entryParty).toBe('central_reporter');
     const seen = record.submittedAt!.toISOString();
-    const asCompanyAdmin: RequestUser = { ...person, membership: { kind: 'company', subsidiaryId: S() }, grantKinds: { [S()]: 'assigned' } };
+    const asCompanyAdmin: RequestUser = { ...person, membership: { kind: 'company', subsidiaryId: S(), authorityRootId: S() }, grantKinds: { [S()]: 'assigned' } };
     await expect(decisions().approve(asCompanyAdmin, record.id, seen))
       .rejects.toMatchObject({ response: expect.objectContaining({ code: 'self_approval_forbidden' }) });
     await expect(decisions().approve(tenant.users.superAdmin, record.id, seen))

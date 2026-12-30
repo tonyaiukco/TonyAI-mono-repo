@@ -38,7 +38,8 @@ import { AuditService } from '../audit/audit.service';
 import { errorBody } from '../common/api-error';
 import { sanitiseCallerText } from '../common/caller-text';
 import { BULK_FILE_LIMITS, bulkKnownHeaders, readBulkFile, readTooSlow, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
-import { currentReader } from './current-reader';
+import { assertPlanCovered, uncoveredCompanies } from './coverage';
+import { currentReader, type ReaderClient } from './current-reader';
 import { captureException } from '../observability/sentry';
 import { PrismaService } from '../prisma/prisma.service';
 import { IMPORT_SOURCES_BUCKET } from '../storage/buckets';
@@ -72,6 +73,7 @@ import {
   type FileValues,
   type FuelAnswer,
   type Plan,
+  type PlanInput,
   type PlannedRow,
 } from './plan';
 import { managesSavedChoices } from './bulk-mappings.service';
@@ -501,9 +503,10 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     // only a draft stored before PR2 — never promoted — that holds nothing
     // (no package, no record: it was never sent) is discarded.
     const answers = this.answersOf(body);
-    const answered = answers.entities.size + answers.fuels.size + answers.usages.size > 0
-      ? planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers })
-      : plan;
+    const input: PlanInput = { ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers };
+    const answered = answers.entities.size + answers.fuels.size + answers.usages.size > 0 ? planRows(input) : plan;
+    // Before the verdict: a zero counted under a narrower company would retire the draft.
+    assertPlanCovered(answered, input, context.uncovered);
     const boundaryExclusions = await applyBoundaries(this.prisma, upload.organisationId, answered);
     // Stored repeats still reach the uploaded-before preview (owner option C).
     const eligibility = eligibilityOf(answered, answers, context, user, read.rows.length);
@@ -547,7 +550,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const { read, columns } = await this.readWithColumns(upload, body.columns);
     const answers = this.answersOf(body);
     const context = await this.context(this.prisma, user, upload);
-    const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers });
+    const input: PlanInput = { ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues: this.fileValuesOf(body), answers };
+    const plan = planRows(input);
+    assertPlanCovered(plan, input, context.uncovered);
     // PR2 (item 29): only a final, positive count opens the preview, whatever
     // the client shows; an intake becomes the draft here if the values step
     // did not already make it one — under the upload's row lock and only on
@@ -674,7 +679,9 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
       assertMayUpload(reader, definition.category);
 
       const context = await this.context(tx, reader, upload);
-      const plan = planRows({ ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers });
+      const input: PlanInput = { ...context, rows: read.rows, headers: read.columns, date1904: read.date1904, columns, fileValues, answers };
+      const plan = planRows(input);
+      assertPlanCovered(plan, input, context.uncovered);
       await lockEntryYears(tx, upload.organisationId, plan.rows.flatMap(r => r.outcome === 'send' && r.period ? [r.period.year] : []));
       const boundaryExclusions = await applyBoundaries(tx, upload.organisationId, plan);
       const before = summarise(plan, answers);
@@ -1066,14 +1073,15 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
 
   /** The register, the authority and the saved choices, read with `client` (the send's transaction). */
   private async context(
-    client: Pick<Prisma.TransactionClient, 'subsidiary' | 'location' | 'bulkMapping'>,
+    client: ReaderClient & Pick<Prisma.TransactionClient, 'location' | 'bulkMapping'>,
     user: RequestUser,
     upload: ImportBatch,
   ) {
     const register = await loadRegister(client, upload.organisationId);
     const authorised = authorisedCompanies(user, upload.category!, register);
     const saved = await loadSavedChoices(client, upload.organisationId, upload.category!);
-    return { register, index: nameIndex(register), authorised, saved };
+    const uncovered = await uncoveredCompanies(client, user, upload.category!, register, authorised);
+    return { register, index: nameIndex(register), authorised, saved, uncovered };
   }
 
   /** Rows to send whose keyed digest a counted row of the organisation and category already holds. */

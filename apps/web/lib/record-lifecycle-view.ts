@@ -31,16 +31,20 @@ export const mayUseReviewQueue = (user: SubmittingUser | null): boolean => !!use
  * company with an active super_admin, a masterkey for a super_admin's record
  * and for the fallback, and every masterkey for a masterkey's record. The API
  * decides it again inside the record's lock; this only decides what is shown.
+ * A super_admin decides as the reviewer of the company that gives the role:
+ * the authority root of the selected company, which an API from before that
+ * field leaves out (the selected company itself then).
  */
 export function selectsDecisionReceiver(
-  user: { role: string; selectedMembership?: string | null },
+  user: { role: string; selectedMembership?: string | null; selectedAuthorityRoot?: string | null },
   item: Pick<DecidableRecord, 'routing' | 'subsidiaryId'>,
 ): boolean {
   if (user.role !== 'super_admin' || user.selectedMembership === undefined) return true;
   const receiver = item.routing?.kind === 'assigned'
     ? item.routing.assignment.receivingSubsidiaryId ?? item.routing.assignment.subsidiaryId
     : item.subsidiaryId;
-  return user.selectedMembership !== null && receiver === user.selectedMembership;
+  const reviewer = user.selectedAuthorityRoot === undefined ? user.selectedMembership : user.selectedAuthorityRoot;
+  return reviewer !== null && receiver === reviewer;
 }
 
 export const canApproveRecord = (user: SubmittingUser | null, record: DecidableRecord | null): boolean =>

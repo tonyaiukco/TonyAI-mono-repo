@@ -1,4 +1,4 @@
-import { lockedCompanyBranch } from './company-branch';
+import { lockedSelectedBranch } from './company-branch';
 import { declarationSelection, INVENTORY_CATEGORIES } from '@tonyai/shared-types';
 import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
 import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
@@ -1775,7 +1775,10 @@ export async function lockAndReadSelectorActor(
     throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
   }
   if (role === 'super_admin' && actor.membership?.kind === 'company') {
-    const ids = await lockedCompanyBranch(tx, organisationId, actor.membership.subsidiaryId);
+    const ids = await lockedSelectedBranch(tx, organisationId, actor.membership);
+    // Moved out of the root's branch since the request was admitted: no
+    // authority stands here any more, as when the assignment is withdrawn.
+    if (!ids.length) throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
     return { ...actor, role, scope: new Set(ids) };
   }
   return { ...actor, role, scope };
@@ -1784,7 +1787,8 @@ export async function lockAndReadSelectorActor(
 /**
  * The role and companies an actor acts with now (phase3 design D3), from its
  * rows as they stand: the organisation-wide role over the whole organisation;
- * the role of its row in the selected company, there only; under the central
+ * the role of its row at the authority root of the selected company, in the
+ * selected company only; under the central
  * reporter membership a standard user's, in the grant's companies. A role
  * withdrawn since the request was admitted acts with none, as does a request
  * under no membership (a person with no company row). An actor built
@@ -1804,8 +1808,10 @@ function actingRole(
   // the role left on the profile (owner review of phase3, P1).
   if (membership === null) return { role: null, scope: new Set() };
   if (membership.kind === 'company') {
-    const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.subsidiaryId);
-    return row && isCompanyRole(row.role) ? { role: row.role, scope: new Set([row.subsidiaryId]) } : { role: null, scope: new Set() };
+    const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.authorityRootId);
+    // Only a super admin's assignment reaches a company below it.
+    const reaches = membership.authorityRootId === membership.subsidiaryId || row?.role === 'super_admin';
+    return row && isCompanyRole(row.role) && reaches ? { role: row.role, scope: new Set([membership.subsidiaryId]) } : { role: null, scope: new Set() };
   }
   if (membership.kind === 'central_reporter') {
     const grant = rows.filter((r) => r.kind === 'central_reporter');

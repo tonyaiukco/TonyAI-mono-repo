@@ -13,8 +13,9 @@ const user = { id: 'u-1', role: 'standard_user' } as RequestUser;
 function prismaFor(
   caller: RequestUser,
   onboardingCompletedAt: Date | null = new Date('2026-11-26T12:00:00Z'),
-  data: { accountRole?: string; companies?: unknown[]; rows?: unknown[] } = {},
+  data: { accountRole?: string; companies?: { id: string }[]; rows?: { kind: string; role: string; subsidiary: { id: string } }[] } = {},
 ) {
+  const rows = data.rows ?? [];
   return {
     reviewedNotice: { findMany: vi.fn(async () => []) },
     profile: {
@@ -22,8 +23,8 @@ function prismaFor(
         fullName: caller.fullName, role: data.accountRole ?? caller.role, language: 'en', theme: 'light', organisation: { onboardingCompletedAt },
       })),
     },
-    subsidiary: { findMany: vi.fn(async () => data.companies ?? []) },
-    userSubsidiaryAccess: { findMany: vi.fn(async () => data.rows ?? []) },
+    subsidiary: { findMany: vi.fn(async () => data.companies ?? rows.map((r) => r.subsidiary)) },
+    userSubsidiaryAccess: { findMany: vi.fn(async () => rows.map((r) => ({ kind: r.kind, role: r.role, subsidiaryId: r.subsidiary.id }))) },
     // phase3-round2-foundation: the caller's one membership — the organisation
     // the request was read in, with the account's role there.
     organisationMembership: {
@@ -90,7 +91,7 @@ describe('GET /me — the caller\'s access (INC-2.6 §1)', () => {
 
   it('lists inherited companies in scope and keeps the selected explicit access row', async () => {
     const caller = makeSuperAdmin({
-      membership: { kind: 'company', subsidiaryId: 'sub-1' },
+      membership: { kind: 'company', subsidiaryId: 'sub-1', authorityRootId: 'sub-1' },
       accessibleSubsidiaryIds: ['sub-1', 'sub-2'],
     });
     const body = await me(caller);
@@ -177,14 +178,40 @@ describe('GET /me — memberships (phase3 design D4)', () => {
       ],
     });
     expect(body.memberships).toEqual([
-      { key: 'sub-a', kind: 'company', subsidiaryId: 'sub-a', shortName: 'Alpha', hasLogo: true, role: 'super_admin', root: false },
-      { key: 'sub-b', kind: 'company', subsidiaryId: 'sub-b', shortName: 'Beta Ltd.', hasLogo: false, role: 'standard_user', root: false },
+      { key: 'sub-a', kind: 'company', subsidiaryId: 'sub-a', shortName: 'Alpha', hasLogo: true, role: 'super_admin', root: false, authorityRootId: 'sub-a' },
+      { key: 'sub-b', kind: 'company', subsidiaryId: 'sub-b', shortName: 'Beta Ltd.', hasLogo: false, role: 'standard_user', root: false, authorityRootId: 'sub-b' },
     ]);
     expect(body.selectedMembership).toBeNull();
   });
 
+  it('a super admin: a tile for every active company below the assignment, each naming its authority root (LP4-10, change 01)', async () => {
+    const companies = [
+      node('sub-a', 'Alpha'), node('sub-b', 'Beta', { parentId: 'sub-a' }), node('sub-d', 'Delta', { parentId: 'sub-g' }),
+      node('sub-g', 'Group', { parentId: 'sub-a', nodeType: 'sector_group' }), node('sub-r', 'Retired', { parentId: 'sub-a', ...RETIRED }),
+      node('sub-z', 'Zeta'),
+    ];
+    const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-b'], grantKinds: { 'sub-a': 'assigned' }, membership: { kind: 'company', subsidiaryId: 'sub-b', authorityRootId: 'sub-a' } });
+    const body = await me(caller, { companies, rows: [{ kind: 'assigned', role: 'super_admin', subsidiary: { id: 'sub-a' } }] });
+    expect(body.memberships.map((m) => [m.key, m.role, m.authorityRootId])).toEqual([
+      ['sub-a', 'super_admin', 'sub-a'], ['sub-b', 'super_admin', 'sub-a'], ['sub-d', 'super_admin', 'sub-a'],
+    ]);
+    expect(body).toMatchObject({ selectedMembership: 'sub-b', selectedAuthorityRoot: 'sub-a', accessibleSubsidiaryIds: ['sub-b'] });
+    // The person's own assignment, never one at the inherited company.
+    expect(body.access).toEqual([{ subsidiaryId: 'sub-a', categories: [], kind: 'assigned' }]);
+  });
+
+  it('a retired inherited selection has no tile and still states its authority root', async () => {
+    const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r', authorityRootId: 'sub-a' } });
+    const body = await me(caller, {
+      companies: [node('sub-a', 'Alpha'), node('sub-r', 'Retired', { parentId: 'sub-a', ...RETIRED })],
+      rows: [{ kind: 'assigned', role: 'super_admin', subsidiary: { id: 'sub-a' } }],
+    });
+    expect(body.memberships.map((m) => m.key)).toEqual(['sub-a']);
+    expect(body).toMatchObject({ selectedMembership: 'sub-r', selectedAuthorityRoot: 'sub-a' });
+  });
+
   it('a company role and a grant: the company and one central reporter membership naming the grant\'s role', async () => {
-    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-t'], membership: { kind: 'company', subsidiaryId: 'sub-t' } });
+    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-t'], membership: { kind: 'company', subsidiaryId: 'sub-t', authorityRootId: 'sub-t' } });
     const body = await me(caller, {
       rows: [
         { kind: 'assigned', role: 'standard_user', subsidiary: node('sub-t', 'Tee') },
@@ -213,10 +240,12 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     expect(body.memberships.map((m) => [m.key, m.role, m.root])).toEqual([
       ['root', 'masterkey', true], ['sub-a', 'masterkey', false], ['sub-b', 'masterkey', false],
     ]);
+    expect(body.memberships.every((m) => m.authorityRootId === null)).toBe(true);
+    expect(body.selectedAuthorityRoot).toBeNull();
   });
 
   it('a single membership is listed alone and is the one selected', async () => {
-    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a'], membership: { kind: 'company', subsidiaryId: 'sub-a' } });
+    const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-a'], membership: { kind: 'company', subsidiaryId: 'sub-a', authorityRootId: 'sub-a' } });
     const body = await me(caller, { rows: [{ kind: 'assigned', role: 'standard_user', subsidiary: node('sub-a', 'Alpha') }] });
     expect(body.memberships).toHaveLength(1);
     expect(body.selectedMembership).toBe('sub-a');
@@ -237,7 +266,7 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     });
 
     it('company roles: the retired company\'s tile goes; a stale selection of it is still reported as selected (reads go on)', async () => {
-      const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r' } });
+      const caller = makeSuperAdmin({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r', authorityRootId: 'sub-r' } });
       const body = await me(caller, {
         accountRole: 'super_admin',
         rows: [
@@ -252,7 +281,7 @@ describe('GET /me — memberships (phase3 design D4)', () => {
     });
 
     it('a person whose only company is retired is offered no tile at all', async () => {
-      const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r' } });
+      const caller = makeStandardUser({ accessibleSubsidiaryIds: ['sub-r'], membership: { kind: 'company', subsidiaryId: 'sub-r', authorityRootId: 'sub-r' } });
       const body = await me(caller, { rows: [{ kind: 'assigned', role: 'standard_user', subsidiary: node('sub-r', 'Retired', RETIRED) }] });
       expect(body.memberships).toEqual([]);
     });
