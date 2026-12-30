@@ -62,7 +62,7 @@ Start with [STATUS](docs/status/STATUS.md) and the assigned card. For intended b
 
 Read historical findings only for a cited question. Archives, closed items and memory do not authorise work or establish current behaviour. Keep private briefs out of Git, logs, shared memory and general indexing. Check staged paths explicitly.
 
-Follow [B3.3](docs/plan/execution-rules.md#b33-shared-resources-that-need-coordination) for contracts and migrations. [D-20261230-04](docs/decisions/log/2026-12.md#d-20261230-04) allows each named LP4-10 change 01–08 to include its own contracts and migrations. No extension to 09–13 is implied. Keep independent review, replay, compatibility and coordination checks.
+Follow [B3.3](docs/plan/execution-rules.md#b33-shared-resources-that-need-coordination) for contracts and migrations. [D-20261230-04](docs/decisions/log/2026-12.md#d-20261230-04) allows each named LP4-10 change 01–08 to include its own contracts and migrations. No extension to 09–14 is implied. Keep independent review, replay, compatibility and coordination checks.
 
 ## Working mode (token-efficient — standing preference, 2026-07-07)
 Keep the main thread's context small; the biggest cost is accumulated context (whole-file reads, big diffs, verification output), not writing code.
