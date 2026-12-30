@@ -29,9 +29,11 @@ Every decision the owner has taken, one row each, newest first. The text of each
 - [D-20261223-02](log/2026-12.md#d-20261223-02) (4): by [D-20261225-01](log/2026-12.md#d-20261225-01).
 - [D-20261225-01](log/2026-12.md#d-20261225-01): (2) by [D-20261225-02](log/2026-12.md#d-20261225-02); (5) by [D-20261225-04](log/2026-12.md#d-20261225-04).
 - [D-20261230-01](log/2026-12.md#d-20261230-01) (4), the open retests: by [D-20261230-02](log/2026-12.md#d-20261230-02).
+- [D-20261230-06](log/2026-12.md#d-20261230-06) (1), a company that moves during a formation step: exception in [D-20261230-08](log/2026-12.md#d-20261230-08).
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261230-08](log/2026-12.md#d-20261230-08) | 2026-12-30 | Packages already formed stand when a company of the file moves during a formation step; the remaining rows wait and the next step is refused (owner; exception to D-20261230-06 (1)) |  |
 | [D-20261230-07](log/2026-12.md#d-20261230-07) | 2026-12-30 | A company marked inactive but not retired stays selectable and open to entry; only retirement closes it (owner) |  |
 | [D-20261230-06](log/2026-12.md#d-20261230-06) | 2026-12-30 | A bulk upload with rows of companies outside the selected company, but inside the assignment, is refused with 409 instead of skipping those rows; the message is approved (owner) |  |
 | [D-20261230-05](log/2026-12.md#d-20261230-05) | 2026-12-30 | Natural gas follows specification v3.1 (billed GCV raises energy; gross kWh ÷ 10.64), in code only, accepting that results differ from the assured file; not built yet (owner; replaces D-20261130-02 (1), D-20261120-01 D2 and the billed-GCV part of D-20261105-01 (3)) |  |
