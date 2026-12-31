@@ -383,6 +383,8 @@ describe('independent organisation creation and customer handover', () => {
       expect(preview).toMatchObject({ decision: { allowed: true }, creatorId: staffId,
         counts: { companies: 1, locations: 0, invitations: 1, reductionTargets: 0, intensityDenominators: 0, periodLocks: 0 } });
       const listed = ok(await http.call(staffId, 'GET', '/staff/organisations'));
+      // As the web sends it: the company and the organisation the person has selected are not this route's.
+      expect(ok(await http.call(staffId, 'GET', '/staff/organisations', undefined, randomUUID(), randomUUID()))).toEqual(listed);
       expect(listed).toContainEqual(expect.objectContaining({ id, firstCustomerInvitation: expect.objectContaining({ attempts: 1, lastErrorCode: 'smtp_failed', lastErrorStep: 'email' }) }));
       const archiveName = 'Persisted archive name';
       await owner.organisation.update({ where: { id }, data: { legalName: archiveName } });

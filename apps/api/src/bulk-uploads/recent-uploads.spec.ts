@@ -78,7 +78,7 @@ describe('recent uploads ("Son yüklemeler")', () => {
     const latestWhere = (i: number) =>
       (db.importBatch.findMany.mock.calls as unknown as [{ where: Record<string, unknown> }][])
         .map(([a]) => a.where).filter((w) => !JSON.stringify(w).includes('completed'))[i]!;
-    const inCompany = { ...user('standard_user'), membership: { kind: 'company', subsidiaryId: OTHER } } as RequestUser;
+    const inCompany = { ...user('standard_user'), membership: { kind: 'company', subsidiaryId: OTHER, authorityRootId: OTHER } } as RequestUser;
     await listRecentUploads(db as never, inCompany, 'Mobile Combustion');
     // Its uploads under this membership, and those from before the membership was kept (review F2).
     expect(db.importBatch.findMany).toHaveBeenCalledWith(
@@ -119,6 +119,31 @@ describe('recent uploads ("Son yüklemeler")', () => {
     expect(list[1]!.packages).toEqual([{ fuelBatchId: 'b1', subsidiaryId: 's1', locationId: null, status: 'draft' }]);
   });
 
+  it('shows a caller working below its authority root the packages of the selected branch only', async () => {
+    const batch = (id: string, subsidiaryId: string) => ({ id, subsidiaryId, locationId: null, status: 'draft' });
+    const db = fakeDb([upload({ id: 'u', fuelBatches: [batch('b1', 's1'), batch('b2', 's2')] })]);
+    const shown = async (subsidiaryId: string, accessibleSubsidiaryIds: string[]) => {
+      const me = { ...user('super_admin'), accessibleSubsidiaryIds, membership: { kind: 'company', subsidiaryId, authorityRootId: 'root' } } as RequestUser;
+      return (await listRecentUploads(db as never, me, 'Mobile Combustion')).items.map((u) => [u.status, u.packages.map((p) => p.fuelBatchId)]);
+    };
+    expect(await shown('s1', ['s1'])).toEqual([['unfinished', ['b1']]]);
+    expect(await shown('root', ['root', 's1', 's2'])).toEqual([['unfinished', ['b1', 'b2']]]);
+  });
+
+  it('names to a role lowered since the send only the packages it may still open, and counts them all (Codex F4)', async () => {
+    const batch = (id: string, subsidiaryId: string, over = {}) => ({ id, subsidiaryId, locationId: null, status: 'draft', category: 'Mobile Combustion', createdBy: OTHER, ...over });
+    const batches = [batch('granted', 'root'), batch('below', 's1'), batch('own-below', 's1', { createdBy: ME }), batch('other-category', 'root', { category: 'Water' }), batch('own-category', 'root', { category: 'Water', createdBy: ME })];
+    const lowered = {
+      ...user('standard_user'), accessibleSubsidiaryIds: ['root'], categoryGrants: { root: ['Mobile Combustion'] },
+      membership: { kind: 'company', subsidiaryId: 'root', authorityRootId: 'root' },
+    } as RequestUser;
+    for (const membershipKey of ['root', null]) {
+      const db = fakeDb([upload({ id: 'u', membershipKey, fuelBatches: batches })], [{ importBatchId: 'u', _count: { _all: 2 } }]);
+      const [listed] = (await listRecentUploads(db as never, lowered, 'Mobile Combustion')).items;
+      expect([listed!.status, listed!.stagedRows, listed!.packages.map((p) => p.fuelBatchId)]).toEqual(['unfinished', 2, ['granted', 'own-category']]);
+    }
+  });
+
   it('always lists the caller\'s draft and unfinished uploads, however many newer ones came after — newest first (owner review P2)', async () => {
     // 25 completed uploads newer than an interrupted send and a draft: the
     // latest page alone would hide both, and the send could not be resumed.
@@ -157,7 +182,7 @@ describe('recent uploads ("Son yüklemeler")', () => {
       upload({ id: uuid(7), state: 'discarded' }),
     ];
     const db = memoryDb([...drafts, interrupted, sibling, ...noise]);
-    const me = { ...user('standard_user'), membership: { kind: 'company', subsidiaryId: OTHER } } as RequestUser;
+    const me = { ...user('standard_user'), membership: { kind: 'company', subsidiaryId: OTHER, authorityRootId: OTHER } } as RequestUser;
 
     const first = await listRecentUploads(db as never, me, 'Mobile Combustion');
     // The latest page brings the completed one; the open uploads' first page fifty drafts, not the send.

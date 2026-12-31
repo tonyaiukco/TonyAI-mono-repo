@@ -6,7 +6,7 @@ import { AnnualWaterController } from './annual-water';
 
 it('refreshes a revoked super administrator grant before any declaration lookup', async () => {
   const user: RequestUser = { id: 'user', role: 'super_admin', email: '', fullName: '', organisationId: 'org',
-    accessibleSubsidiaryIds: ['a'], membership: { kind: 'company', subsidiaryId: 'a' } };
+    accessibleSubsidiaryIds: ['a'], membership: { kind: 'company', subsidiaryId: 'a', authorityRootId: 'a' } };
   const tx = {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),

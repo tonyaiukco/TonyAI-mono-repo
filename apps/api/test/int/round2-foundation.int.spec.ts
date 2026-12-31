@@ -210,7 +210,7 @@ describe('one identity in two organisations (tasks 2.2–2.4)', () => {
     const person = await twoOrganisations();
     const inB: RequestUser = {
       ...person, role: UserRole.standard_user, organisationId: B.organisationId, accessibleSubsidiaryIds: [B.subsidiaryId],
-      categoryGrants: { [B.subsidiaryId]: ['Electricity'] }, grantKinds: { [B.subsidiaryId]: 'assigned' }, membership: { kind: 'company', subsidiaryId: B.subsidiaryId },
+      categoryGrants: { [B.subsidiaryId]: ['Electricity'] }, grantKinds: { [B.subsidiaryId]: 'assigned' }, membership: { kind: 'company', subsidiaryId: B.subsidiaryId, authorityRootId: B.subsidiaryId },
     };
     await declareEntryCategories(owner, B, [2026], ['Electricity']);
     const record = await createRecord(runtime, B, { createdBy: person.id }, { priced: true });

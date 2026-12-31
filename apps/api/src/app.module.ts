@@ -10,6 +10,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { SupabaseAuthGuard } from './auth/auth.guard';
+import { ScopeStandsInterceptor } from './auth/scope-stands.interceptor';
 import { OrganisationModule } from './organisation/organisation.module';
 import { SubsidiariesModule } from './subsidiaries/subsidiaries.module';
 import { KpiModule } from './kpi/kpi.module';
@@ -76,7 +77,7 @@ import { RequestContextMiddleware } from './observability/request-context.middle
     inject: [Reflector, PrismaService, RuntimeLimits],
     useFactory: (reflector: Reflector, prisma: PrismaService, limits: RuntimeLimits) =>
       new RuntimeAuthGuard(new SupabaseAuthGuard(reflector, prisma), limits),
-  }],
+  }, ScopeStandsInterceptor],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

@@ -14,8 +14,12 @@ import { bulkErrors } from './errors';
  * the other one: its rows outside that membership's companies were skipped as
  * `outside_access` for good, and the same file could not be sent again.
  *
- * - A company role: the selected company's id; the central reporter
- *   membership: `central_reporter` — the guard's `X-TonyAI-Membership` value.
+ * - A company role: the company of the stored assignment (the authority
+ *   root), so an upload is resumed from any company selected below it
+ *   (LP4-10, change 01) — `uncoveredCompanies` then refuses a step whose rows
+ *   the selected company does not reach. For a role held at the selected
+ *   company the two are the same.
+ * - The central reporter membership: `central_reporter`.
  * - A masterkey or an auditor: null. Its authority is the organisation's
  *   whatever company it views (`viewSubsidiaryId` narrows list reads only).
  * - A caller built without a membership (a hand-built test user): null.
@@ -23,6 +27,7 @@ import { bulkErrors } from './errors';
 export function uploadMembershipKey(user: RequestUser): string | null {
   if (can(user.role, 'scope.organisation')) return null;
   if (!user.membership || user.membership.kind === 'organisation') return null;
+  if (user.membership.kind === 'company') return user.membership.authorityRootId;
   return membershipKey(user.membership) ?? null;
 }
 

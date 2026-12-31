@@ -1941,7 +1941,9 @@ async function probeDescendantAccess() {
       count('locations', { token, query: `select=id&id=eq.${active.id}` }),
       count('locations', { token, query: `select=id,last_operating_month&id=eq.${location.id}&last_operating_month=eq.2026-03-01` }),
     ]);
-    for (const [parentId, visible] of [[GAS, 1], [TRADING, 0], [PROBE_PARENT_ID, 1]]) {
+    // entry@ is Energy's standard user and Logistics' central reporter: neither
+    // role reaches a company below (LP4-10, change 01).
+    for (const [parentId, visible] of [[GAS, 1], [TRADING, 0], [ENERGY, 1], [LOGISTICS, 1], [PROBE_PARENT_ID, 1]]) {
       await owner.subsidiary.update({ where: { id: PROBE_CHILD_ID }, data: { parentId } });
       for (const [role, token, expected] of [
         ['assigned super admin', saToken, visible], ['reporter', reporterToken, 0], ['auditor', auditorToken, 1],
@@ -1990,6 +1992,20 @@ async function probeDescendantAccess() {
     };
     await checkData(saToken, 1, 'two-level inherited access');
     await checkData(reporterToken, 0, 'reporter outside branch');
+    // The API alone answers a hidden company reached through an assigned one.
+    const hidden = [GAS, PROBE_CHILD_ID].map((subsidiaryId) => ({ userId: approverId, organisationId: orgId, subsidiaryId }));
+    const already = await owner.hiddenCompany.findMany({ where: { OR: hidden } });
+    await owner.hiddenCompany.createMany({ data: hidden, skipDuplicates: true });
+    try {
+      const read = (id) => count('hidden_companies', { token: saToken, query: `select=subsidiary_id&subsidiary_id=eq.${id}` });
+      const [assigned, inherited] = [await read(GAS), await read(PROBE_CHILD_ID)];
+      check('hidden_companies: a direct read returns the assigned company and omits the inherited one',
+        !assigned.error && !inherited.error && assigned.total === 1 && inherited.total === 0,
+        `assigned=${assigned.error ?? assigned.total}, inherited=${inherited.error ?? inherited.total}`);
+    } finally {
+      const kept = new Set(already.map((row) => row.subsidiaryId));
+      await owner.hiddenCompany.deleteMany({ where: { OR: hidden.filter((row) => !kept.has(row.subsidiaryId)) } });
+    }
     await owner.organisationMembership.create({ data: {
       profileId: approverId, organisationId: FOREIGN_ORG, role: 'standard_user',
       acceptedAt: new Date(), acceptance: 'direct',

@@ -26,6 +26,7 @@ export interface Viewer {
   id: string;
   role: string;
   selectedMembership?: string | null;
+  selectedAuthorityRoot?: string | null;
 }
 
 const isOpen = (status: FuelBatchStatus) => (FUEL_BATCH_OPEN_STATUSES as readonly string[]).includes(status);

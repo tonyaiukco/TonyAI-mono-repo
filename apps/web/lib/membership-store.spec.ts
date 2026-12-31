@@ -25,6 +25,7 @@ import {
   organisationIdFor,
   forgetOnSessionChange,
   forgetSignedInUser,
+  membershipDroppedFor,
   membershipKeyFor,
   useAuthStore,
   useReportingContextStore,
@@ -80,6 +81,22 @@ describe('selecting a membership', () => {
     expect(reloaded.useReportingContextStore.getState().membership).toEqual({ userId: 'user-a', key: 'company-a' });
   });
 
+  it('a dropped company is still dropped after a reload, and a restored selection still selected', async () => {
+    const reloaded = async () => {
+      vi.resetModules();
+      return (await import('./store')).useReportingContextStore.getState().membership;
+    };
+    store().dropMembership('user-a', 'org-b');
+    expect(await reloaded()).toEqual({ userId: 'user-a', key: null, organisationId: 'org-b', dropped: true });
+    store().dropMembership('user-a');
+    expect(await reloaded()).toEqual({ userId: 'user-a', key: null, dropped: true });
+    expect([membershipDroppedFor(store().membership, 'user-a'), membershipDroppedFor(store().membership, 'user-b')]).toEqual([true, false]);
+    store().restoreMembership({ userId: 'user-a', key: 'company-b', organisationId: 'org-b' });
+    expect(await reloaded()).toEqual({ userId: 'user-a', key: 'company-b', organisationId: 'org-b' });
+    store().restoreMembership(null);
+    expect(await reloaded()).toBeNull();
+  });
+
   it('a malformed stored value is no selection', async () => {
     storage.setItem(MEMBERSHIP_STORAGE_KEY, '{"userId":"user-a"}');
     vi.resetModules();
@@ -129,6 +146,15 @@ describe('switching organisation (phase3-round2 task 3.1)', () => {
     useAuthStore.getState().setUser(current);
     useAuthStore.getState().setUser(late);
     expect(useAuthStore.getState().user).toBe(current);
+    // Within one organisation: an answer read under A never replaces B's, whatever it lists.
+    store().selectMembership('user-a', 'company-b', 'org-b');
+    const atB = { id: 'user-a', selectedOrganisationId: 'org-b', selectedMembership: 'company-b' } as never;
+    useAuthStore.getState().setUser(atB);
+    for (const selectedMembership of ['company-a', null]) {
+      useAuthStore.getState().setUser({ id: 'user-a', selectedOrganisationId: 'org-b', selectedMembership, memberships: [{ key: 'company-a' }, { key: 'company-b' }] } as never);
+    }
+    expect(useAuthStore.getState().user).toBe(atB);
+    store().selectOrganisation('user-a', 'org-b');
     // An answer from before Round 2, or with no organisation selected, is taken as it is.
     expect(answersSelection({ id: 'user-a' }, store().membership)).toBe(true);
     expect(answersSelection(late, null)).toBe(true);

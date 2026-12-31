@@ -155,6 +155,7 @@
     "sent": "The upload was sent.",
     "done": "Every package was submitted for review.",
     "unfinished": "The upload is not finished. Resume it here or from Recent uploads.",
+    "unfinishedElsewhere": "Nothing is left to do here, but the upload is not finished: packages not shown here still wait. Switch to the company above to continue them.",
     "interrupted": "Forming the packages stopped. Nothing is stored twice: resume to form the rest.",
     "resume": "Resume",
     "resuming": "Resuming…",

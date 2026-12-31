@@ -70,10 +70,15 @@ describe("which action each status and role is offered", () => {
     expect(batchActions(batch({ status: "approved", approver: null }), SUPER).decide).toBe(false);
   });
 
-  it.each([["receiver", true], ["higher-ancestor", false]] as const)(
-    "uses the selected membership %s for package and member review controls",
-    (selectedMembership, allowed) => {
-      const viewer = { id: SUPER.id, role: "super_admin" as const, selectedMembership };
+  it.each([
+    // An API from before the authority root: the selected company itself.
+    ["receiver", undefined, true], ["higher-ancestor", undefined, false],
+    // A company below the assigned one decides what the assigned one receives, and nothing it receives itself.
+    ["owner", "receiver", true], ["receiver", "higher-ancestor", false], ["receiver", null, false],
+  ] as const)(
+    "uses the selected membership %s under authority root %s for package and member review controls",
+    (selectedMembership, selectedAuthorityRoot, allowed) => {
+      const viewer = { id: SUPER.id, role: "super_admin" as const, selectedMembership, selectedAuthorityRoot };
       const assignment = {
         id: "package-assignment", organisationId: "org", subsidiaryId: "owner",
         receivingSubsidiaryId: "receiver", subject: "package", activityRecordId: null,

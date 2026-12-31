@@ -16,6 +16,7 @@ import {
   organisationCreateBody,
   organisationGroups,
   pickerIsEmpty,
+  selectionDropped,
   tileDestination,
   viewedCompanyId,
 } from './select-company-view';
@@ -57,6 +58,39 @@ describe('who meets the picker', () => {
     expect(companySelectionRedirect(one, SELECT_COMPANY_PATH)).toBeNull();
     expect(automaticMembership(one, null)).toBe('a');
     expect(automaticMembership(one, 'a')).toBeNull();
+  });
+
+  describe('companies inherited from an assigned one (LP4-10, change 01)', () => {
+    const at = (key: string, authorityRootId: string, role: UserRole = 'super_admin') => company(key, key, role, { authorityRootId });
+    const one = account([at('a', 'a'), at('b', 'a'), at('d', 'a')], 'a');
+
+    it('one assignment opens directly whatever is below it, and the picker offers every company', () => {
+      expect(companySelectionRedirect(one, '/')).toBeNull();
+      expect(automaticMembership(one, null)).toBe('a');
+      expect(tiles(one).map((t) => t.key)).toEqual(['a', 'b', 'd']);
+      expect(membershipAfterOrganisation(multi('B', one.memberships))?.key).toBe('a');
+    });
+
+    it('a chosen inherited company stays chosen on refresh, and an answer that does not list it replaces it with nothing', () => {
+      expect(automaticMembership({ ...one, selectedMembership: 'b' }, 'b')).toBeNull();
+      expect(automaticMembership(one, 'chosen-since')).toBeNull();
+    });
+
+    it('several assignments still open the picker, and none is taken for the person', () => {
+      const several = account([at('a', 'a'), at('b', 'a'), at('c', 'c', 'standard_user')]);
+      expect(companySelectionRedirect(several, '/')).toBe(SELECT_COMPANY_PATH);
+      expect(automaticMembership(several, null)).toBeNull();
+      expect(membershipAfterOrganisation(multi('B', several.memberships))).toBeNull();
+      // The central reporter membership counts as one of its own.
+      expect(automaticMembership(account([at('a', 'a'), at('b', 'a'), { ...reporter, authorityRootId: null }]), null)).toBeNull();
+    });
+
+    it('an answer without the company asked for has dropped it, a default in its place included', () => {
+      expect(selectionDropped('b', { selectedMembership: 'a' })).toBe(true);
+      expect(selectionDropped('b', { selectedMembership: null })).toBe(true);
+      expect(selectionDropped('b', { selectedMembership: 'b' })).toBe(false);
+      expect(selectionDropped(null, { selectedMembership: 'a' })).toBe(false);
+    });
   });
 
   it('several memberships and none selected show the picker, a direct link included', () => {
@@ -312,11 +346,17 @@ describe('a retired company (phase3-round2 PR2): /me omits its tile, a stale sto
     expect(pickerIsEmpty(user)).toBe(false);
   });
 
-  it('one tile left: it is selected once in place of the stale key, then nothing more', () => {
-    // `/me` answers no selection for the retired key the tab still holds.
+  it('one tile left: never selected in place of a key the tab holds, nor after a drop', () => {
     const left = account([company('a', 'Alpha', 'standard_user')], null);
-    expect(automaticMembership(left, 'retired')).toBe('a');
+    expect(automaticMembership(left, null)).toBe('a');
+    expect(automaticMembership(left, 'retired')).toBeNull();
     expect(companySelectionRedirect(left, '/', 'retired')).toBeNull();
+    // Dropped (a 404 for its key): the picker instead, and nothing is selected for them.
+    expect(automaticMembership(left, null, '/', true)).toBeNull();
+    expect(companySelectionRedirect(left, '/', null, true)).toBe(SELECT_COMPANY_PATH);
+    expect(companySelectionRedirect(left, SELECT_COMPANY_PATH, null, true)).toBeNull();
+    // A retired company still answered as selected is kept.
+    expect(automaticMembership(account(left.memberships, 'retired'), 'retired')).toBeNull();
     // Once stored, the same answer asks for nothing again.
     expect(automaticMembership(account(left.memberships, 'a'), 'a')).toBeNull();
   });

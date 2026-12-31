@@ -1,9 +1,10 @@
 import 'reflect-metadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type CanActivate, Controller, ForbiddenException, Get, Module, Post, UseGuards } from '@nestjs/common';
+import { type CallHandler, type CanActivate, Controller, ForbiddenException, Get, Module, Post, UseGuards } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from '../app-setup';
+import { ScopeStandsInterceptor } from '../auth/scope-stands.interceptor';
 import type { JsonLogger } from '../observability/json-logger';
 import { RuntimeLimits } from './runtime-limits';
 import { RuntimeAuthGuard } from './runtime-request';
@@ -27,7 +28,7 @@ class Probe {
   @Get('health') health() { return { ok: true }; }
   @Get('health/synthetic') synthetic() { return { ok: true }; }
 }
-@Module({ controllers: [Probe] })
+@Module({ controllers: [Probe], providers: [{ provide: ScopeStandsInterceptor, useValue: { intercept: (_context: unknown, next: CallHandler) => next.handle() } }] })
 class ProbeModule {}
 
 const apps: NestExpressApplication[] = [];

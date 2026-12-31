@@ -11,8 +11,8 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   loaded: false,
-  // A late `/me` read in the previous organisation never replaces the
-  // account of the one selected since (phase3-round2 task 3.1).
+  // A late `/me` read under a previous selection never replaces the account
+  // of the one made since (phase3-round2 task 3.1; LP4-10, change 01).
   setUser: (user) => {
     if (user && !answersSelection(user, useReportingContextStore.getState().membership)) return;
     set({ user, loaded: true });
@@ -32,6 +32,10 @@ export interface SelectedMembership {
    *  `X-TonyAI-Organisation`; left out by a selection made before Round 2,
    *  which the API reads in the person's one organisation. */
   organisationId?: string;
+  /** The person's company left their access (`GET /me` no longer knew it): with
+   *  no key, until they choose again. Kept with the selection, so neither the
+   *  gate nor a reload opens another company in its place (LP4-10, change 01). */
+  dropped?: true;
 }
 
 /**
@@ -51,16 +55,21 @@ function tabStorage(): Storage | null {
   }
 }
 
+function droppedMembership(userId: string, organisationId?: string): SelectedMembership {
+  return organisationId ? { userId, key: null, organisationId, dropped: true } : { userId, key: null, dropped: true };
+}
+
 function readStoredMembership(): SelectedMembership | null {
   try {
     const raw = tabStorage()?.getItem(MEMBERSHIP_STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object") {
-      const { userId, key, organisationId } = parsed as Record<string, unknown>;
+      const { userId, key, organisationId, dropped } = parsed as Record<string, unknown>;
       const org = typeof organisationId === "string" && organisationId ? organisationId : null;
       if (typeof userId === "string" && userId && typeof key === "string" && key) {
         return org ? { userId, key, organisationId: org } : { userId, key };
       }
+      if (typeof userId === "string" && userId && key === null && dropped === true) return droppedMembership(userId, org ?? undefined);
       // An organisation chosen before any of its memberships.
       if (typeof userId === "string" && userId && key === null && org) return { userId, key: null, organisationId: org };
     }
@@ -104,6 +113,11 @@ interface ReportingContextState {
   /** Choose an organisation before any of its memberships (phase3-round2 task
    *  3.1): its companies are read next, under `X-TonyAI-Organisation` alone. */
   selectOrganisation: (userId: string, organisationId: string) => void;
+  /** The selected company, or with none named its whole organisation, left the
+   *  person's access: none is selected, and the picker says so. */
+  dropMembership: (userId: string, organisationId?: string) => void;
+  /** Put back the selection a failed choice replaced. */
+  restoreMembership: (membership: SelectedMembership | null) => void;
   /** Drop the selection alone (a `company_selection_required` answer). */
   forgetMembership: () => void;
   /** Drop everything: the context and the selection. */
@@ -132,6 +146,15 @@ export const useReportingContextStore = create<ReportingContextState>((set, get)
     writeStoredMembership(membership);
     set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
   },
+  dropMembership: (userId, organisationId) => {
+    const membership = droppedMembership(userId, organisationId);
+    writeStoredMembership(membership);
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
+  },
+  restoreMembership: (membership) => {
+    writeStoredMembership(membership);
+    set({ membership, remembered: null, generation: nextGeneration(get(), membership) });
+  },
   forgetMembership: () => {
     writeStoredMembership(null);
     set({ membership: null, generation: nextGeneration(get(), null) });
@@ -154,15 +177,22 @@ export function isCurrentOrganisationGeneration(generation: number): boolean {
 
 /**
  * Whether an account read answers the tab's selection: always, unless the
- * selection names an organisation for this person and the answer was read in
- * another one (a response that arrived after a switch).
+ * selection names an organisation or a membership for this person and the
+ * answer was read in another one (a response that arrived after a switch).
  */
 export function answersSelection(
-  user: Pick<AuthUser, "id"> & Partial<Pick<AuthUser, "selectedOrganisationId">>,
+  user: Pick<AuthUser, "id"> & Partial<Pick<AuthUser, "selectedOrganisationId" | "selectedMembership">>,
   membership: SelectedMembership | null,
 ): boolean {
-  if (!membership?.organisationId || membership.userId !== user.id || user.selectedOrganisationId === undefined) return true;
-  return user.selectedOrganisationId === membership.organisationId;
+  if (!membership || membership.userId !== user.id) return true;
+  if (membership.organisationId && user.selectedOrganisationId !== undefined && user.selectedOrganisationId !== membership.organisationId) return false;
+  return membership.key === null || user.selectedMembership === undefined || user.selectedMembership === membership.key;
+}
+
+/** Whether two selections name the same membership of the same person. */
+export function sameSelection(a: SelectedMembership | null, b: SelectedMembership | null): boolean {
+  return a === b || (a !== null && b !== null && a.userId === b.userId && a.key === b.key
+    && (a.organisationId ?? null) === (b.organisationId ?? null) && a.dropped === b.dropped);
 }
 
 /** The selected organisation, only for the user it belongs to (phase3-round2-foundation). */
@@ -173,6 +203,11 @@ export function organisationIdFor(membership: SelectedMembership | null, userId:
 /** The selected membership's key, only for the user it belongs to. */
 export function membershipKeyFor(membership: SelectedMembership | null, userId: string | undefined): string | null {
   return membership && userId !== undefined && membership.userId === userId ? membership.key : null;
+}
+
+/** Whether this person's selected company was dropped and none chosen since. */
+export function membershipDroppedFor(membership: SelectedMembership | null, userId: string | undefined): boolean {
+  return membership?.dropped === true && userId !== undefined && membership.userId === userId;
 }
 
 /** A Supabase auth event in this tab — including another tab's sign-in or

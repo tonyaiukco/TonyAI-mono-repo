@@ -7,7 +7,18 @@ import type { Category, GrantKind, UserRole } from '@tonyai/shared-types';
  * whole organisation).
  */
 export type RequestMembership =
-  | { kind: 'company'; subsidiaryId: string }
+  | {
+      kind: 'company';
+      /** The company worked in: the reading and writing scope starts here. */
+      subsidiaryId: string;
+      /**
+       * The company of the stored assignment that gives the authority: the
+       * same company for a role held there, an assigned company above it for a
+       * super admin's inherited one (`company-authority.ts`). Look up the
+       * person's access row here, and never widen a scope by it.
+       */
+      authorityRootId: string;
+    }
   | { kind: 'central_reporter' }
   | { kind: 'organisation'; subsidiaryId: string | null };
 

@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Get, Param, Post, Query, UseGuards, type StreamableFile } from '@nestjs/common';
 import type { ReportIssuance, ReportIssuanceList, ReportIssuancePreview } from '@tonyai/shared-types';
+import { AnswersFile, fileAnswer } from '../common/file-answer';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { ParseUuidParamPipe } from '../common/parse-uuid-param.pipe';
@@ -33,59 +33,38 @@ export class ReportIssuancesController {
 
   /** The retained bytes, verified — never rendered again. */
   @Get(':id/pdf')
+  @AnswersFile()
   @UseGuards(IssuanceReaderGuard)
   async pdf(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUuidParamPipe) id: string,
-    @Res() res: Response,
-  ): Promise<void> {
+  ): Promise<StreamableFile> {
     const { bytes, filename } = await this.service.pdfOf(user, id);
-    res
-      .set({
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Content-Length': bytes.length,
-        // As the exports: a retained report is never cached on the way (PR D follow-up (16)).
-        'Cache-Control': 'no-store',
-      })
-      .send(bytes);
+    return fileAnswer(bytes, 'application/pdf', filename);
   }
 
   /** The issuance's retained dataset as a workbook (K5) — written on request, the PDF's figures exactly. */
   @Get(':id/xlsx')
+  @AnswersFile()
   @UseGuards(IssuanceReaderGuard)
   async xlsx(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUuidParamPipe) id: string,
-    @Res() res: Response,
-  ): Promise<void> {
+  ): Promise<StreamableFile> {
     const { body, filename } = await this.service.tablesOf(user, id, 'xlsx');
-    res
-      .set({
-        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Content-Length': Buffer.byteLength(body),
-        'Cache-Control': 'no-store',
-      })
-      .send(body);
+    return fileAnswer(body, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename);
   }
 
   /** The issuance's retained dataset as CSV (K5): identity on every row, English machine headers. */
   @Get(':id/csv')
+  @AnswersFile()
   @UseGuards(IssuanceReaderGuard)
   async csv(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUuidParamPipe) id: string,
-    @Res() res: Response,
-  ): Promise<void> {
+  ): Promise<StreamableFile> {
     const { body, filename } = await this.service.tablesOf(user, id, 'csv');
-    res
-      .set({
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store',
-      })
-      .send(body);
+    return fileAnswer(body, 'text/csv; charset=utf-8', filename);
   }
 }
 

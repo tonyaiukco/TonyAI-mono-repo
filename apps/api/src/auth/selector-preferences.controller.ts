@@ -6,6 +6,7 @@ import { type SelectorPreferencesDTO, type SelectorTarget } from '@tonyai/shared
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
 import { UUID_SHAPE } from '../common/parse-uuid-param.pipe';
 import { PrismaService } from '../prisma/prisma.service';
+import { offeredCompanies, readAuthoritySnapshot } from './company-authority';
 import { AllowUnselected } from './public.decorator';
 import { CurrentUser } from './current-user.decorator';
 import type { RequestUser } from './auth.types';
@@ -36,17 +37,18 @@ function selectable(userId: string): Prisma.OrganisationWhereInput {
   return { archivedAt: null, offboardedAt: null, memberships: { some: { profileId: userId, removedAt: null, acceptedAt: { not: null } } } };
 }
 
-function selectableCompanies(userId: string): Prisma.SubsidiaryWhereInput {
-  const organisationWideRoles: Prisma.EnumUserRoleFilter = { in: ['masterkey', 'auditor'] };
-  return {
-    retiredAt: null, organisation: selectable(userId), OR: [
-      {
-        organisation: { memberships: { some: { profileId: userId, role: organisationWideRoles, acceptedAt: { not: null }, removedAt: null } } },
-        OR: [{ parentId: null }, { nodeType: { not: 'sector_group' }, control: { not: 'associate' } }],
-      },
-      { access: { some: { userId, kind: 'assigned' } } },
-    ],
-  };
+/** The companies a person is offered in `organisationIds`, by the one rule `GET /me` lists its tiles with. */
+async function offeredIn(tx: Prisma.TransactionClient, userId: string, organisationIds: string[]): Promise<Set<string>> {
+  const memberships = await tx.organisationMembership.findMany({
+    where: { profileId: userId, organisationId: { in: organisationIds }, acceptedAt: { not: null }, removedAt: null, organisation: { archivedAt: null, offboardedAt: null } },
+    select: { organisationId: true },
+  });
+  const offered = new Set<string>();
+  for (const { organisationId } of memberships) {
+    const { role, nodes, access } = await readAuthoritySnapshot(tx, userId, organisationId);
+    if (role) for (const { node } of offeredCompanies(nodes, role, access)) offered.add(node.id);
+  }
+  return offered;
 }
 
 @Injectable()
@@ -57,8 +59,11 @@ export class SelectorPreferencesService {
     const organisations = await tx.hiddenOrganisation.findMany({
       where: { userId, organisation: selectable(userId) }, select: { organisationId: true }, orderBy: { organisationId: 'asc' },
     });
-    const companies = await tx.hiddenCompany.findMany({ where: { userId, subsidiary: selectableCompanies(userId) },
+    // A row outlives the access: it is left out while the company is not offered.
+    const stored = await tx.hiddenCompany.findMany({ where: { userId },
       select: { organisationId: true, subsidiaryId: true }, orderBy: { subsidiaryId: 'asc' } });
+    const offered = stored.length ? await offeredIn(tx, userId, [...new Set(stored.map(row => row.organisationId))]) : new Set<string>();
+    const companies = stored.filter(row => offered.has(row.subsidiaryId));
     return { hidden: [...organisations.map(row => ({ kind: 'organisation' as const, ...row })),
       ...companies.map(row => ({ kind: 'company' as const, ...row }))] };
   }
@@ -74,7 +79,7 @@ export class SelectorPreferencesService {
         else await tx.hiddenOrganisation.deleteMany({ where: { userId, organisationId } });
       } else {
         const subsidiaryId = target.subsidiaryId.toLowerCase();
-        if (!await tx.subsidiary.findFirst({ where: { id: subsidiaryId, organisationId, ...selectableCompanies(userId) }, select: { id: true } })) throw new ResourceNotFoundError('subsidiary_not_found');
+        if (!(await offeredIn(tx, userId, [organisationId])).has(subsidiaryId)) throw new ResourceNotFoundError('subsidiary_not_found');
         if (hidden) await tx.hiddenCompany.createMany({ data: [{ userId, organisationId, subsidiaryId }], skipDuplicates: true });
         else await tx.hiddenCompany.deleteMany({ where: { userId, organisationId, subsidiaryId } });
       }

@@ -202,6 +202,7 @@
     "bulk_preview_required": "Göndermeden önce güncel yükleme önizlemesini gözden geçirin.",
     "bulk_upload_not_draft": "Bu yükleme zaten gönderildi ya da silindi.",
     "bulk_upload_other_membership": "Bu yükleme başka bir şirket rolünüzle yapıldı. Devam etmek için o role geçin.",
+    "bulk_upload_outside_selected_company": "Bu dosyada seçili şirketin dışındaki şirketlerin satırları var. Devam etmek için üst şirkete geçin.",
     "bulk_columns_invalid": "Her alanın sütununu dosyanın sütunlarından seçin; her alana bir sütun.",
     "bulk_values_unanswered": "Yükleme gönderilmeden önce {count} değer için yanıt gerekiyor.",
     "bulk_mapping_not_found": "Kayıtlı eşleştirme bulunamadı",

@@ -1,9 +1,10 @@
-import { lockedCompanyBranch } from './company-branch';
+import { lockedSelectedBranch } from './company-branch';
 import { declarationSelection, INVENTORY_CATEGORIES } from '@tonyai/shared-types';
 import type { AcceptNoticeRequest, PublishedNoticeDTO } from '@tonyai/shared-types';
 import { assertRegistrationNotices, currentNotices, lockNoticeEditions, recordAcceptedEdition } from './reviewed-notices';
 import { createHash, randomUUID } from 'node:crypto';
 import { ResourceNotFoundError } from '../common/api-error';
+import { triggerRaise } from '../common/trigger-raise';
 import {
   BadRequestException,
   ForbiddenException,
@@ -417,6 +418,7 @@ export class AccessAdminService {
     const profileId = canonicalId(rawProfileId);
     const grant = normaliseGrant(input);
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+      await boundGrantWait(tx);
       const admin = await lockAndReadActor(tx, actor, organisationId, 'central_reporter.grant');
       const target = await findMember(tx, organisationId, profileId);
       if (can(target.role, 'scope.organisation')) throw new AccessRoleMismatchError();
@@ -519,6 +521,7 @@ export class AccessAdminService {
       throw new BadRequestException('Unknown category');
     }
     await mapAccessRefusals(this.prisma.$transaction(async (tx) => {
+      await boundGrantWait(tx);
       const admin = await lockAndReadActor(tx, actor, organisationId, 'users.set_access');
       const target = await findMember(tx, organisationId, profileId);
       // A scoped actor never learns which accounts are organisation-wide.
@@ -1576,9 +1579,20 @@ async function mapAccessRefusals<T>(write: Promise<T>): Promise<T> {
   try {
     return await write;
   } catch (err) {
+    if (triggerRaise(err, ['55P03'])) throw new AccessChangedError();
     throw accessTriggerRefusal(err) ?? err;
   }
 }
+
+/**
+ * A grant write waits for the steps that hold what it changes, and a bulk send
+ * may hold it for longer than this transaction may last (Codex review round 3,
+ * F28): the wait ends first, with the 409 of a change under way. For each
+ * lock: short enough for the usual two, the organisation's administration
+ * behind another such write and then the category. More in a row can still
+ * reach the transaction's limit.
+ */
+const boundGrantWait = (tx: Prisma.TransactionClient) => tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
 
 // The first key of the two-int advisory-lock form, so these locks share no key
 // with the lifecycle protocol's period locks ("TPLK") — "TADM".
@@ -1775,7 +1789,10 @@ export async function lockAndReadSelectorActor(
     throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
   }
   if (role === 'super_admin' && actor.membership?.kind === 'company') {
-    const ids = await lockedCompanyBranch(tx, organisationId, actor.membership.subsidiaryId);
+    const ids = await lockedSelectedBranch(tx, organisationId, actor.membership);
+    // Moved out of the root's branch since the request was admitted: no
+    // authority stands here any more, as when the assignment is withdrawn.
+    if (!ids.length) throw new ForbiddenException((capability && REFUSAL[capability]) ?? 'Your role cannot perform this operation.');
     return { ...actor, role, scope: new Set(ids) };
   }
   return { ...actor, role, scope };
@@ -1784,7 +1801,8 @@ export async function lockAndReadSelectorActor(
 /**
  * The role and companies an actor acts with now (phase3 design D3), from its
  * rows as they stand: the organisation-wide role over the whole organisation;
- * the role of its row in the selected company, there only; under the central
+ * the role of its row at the authority root of the selected company, in the
+ * selected company only; under the central
  * reporter membership a standard user's, in the grant's companies. A role
  * withdrawn since the request was admitted acts with none, as does a request
  * under no membership (a person with no company row). An actor built
@@ -1804,8 +1822,10 @@ function actingRole(
   // the role left on the profile (owner review of phase3, P1).
   if (membership === null) return { role: null, scope: new Set() };
   if (membership.kind === 'company') {
-    const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.subsidiaryId);
-    return row && isCompanyRole(row.role) ? { role: row.role, scope: new Set([row.subsidiaryId]) } : { role: null, scope: new Set() };
+    const row = rows.find((r) => r.kind !== 'central_reporter' && r.subsidiaryId === membership.authorityRootId);
+    // Only a super admin's assignment reaches a company below it.
+    const reaches = membership.authorityRootId === membership.subsidiaryId || row?.role === 'super_admin';
+    return row && isCompanyRole(row.role) && reaches ? { role: row.role, scope: new Set([membership.subsidiaryId]) } : { role: null, scope: new Set() };
   }
   if (membership.kind === 'central_reporter') {
     const grant = rows.filter((r) => r.kind === 'central_reporter');

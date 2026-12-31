@@ -392,3 +392,26 @@ export function actorStub<T extends { role?: unknown; organisationId?: unknown; 
     };
   };
 }
+
+/**
+ * What the one statement of `readAuthoritySnapshot` answers: nothing without a
+ * standing membership (`role` null); else a row per company the member's role
+ * or a super-admin row reaches — the companies of the rows alone otherwise —
+ * again for each further access row held there, or one row with no company.
+ */
+export function authorityRows(
+  memberRole: string | null,
+  nodes: readonly { id: string; parentId?: string | null; nodeType?: unknown; control?: unknown; retiredAt?: Date | null }[],
+  access: readonly { subsidiaryId: string; kind: string; role: string; categories?: readonly string[]; reported?: readonly string[] }[],
+) {
+  if (memberRole === null) return [];
+  const whole = ['masterkey', 'auditor'].includes(memberRole) || access.some((a) => a.role === 'super_admin' && a.kind !== 'central_reporter');
+  const none = { kind: null as string | null, role: null as string | null, categories: null as string[] | null, reported: null as string[] | null };
+  const rows = nodes.flatMap(({ id, parentId = null, nodeType = 'company', control = 'controlled', retiredAt = null }) => {
+    const node = { memberRole, id: id as string | null, parentId, nodeType, control, retiredAt };
+    const held = access.filter((a) => a.subsidiaryId === id);
+    if (held.length) return held.map((a) => ({ ...node, kind: a.kind as string | null, role: a.role as string | null, categories: [...(a.categories ?? [])] as string[] | null, reported: [...(a.reported ?? [])] as string[] | null }));
+    return whole ? [{ ...node, ...none }] : [];
+  });
+  return rows.length ? rows : [{ memberRole, id: null, parentId: null, nodeType: null, control: null, retiredAt: null, ...none }];
+}

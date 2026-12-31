@@ -107,7 +107,7 @@ describe('authorisedCompanies and assertMayUpload — the selected membership', 
     role: 'standard_user',
     accessibleSubsidiaryIds: [A],
     categoryGrants: { [A]: ['Mobile Combustion'] },
-    membership: { kind: 'company', subsidiaryId: A },
+    membership: { kind: 'company', subsidiaryId: A, authorityRootId: A },
   };
   const reporter: RequestUser = {
     ...base,

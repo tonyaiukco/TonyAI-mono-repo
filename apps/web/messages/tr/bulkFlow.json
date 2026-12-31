@@ -155,6 +155,7 @@
     "sent": "Yükleme gönderildi.",
     "done": "Tüm paketler incelemeye gönderildi.",
     "unfinished": "Yükleme tamamlanmadı. Burada ya da Son yüklemeler'den devam edin.",
+    "unfinishedElsewhere": "Burada yapılacak bir şey kalmadı, ancak yükleme tamamlanmadı: burada görünmeyen paketler bekliyor. Devam etmek için üst şirkete geçin.",
     "interrupted": "Paketlerin oluşturulması durdu. Hiçbir şey iki kez saklanmaz: kalanları oluşturmak için devam edin.",
     "resume": "Devam et",
     "resuming": "Devam ediliyor…",

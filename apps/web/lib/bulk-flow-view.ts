@@ -596,6 +596,8 @@ export interface HeldPackageEvidence<F> {
   byPackage: Record<string, F[]>;
   /** "Tüm paketlere ekle": files for every package of the upload. */
   all: F[];
+  /** The packages (`packageKey`) that took a file of `all` already: it does not go to them again. */
+  taken?: ReadonlyMap<F, ReadonlySet<string>>;
 }
 
 export function emptyHeldEvidence<F>(): HeldPackageEvidence<F> {
@@ -642,10 +644,14 @@ export interface BulkSendOutcome {
   uploadId: string;
   /** The formation as last read; null when it could not be read (the connection dropped). */
   formation: BulkPackagesResultDTO | null;
-  /** The error that stopped formation, when it did. */
+  /**
+   * The error that stopped formation, when it did, beside what was formed before
+   * it or beside none; or the one that kept the whole upload's state from being
+   * read after the submission. A resume answers either.
+   */
   formationError: unknown;
   packages: PackageResult[];
-  /** Rows waiting for a package, or a package not submitted: resumed from "Son yüklemeler". */
+  /** Rows waiting for a package, or a package not submitted, one the caller may not read too: resumed from "Son yüklemeler". */
   unfinished: boolean;
 }
 
@@ -660,22 +666,36 @@ export interface BulkSendDeps<F extends { name: string }> {
 /** How many formation steps one send or resume takes before it leaves the rest to "Son yüklemeler". */
 export const MAX_FORMATION_STEPS = 50;
 
+const OUTSIDE_SELECTED = "bulk_upload_outside_selected_company";
+/** The step ended on a company outside the selected one (D-20261230-08): the next is refused whole, and its answer lost. */
+const outsideSelected = (result: BulkPackagesResultDTO) => result.refused.some((r) => r.code === OUTSIDE_SELECTED);
+
 /**
- * Forms the upload's packages until no row waits or a step forms nothing
- * (an entity the record path keeps refusing): `first` is the send's own
+ * Forms the upload's packages until no row waits, a step forms nothing (an
+ * entity the record path keeps refusing) or one ends outside the selected
+ * company: `first` is the send's own
  * formation, or null when it stopped and must be resumed. Idempotent on the
  * server, so calling again stores nothing twice.
+ *
+ * A company that left the selected one between two steps has the next refused
+ * whole: `formationError` is that refusal, the one answer that says what to do,
+ * beside what the steps before it formed (Codex review round 4, F36).
  */
 export async function formUntilSettled(
   formPackages: (uploadId: string) => Promise<BulkPackagesResultDTO>,
   uploadId: string,
   first: BulkPackagesResultDTO | null,
-): Promise<BulkPackagesResultDTO> {
-  let result = first ?? (await formPackages(uploadId));
-  for (let step = 1; step < MAX_FORMATION_STEPS && result.stagedRows > 0 && result.formed > 0; step += 1) {
-    result = await formPackages(uploadId);
+): Promise<{ formation: BulkPackagesResultDTO; formationError: unknown }> {
+  let formation = first ?? (await formPackages(uploadId));
+  for (let step = 1; step < MAX_FORMATION_STEPS && formation.stagedRows > 0 && formation.formed > 0 && !outsideSelected(formation); step += 1) {
+    try {
+      formation = await formPackages(uploadId);
+    } catch (formationError) {
+      if (codeOf(formationError) !== OUTSIDE_SELECTED) throw formationError;
+      return { formation, formationError };
+    }
   }
-  return result;
+  return { formation, formationError: null };
 }
 
 const OPEN_PACKAGE: readonly FuelBatchStatus[] = ["draft", "rejected"];
@@ -739,7 +759,7 @@ export async function finishPackages<F extends { name: string }>(
   const waiting = open.filter((p) => p.status === "draft");
   for (const file of held.all) {
     // One call carries at most FUEL_BULK_SUBMIT_MAX packages: a larger upload goes in groups.
-    for (const group of inGroups(waiting.map((p) => p.fuelBatchId))) {
+    for (const group of inGroups(waiting.filter((p) => !held.taken?.get(file)?.has(packageKey(p))).map((p) => p.fuelBatchId))) {
       try {
         const answer = await deps.uploadToPackages(group, file);
         for (const a of answer.attached) attached.add(a.fuelBatchId);
@@ -830,29 +850,55 @@ export function sendWaits<F>(
  * The held evidence still meant for a package the panel may send: files held
  * for a package no longer open (sent again from its package sheet meanwhile,
  * or decided) are dropped when the panel reads its packages again (external
- * review P2), so they are neither offered nor sent.
+ * review P2), so they are neither offered nor sent. Files for an entity with
+ * no package yet wait for it.
  */
 export function heldForOpenPackages<F>(
   held: HeldPackageEvidence<F>,
   packages: readonly Pick<PackageResult, "status" | "subsidiaryId" | "locationId">[],
 ): HeldPackageEvidence<F> {
   const open = new Set(packages.filter((p) => OPEN_PACKAGE.includes(p.status)).map((p) => packageKey(p)));
-  return { ...held, byPackage: Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => open.has(key))) };
+  const known = new Set(packages.map((p) => packageKey(p)));
+  return { ...held, byPackage: Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => open.has(key) || !known.has(key))) };
+}
+
+/**
+ * What a send or a submission leaves held (Codex review round 5, F41): the
+ * files a package is still to come for. All of them when formation stopped
+ * before the packages were read; else those of an entity with no package yet,
+ * and the files for every package while rows wait or when no draft was there to
+ * take them, each with the packages that took it: the API stores a photo or a
+ * sheet attached twice as two documents.
+ */
+export function heldAfterSend<F extends { name: string }>(
+  held: HeldPackageEvidence<F>,
+  { formation, packages }: Pick<BulkSendOutcome, "formation" | "packages">,
+): HeldPackageEvidence<F> {
+  if (formation === null) return held;
+  const known = new Set(formation.packages.map((p) => packageKey(p)));
+  const byPackage = Object.fromEntries(Object.entries(held.byPackage).filter(([key]) => !known.has(key)));
+  const drafts = new Set(formation.packages.filter((p) => p.status === "draft").map((p) => p.fuelBatchId));
+  if (drafts.size > 0 && formation.stagedRows === 0) return { byPackage, all: [] };
+  const took = (file: F) =>
+    packages.filter((p) => drafts.has(p.fuelBatchId) && !p.evidenceFailures.some((f) => f.fileName === file.name)).map((p) => packageKey(p));
+  return { byPackage, all: held.all, taken: new Map(held.all.map((file) => [file, new Set([...(held.taken?.get(file) ?? []), ...took(file)])])) };
 }
 
 /**
  * The panel's line after a send (external reviews 2 and 3, D9), naming what is
  * there: a returned package left — not sent, its document or its submit
  * refused — is `returnedLeft`; a draft still waiting (a recalled one too) is
- * `unfinished`; `done` only when some package was submitted or is past draft
+ * `unfinished`, and one the caller may not read `unfinishedElsewhere`, where
+ * the screen has nothing to resume; `done` only when some package was submitted or is past draft
  * and none waits; no package, or only withdrawn ones, is `nothingSent`.
  */
-export type SendResultKey = "interrupted" | "unfinished" | "done" | "returnedLeft" | "nothingSent";
+export type SendResultKey = "interrupted" | "unfinished" | "unfinishedElsewhere" | "done" | "returnedLeft" | "nothingSent";
 
-export function sendResultKey(outcome: Pick<BulkSendOutcome, "formation" | "unfinished" | "packages">): SendResultKey {
+export function sendResultKey(outcome: Pick<BulkSendOutcome, "formation" | "unfinished" | "packages"> & { formationError?: unknown }): SendResultKey {
   if (outcome.formation === null) return "interrupted";
   if (outcome.packages.some((p) => p.outcome.kind === "returned")) return "returnedLeft";
-  if (outcome.unfinished || outcome.packages.some((p) => p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed")) return "unfinished";
+  if (outcome.packages.some((p) => p.outcome.kind === "needs_evidence" || p.outcome.kind === "failed")) return "unfinished";
+  if (outcome.unfinished) return outcome.formationError == null && outcome.formation.stagedRows === 0 ? "unfinishedElsewhere" : "unfinished";
   const sent = outcome.packages.some((p) => p.outcome.kind === "submitted" || (p.outcome.kind === "not_open" && p.status !== "withdrawn"));
   return sent ? "done" : "nothingSent";
 }
@@ -866,7 +912,8 @@ export function newerWins(): { begin(): number; isLatest(run: number): boolean }
   return { begin: () => ++latest, isLatest: (run) => run === latest };
 }
 
-function unfinishedAfter(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
+/** Whether something the screen shows still waits. That nothing does is no word on the packages it does not show. */
+function waitsOnScreen(formation: BulkPackagesResultDTO, packages: readonly PackageResult[]): boolean {
   // A returned package is its approver's decision, not unfinished work (D9).
   return formation.stagedRows > 0 || packages.some((p) => p.outcome.kind !== "submitted" && p.outcome.kind !== "not_open" && p.outcome.kind !== "returned");
 }
@@ -892,6 +939,14 @@ export async function sendBulkUpload<F extends { name: string }>(
 /**
  * Resuming an unfinished upload, or the send's own second half: forms what
  * remains, attaches the held evidence and submits each package that has it.
+ * Stopped while forming, it attaches and submits nothing: the packages are
+ * those the screen already showed.
+ *
+ * Whether the upload is then finished is the API's to say: a package of a
+ * company outside the selected one waits unlisted (Codex review round 5, F40).
+ * It is asked with the packages step, whose answer counts the whole upload and
+ * which every API version has. That forms nothing: it is asked only when no row
+ * waits, and rows are staged by the send alone.
  */
 export async function continueBulkUpload<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "formPackages" | "uploadToPackage" | "uploadToPackages" | "submitPackages">,
@@ -899,14 +954,22 @@ export async function continueBulkUpload<F extends { name: string }>(
   held: HeldPackageEvidence<F>,
   options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<BulkSendOutcome> {
-  let formation: BulkPackagesResultDTO;
+  let settled: Awaited<ReturnType<typeof formUntilSettled>>;
   try {
-    formation = await formUntilSettled(deps.formPackages, uploadId, options.first ?? null);
+    settled = await formUntilSettled(deps.formPackages, uploadId, options.first ?? null);
   } catch (formationError) {
-    return { uploadId, formation: null, formationError, packages: [], unfinished: true };
+    return { uploadId, formation: null, formationError, packages: [...(options.previous ?? [])], unfinished: true };
   }
+  const { formation, formationError } = settled;
   const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld, previous: options.previous });
-  return { uploadId, formation, formationError: null, packages, unfinished: unfinishedAfter(formation, packages) };
+  const outcome = { uploadId, formation, formationError, packages, unfinished: true };
+  if (waitsOnScreen(formation, packages)) return outcome;
+  if (!formation.unfinished) return { ...outcome, unfinished: false };
+  try {
+    return { ...outcome, unfinished: (await deps.formPackages(uploadId)).unfinished };
+  } catch (error) {
+    return { ...outcome, formationError: error };
+  }
 }
 
 /**

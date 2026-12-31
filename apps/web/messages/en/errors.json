@@ -202,6 +202,7 @@
     "bulk_preview_required": "Review the current upload preview before sending.",
     "bulk_upload_not_draft": "This upload was already sent or discarded.",
     "bulk_upload_other_membership": "This upload was made under another of your company roles. Switch to that role to continue it.",
+    "bulk_upload_outside_selected_company": "This file has rows for companies outside the selected company. Switch to the company above it to continue.",
     "bulk_columns_invalid": "Choose each field's column from the file's columns, one column per field.",
     "bulk_values_unanswered": "{count} values still need an answer before the upload can be sent.",
     "bulk_mapping_not_found": "Saved choice not found",

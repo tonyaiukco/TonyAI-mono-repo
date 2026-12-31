@@ -3,6 +3,7 @@ import { CATEGORIES, type Category, type UserRole } from '@/lib/types';
 import { copyFor } from '@/lib/i18n/testing';
 import { MESSAGES } from '@/messages';
 import { closedCategories, entryCompanies, categoryGate, categoryGateMessage, fallbackCategory, offeredCategories, type EntryUser } from './entry-categories-view';
+import { entryNodes } from './retired-nodes';
 
 /**
  * Spec "Data Entry offers a standard user only granted categories"
@@ -102,6 +103,13 @@ describe('entryCompanies — the companies Data Entry offers (inc26-group-tree)'
       node('C', 'child_company'), node('X', 'company', 'associate'),
     ];
     expect(entryCompanies(list).map((s) => s.id)).toEqual(['H', 'A', 'B', 'C']);
+  });
+
+  it('keeps a company marked inactive and drops a retired one from new entry (D-20261230-07)', () => {
+    const company = (id: string, reportingStatus: 'active' | 'inactive', retiredAt: string | null) =>
+      ({ id, nodeType: 'company' as const, control: 'controlled' as const, reportingStatus, retiredAt });
+    const list = [company('A', 'active', null), company('I', 'inactive', null), company('R', 'active', '2026-12-01T00:00:00Z')];
+    expect(entryNodes(entryCompanies(list)).map((s) => s.id)).toEqual(['A', 'I']);
   });
 });
 

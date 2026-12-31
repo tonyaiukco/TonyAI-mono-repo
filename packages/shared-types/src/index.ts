@@ -2040,6 +2040,15 @@ export interface RegistrationRequest {
 export const MEMBERSHIP_HEADER = 'X-TonyAI-Membership';
 /** The header value of the central reporter membership ("Merkezi raportör"). */
 export const CENTRAL_REPORTER_MEMBERSHIP = 'central_reporter';
+/**
+ * The request header (`true`) with which a client asks `GET /me` and
+ * `PATCH /me/preferences` for a super admin's inherited companies as well
+ * (LP4-10, change 01). Without it `memberships` lists the stored ones and, when
+ * it is selected, the inherited one alone. A web from before the change does
+ * not send it: that web answers a refused selection by opening the default
+ * company, so it is offered no company an older API would refuse.
+ */
+export const INHERITED_COMPANIES_HEADER = 'X-TonyAI-Inherited-Companies';
 
 /**
  * One membership of the signed-in person (`GET /me`; phase3 design D4): a
@@ -2066,6 +2075,10 @@ export interface MembershipDTO {
   /** For an organisation-wide role: the root company, whose selection shows
    *  the whole organisation. */
   root: boolean;
+  /** The company whose stored assignment gives the authority: its own id for a
+   *  role held there, an assigned company above it for a super admin's
+   *  inherited company; null for the other kinds. Absent from an older API. */
+  authorityRootId?: string | null;
 }
 
 /** A category a central reporter enters for a company, closed for that
@@ -2091,6 +2104,10 @@ export interface AuthUser {
   /** The membership this answer was read under (its `key`), or null when none
    *  is selected and the person has several. */
   selectedMembership: string | null;
+  /** The authority root of `selectedMembership` (`MembershipDTO.authorityRootId`),
+   *  stated here because a retired selection has no tile; null for the other
+   *  kinds and no selection. Absent from an older API. */
+  selectedAuthorityRoot?: string | null;
   /** The categories closed for the caller under the selected company
    *  membership because a central reporter enters them (a standard user's
    *  data entry shows a notice for each); empty otherwise. */
@@ -3762,6 +3779,10 @@ export const DOMAIN_ERROR_STATUS = Object.freeze({
    *  releasing its rows) under another membership of its uploader than the
    *  one it was made under (security review 11.3, F2). */
   bulk_upload_other_membership: 409,
+  /** A step of an upload whose rows name a company the caller's assignment
+   *  reaches and the selected company below it does not: nothing is stored,
+   *  skipped or released, and the step is taken under the company above. */
+  bulk_upload_outside_selected_company: 409,
   /** A column chosen for a field that the file does not have, or one column for two fields. */
   bulk_columns_invalid: 400,
   /** A send while values are still to be answered. params: `count` — the distinct values asked. */

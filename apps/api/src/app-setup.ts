@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { ScopeStandsInterceptor } from './auth/scope-stands.interceptor';
 import { CodedValidationPipe, GLOBAL_VALIDATION_OPTIONS } from './common/coded-validation.pipe';
 import { HttpExceptionFilter } from './observability/http-exception.filter';
 import type { JsonLogger } from './observability/json-logger';
@@ -33,5 +34,7 @@ export function configureApp(
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(new CodedValidationPipe(GLOBAL_VALIDATION_OPTIONS));
   if (options.requestLogging ?? true) app.useGlobalInterceptors(new LoggingInterceptor(logger));
+  // Innermost: within the request's capacity permit, and before its log line.
+  app.useGlobalInterceptors(app.get(ScopeStandsInterceptor));
   app.useGlobalFilters(new HttpExceptionFilter(logger));
 }

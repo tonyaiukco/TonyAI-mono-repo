@@ -1,4 +1,4 @@
-import { companyBranch } from './company-branch';
+import { branchOf, companyAuthorities, readAuthoritySnapshot, type AuthoritySnapshot } from './company-authority';
 import { requireNotices } from './reviewed-notices';
 import { NOTICE_BOOTSTRAP_KEY } from './public.decorator';
 import {
@@ -12,7 +12,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { ALLOW_UNSELECTED_KEY, IS_PUBLIC_KEY, STAFF_ONLY_KEY } from './public.decorator';
-import { activeMemberships, resolveOrganisation, type ActiveMembership } from './organisation-membership';
+import { activeMemberships, resolveOrganisation } from './organisation-membership';
 import { tokenVerifier, TokenVerificationError } from './token-verifier';
 import { AccountDisabledError, CompanySelectionRequiredError, SessionRevokedError } from './access-errors';
 import { errorBody, ResourceNotFoundError } from '../common/api-error';
@@ -112,7 +112,7 @@ export class SupabaseAuthGuard implements CanActivate {
 
     const profile = await this.prisma.profile.findUnique({
       where: { id: userId },
-      include: { subsidiaryAccess: true, organisation: { select: { offboardedAt: true } } },
+      include: { organisation: { select: { offboardedAt: true } } },
     });
     if (!profile) {
       throw new UnauthorizedException('No profile found for this user');
@@ -156,9 +156,8 @@ export class SupabaseAuthGuard implements CanActivate {
       { allowUnselected: !!allowUnselected, homeOffboarded: !!profile.organisation?.offboardedAt },
     );
     const header = request.headers[MEMBERSHIP_HEADER.toLowerCase()] as string | string[] | undefined;
-    const access = await readAccess(this.prisma, membershipProfile(profile, organisation), typeof header === 'string' ? header : undefined, {
-      allowUnselected: !!allowUnselected,
-    });
+    const member = { id: profile.id, organisationId: organisation?.organisationId ?? null };
+    const access = await readAccess(this.prisma, member, typeof header === 'string' ? header : undefined, { allowUnselected: !!allowUnselected });
 
     const user: RequestUser = {
       id: profile.id,
@@ -175,33 +174,6 @@ export class SupabaseAuthGuard implements CanActivate {
   }
 }
 
-/** An access row as the scope rule reads it. */
-interface AccessRow {
-  subsidiaryId: string;
-  kind: string;
-  role: string;
-  categories: string[] | null;
-}
-
-/**
- * The profile `readAccess` reads, inside one organisation membership: its
- * organisation, its role there, and that organisation's access rows alone. No
- * membership: no organisation, so no company and no power (`readAccess`
- * default-denies) and the least role — the role left on the profile is never used.
- */
-export function membershipProfile(
-  profile: { role: RequestUser['role']; subsidiaryAccess: Array<AccessRow & { organisationId: string }> },
-  membership: ActiveMembership | null,
-): { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] } {
-  // The least role: an organisation-wide role held elsewhere acts nowhere here.
-  if (!membership) return { organisationId: null, role: 'standard_user', subsidiaryAccess: [] };
-  return {
-    organisationId: membership.organisationId,
-    role: membership.role,
-    subsidiaryAccess: profile.subsidiaryAccess.filter((a) => a.organisationId === membership.organisationId),
-  };
-}
-
 /** What the guard resolves from a profile and a selection (phase3 design D3). */
 export type ResolvedAccess = Pick<
   RequestUser,
@@ -211,15 +183,19 @@ export type ResolvedAccess = Pick<
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A profile's scope under the membership `selection` names, as every request
- * reads it (INC-2.6 §1; phase3 design D3). Here rather than inline so a long
- * request can read it again at its write (`currentReader`).
+ * A person's scope in one organisation under the membership `selection` names,
+ * as every request reads it (INC-2.6 §1; phase3 design D3). Here rather than
+ * inline so a long request can read it again at its write (`currentReader`)
+ * and a read before it answers (`ScopeStandsInterceptor`).
  *
  *  - A masterkey or an auditor keeps the organisation-wide role and scope; a
  *    selected company of the organisation that holds records only sets
  *    `viewSubsidiaryId` (null for the root company or no selection).
  *  - A person with company roles acts with the role of the selected company's
- *    row. A super admin reads its branch, a standard user its company. Under central reporting,
+ *    row. A super admin reads its branch, a standard user its company. A
+ *    company with no row of its own, below an assigned super-admin company, is
+ *    selectable too: the same role, narrowed to that company's branch
+ *    (LP4-10, change 01). Under central reporting,
  *    as a standard user in the grant's companies and categories alone,
  *    whatever role the grant names. With one membership the selection may be
  *    left out; with several it must be named (`company_selection_required`)
@@ -230,65 +206,66 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  *  - A selection that names nothing the person holds — another organisation's
  *    company included — is answered as an unknown company.
  *
- * Access rows are intersected with the profile's OWN organisation: a stray row
- * pointing at another tenant's subsidiary grants nothing.
+ * The role, the rows and the tree are of one moment (`readAuthoritySnapshot`):
+ * a role read before them would be given what they became since. Rows of
+ * another organisation are never read.
  */
 export async function readAccess(
-  prisma: Pick<PrismaService, 'subsidiary' | 'userSubsidiaryAccess' | '$queryRaw'>,
-  profile: { organisationId: string | null; role: RequestUser['role']; subsidiaryAccess: AccessRow[] },
+  prisma: Pick<PrismaService, '$queryRaw'>,
+  member: { id: string; organisationId: string | null },
   selection: string | null | undefined,
   options: { allowUnselected?: boolean } = {},
 ): Promise<ResolvedAccess> {
-  const none = (role: RequestUser['role']): ResolvedAccess => ({
-    role,
-    accessibleSubsidiaryIds: [],
-    categoryGrants: {},
-    grantKinds: {},
-    membership: null,
-    viewSubsidiaryId: null,
-    closedCategories: {},
-  });
+  // No organisation → default-deny, for every role, whatever company is named:
+  // TonyAI personnel keep theirs selected on the routes that read no organisation.
+  if (!member.organisationId) return noAccess('standard_user');
+  return resolveAccess(await readAuthoritySnapshot(prisma, member.id, member.organisationId), selection, options);
+}
+
+const noAccess = (role: RequestUser['role']): ResolvedAccess => ({
+  role,
+  accessibleSubsidiaryIds: [],
+  categoryGrants: {},
+  grantKinds: {},
+  membership: null,
+  viewSubsidiaryId: null,
+  closedCategories: {},
+});
+
+/** {@link readAccess} over a snapshot already read. */
+export function resolveAccess(
+  { role: held, nodes, access: rows }: AuthoritySnapshot,
+  selection: string | null | undefined,
+  options: { allowUnselected?: boolean } = {},
+): ResolvedAccess {
   // No membership acted under: a company role holds power only through a live
   // row of the selected company, so a person with company roles and none
   // selected (none held — the last one withdrawn — or several and none named)
   // acts as the least company role, with no company: never with the role
   // left on the profile (owner review of phase3, P1).
-  const unselected = (): ResolvedAccess => none(can(profile.role, 'scope.granted') ? 'standard_user' : profile.role);
+  const unselected = (): ResolvedAccess => noAccess('standard_user');
   const named = selection?.trim() ? selection.trim().toLowerCase() : null;
-  // No organisation → default-deny, for every role. Otherwise a null
-  // `organisationId` would make the organisation-wide query below an
-  // unfiltered `findMany` and expose EVERY subsidiary across all tenants.
-  if (!profile.organisationId) return unselected();
+  // Nothing stands any more: as a person with no company, whose every selection is unknown.
+  const role = held ?? 'standard_user';
 
-  if (can(profile.role, 'scope.organisation')) {
-    const subs = await prisma.subsidiary.findMany({
-      where: { organisationId: profile.organisationId },
-      select: { id: true, parentId: true, nodeType: true, control: true },
-      // A stable order: the same caller gets the same list on every request.
-      orderBy: { id: 'asc' },
-    });
+  if (can(role, 'scope.organisation')) {
     let viewSubsidiaryId: string | null = null;
     if (named !== null) {
-      const node = subs.find((n) => n.id === named);
+      const node = nodes.find((n) => n.id === named);
       // Only a company the picker offers (one that holds records, or the root).
       if (!node || (node.parentId !== null && !holdsRecords(node))) throw new ResourceNotFoundError('subsidiary_not_found');
       viewSubsidiaryId = node.parentId === null ? null : node.id;
     }
     return {
-      ...none(profile.role),
-      accessibleSubsidiaryIds: subs.map((n) => n.id),
+      ...noAccess(role),
+      accessibleSubsidiaryIds: nodes.map((n) => n.id),
       membership: { kind: 'organisation', subsidiaryId: named },
       viewSubsidiaryId,
     };
   }
 
-  if (!can(profile.role, 'scope.granted')) return none(profile.role); // a role this build does not know gets nothing
+  if (!can(role, 'scope.granted')) return noAccess(role); // a role this build does not know gets nothing
 
-  const ids = [...new Set(profile.subsidiaryAccess.map((a) => a.subsidiaryId))];
-  const sameOrg = ids.length
-    ? new Set((await prisma.subsidiary.findMany({ where: { id: { in: ids }, organisationId: profile.organisationId }, select: { id: true } })).map((s) => s.id))
-    : new Set<string>();
-  const rows = profile.subsidiaryAccess.filter((a) => sameOrg.has(a.subsidiaryId));
   const companyRows = rows.filter((a) => !isGrantKind(a.kind) || a.kind === 'assigned');
   const grantRows = rows.filter((a) => a.kind === 'central_reporter');
   const keys = [...companyRows.map((a) => a.subsidiaryId), ...(grantRows.length ? [CENTRAL_REPORTER_MEMBERSHIP] : [])];
@@ -314,29 +291,33 @@ export async function readAccess(
       grantKinds[row.subsidiaryId] = 'central_reporter';
     }
     // Entry and nothing more, whatever role the grant names (design D3).
-    return { ...none('standard_user'), accessibleSubsidiaryIds, categoryGrants, grantKinds, membership: { kind: 'central_reporter' } };
+    return { ...noAccess('standard_user'), accessibleSubsidiaryIds, categoryGrants, grantKinds, membership: { kind: 'central_reporter' } };
   }
 
   if (!UUID_SHAPE.test(key)) throw new ResourceNotFoundError('subsidiary_not_found');
   const row = companyRows.find((a) => a.subsidiaryId === key);
-  if (!row || !isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
+  if (!row) {
+    const inherited = companyAuthorities(nodes, companyRows).get(key);
+    if (!inherited) throw new ResourceNotFoundError('subsidiary_not_found');
+    return {
+      ...noAccess(inherited.role),
+      accessibleSubsidiaryIds: branchOf(nodes, key),
+      grantKinds: { [inherited.rootId]: 'assigned' },
+      membership: { kind: 'company', subsidiaryId: key, authorityRootId: inherited.rootId },
+    };
+  }
+  if (!isCompanyRole(row.role)) throw new ResourceNotFoundError('subsidiary_not_found');
   const access: ResolvedAccess = {
-    ...none(row.role),
-    accessibleSubsidiaryIds: row.role === 'super_admin'
-      ? await companyBranch(prisma, profile.organisationId, row.subsidiaryId)
-      : [row.subsidiaryId],
+    ...noAccess(row.role),
+    accessibleSubsidiaryIds: row.role === 'super_admin' ? branchOf(nodes, row.subsidiaryId) : [row.subsidiaryId],
     grantKinds: { [row.subsidiaryId]: 'assigned' },
-    membership: { kind: 'company', subsidiaryId: row.subsidiaryId },
+    membership: { kind: 'company', subsidiaryId: row.subsidiaryId, authorityRootId: row.subsidiaryId },
   };
   if (can(row.role, 'scope.categories')) {
     // A category a central reporter enters for this company is closed for its
     // own standard users (design D7): masked here, never edited on the row, so
-    // narrowing the grant reopens it by itself.
-    const reported = await prisma.userSubsidiaryAccess.findMany({
-      where: { subsidiaryId: row.subsidiaryId, organisationId: profile.organisationId, kind: 'central_reporter' },
-      select: { categories: true },
-    });
-    const closedSet = new Set(reported.flatMap((g) => g.categories));
+    // narrowing the grant reopens it by itself. Of the same moment as the tick.
+    const closedSet = new Set(row.reported);
     const ticked = (row.categories ?? []).filter(isCategory);
     access.categoryGrants = { [row.subsidiaryId]: ticked.filter((c) => !closedSet.has(c)) };
     const closed = ticked.filter((c) => closedSet.has(c));

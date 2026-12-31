@@ -6,6 +6,8 @@
   "current": "Şu anki",
   "logoAlt": "{name} logosu",
   "opening": "Açılıyor…",
+  "droppedNoneLeft": "Seçtiğiniz şirkete artık erişiminiz yok.",
+  "dropped": "Seçtiğiniz şirkete artık erişiminiz yok. Aşağıdaki liste güncel; başka bir şirket seçin.",
   "currentOrganisation": "Şu anki kuruluş",
   "openOrganisation": "Bu kuruluşu aç",
   "empty": {

@@ -14,9 +14,11 @@ import { apiTokenIssuer } from './db';
 export interface HttpApp {
   app: INestApplication;
   base: string;
+  /** A bearer token of `userId`, for a guard run on its own. */
+  token(userId: string): Promise<string>;
   /** A request as `userId`, JSON in and out; `membership` names the selected company membership,
    *  `organisation` the organisation (`X-TonyAI-Organisation`, phase3-round2-foundation). */
-  call(userId: string, method: string, path: string, body?: unknown, membership?: string, organisation?: string): Promise<Answer>;
+  call(userId: string, method: string, path: string, body?: unknown, membership?: string, organisation?: string, extra?: Record<string, string>): Promise<Answer>;
   /** A multipart request as `userId`: `fields` beside one file; `membership` as for `call`. */
   upload(userId: string, path: string, file: { bytes: Buffer; name: string; type: string }, fields?: Record<string, string>, membership?: string): Promise<Answer>;
   close(): Promise<void>;
@@ -76,8 +78,9 @@ export async function startHttpApp(env: Record<string, string> = {}): Promise<Ht
   return {
     app,
     base,
-    async call(userId, method, path, body, membership, organisation) {
-      const headers: Record<string, string> = { authorization: `Bearer ${await token(userId)}` };
+    token,
+    async call(userId, method, path, body, membership, organisation, extra = {}) {
+      const headers: Record<string, string> = { ...extra, authorization: `Bearer ${await token(userId)}` };
       if (membership) headers['x-tonyai-membership'] = membership;
       if (organisation) headers['x-tonyai-organisation'] = organisation;
       if (body !== undefined) headers['content-type'] = 'application/json';

@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { DEFAULT_PAGE_LIMIT } from '@tonyai/shared-types';
+import { DEFAULT_PAGE_LIMIT, dashboardObligationKey } from '@tonyai/shared-types';
 import type { RequestUser } from '../auth/auth.types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { detailPage, type Outstanding } from './dashboard-details';
@@ -11,7 +12,7 @@ const context = { year: 2025 };
 const selection = { rowId: subsidiaryId, rowKind: 'company', displayCategory: 'Electricity' } as const;
 const actor: RequestUser = {
   id: 'actor', email: '', fullName: '', role: 'standard_user', organisationId: 'org',
-  membership: { kind: 'company', subsidiaryId }, accessibleSubsidiaryIds: [subsidiaryId],
+  membership: { kind: 'company', subsidiaryId, authorityRootId: subsidiaryId }, accessibleSubsidiaryIds: [subsidiaryId],
   categoryGrants: { [subsidiaryId]: ['Electricity', 'Fuel'] },
 };
 const target: Obligation['target'] = {
@@ -67,4 +68,15 @@ it('binds a cursor independently to membership and view even with identical visi
   check(actor, { ...actor, membership: { kind: 'central_reporter' } });
   const admin: RequestUser = { ...actor, role: 'masterkey', membership: { kind: 'organisation', subsidiaryId: null } };
   check(admin, { ...admin, viewSubsidiaryId: subsidiaryId });
+});
+
+it('keeps the cursor of the previous release: the authority root is not part of the binding', () => {
+  const rows: Outstanding[] = Array.from({ length: DEFAULT_PAGE_LIMIT + 1 }, (_, i) => ({
+    date: '2025-02-15', pending: false, item: { ...target, locationId: String(i).padStart(3, '0'), locationName: 'Site ' + i },
+  }));
+  const cursor = detailPage(actor, context, selection, rows).nextCursor!;
+  // The binding as the previous release wrote it: the membership had two fields.
+  const binding = JSON.stringify([1, 'org', 'actor', 'standard_user', { kind: 'company', subsidiaryId }, undefined, context, selection]);
+  const keys = rows.map(row => createHash('sha256').update(binding).update(dashboardObligationKey(row.item)).digest('base64url'));
+  expect(keys).toContain(cursor);
 });

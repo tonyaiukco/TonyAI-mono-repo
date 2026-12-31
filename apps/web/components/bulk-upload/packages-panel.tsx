@@ -25,6 +25,7 @@ import {
   mergeFormation,
   allFileTargets,
   sendWaits,
+  heldAfterSend,
   heldForOpenPackages,
   newerWins,
   sendResultKey,
@@ -53,6 +54,7 @@ import { EvidencePicker } from "./step-preview";
 export function PackagesPanel({
   uploadId,
   initial,
+  evidence,
   names,
   onChanged,
   onClose,
@@ -60,6 +62,8 @@ export function PackagesPanel({
   uploadId: string;
   /** The send's outcome; null to resume an upload (forms what remains, then waits for evidence). */
   initial: BulkSendOutcome | null;
+  /** Documents chosen before the send that no package took (`heldAfterSend`). */
+  evidence?: HeldPackageEvidence<File>;
   /** An entity's name: the preview's plan, else the reader's register. */
   names: (subsidiaryId: string, locationId: string | null) => string;
   onChanged: () => void;
@@ -71,7 +75,7 @@ export function PackagesPanel({
   const describe = useDescribeError();
   const showError = useErrorToast();
   const [outcome, setOutcome] = useState<BulkSendOutcome | null>(initial);
-  const [held, setHeld] = useState<HeldPackageEvidence<File>>(emptyHeldEvidence);
+  const [held, setHeld] = useState<HeldPackageEvidence<File>>(() => evidence ?? emptyHeldEvidence());
   const [working, setWorking] = useState<"loading" | "submitting" | "releasing" | null>(initial ? null : "loading");
   const [releasing, setReleasing] = useState<BulkPackageRefusalDTO | null>(null);
   // A returned package's sheet, where its approver's note is read (D9).
@@ -86,11 +90,11 @@ export function PackagesPanel({
     const run = runs.current.begin();
     setWorking("loading");
     try {
-      const formation = await formUntilSettled(BULK_SEND_DEPS.formPackages, uploadId, null);
+      const { formation, formationError } = await formUntilSettled(BULK_SEND_DEPS.formPackages, uploadId, null);
       if (!runs.current.isLatest(run)) return;
       setOutcome((prev) => {
         const packages = mergeFormation(prev?.packages ?? [], formation);
-        return { uploadId, formation, formationError: null, packages, unfinished: formation.unfinished };
+        return { uploadId, formation, formationError, packages, unfinished: formation.unfinished };
       });
       // A package sent again from its sheet meanwhile keeps no held file here.
       setHeld((h) => heldForOpenPackages(h, formation.packages));
@@ -121,9 +125,15 @@ export function PackagesPanel({
         void resume();
         return;
       }
-      if (next.formationError) showError(next.formationError);
+      if (next.formation === null) {
+        // Stopped before anything was attached or sent: what is on screen
+        // stands, the documents chosen for it too; a resume reads the rest.
+        showError(next.formationError);
+        setOutcome({ ...next, formation });
+        return;
+      }
       setOutcome(next);
-      setHeld(emptyHeldEvidence());
+      setHeld(heldAfterSend(held, next));
       // Said only when every package was submitted (external review 2, D9).
       if (sendResultKey(next) === "done") toast.success(t("result.done"));
     } finally {
@@ -218,11 +228,18 @@ export function PackagesPanel({
         </p>
       )}
 
+      {/* Said for as long as it stands: a toast alone passes, and only this names what to do. Taken away while a step runs, so that the same refusal again is announced again. */}
+      {!busy && outcome?.formationError != null && (
+        <p role="alert" className="text-sm text-destructive" data-testid="bulk-formation-stopped">
+          {describe(outcome.formationError).title}
+        </p>
+      )}
+
       {formation && formation.stagedRows > 0 && (
         <p className="text-xs text-muted-foreground">{t("result.stagedRows", { count: formatNumber(formation.stagedRows, locale) })}</p>
       )}
 
-      {outcome?.formation === null && (
+      {outcome && (outcome.formation === null || outcome.formationError != null) && (
         <Button type="button" variant="outline" className="gap-2" disabled={busy} onClick={() => void resume()} data-testid="bulk-resume">
           {working === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
           {working === "loading" ? t("result.resuming") : t("result.resume")}
@@ -290,7 +307,8 @@ export function PackagesPanel({
         </div>
       )}
 
-      {allTargets.length > 1 && (
+      {/* For one package its own picker is enough, but a file already held for all is shown beside it. */}
+      {(allTargets.length > 1 || (allTargets.length === 1 && held.all.length > 0)) && (
         <div className="space-y-1 rounded-md border border-dashed p-3">
           <p className="text-sm font-medium">{t("preview.addToAll")}</p>
           <EvidencePicker files={held.all} onChange={(all) => setHeld((h) => ({ ...h, all }))} label={t("preview.addToAll")} disabled={busy} />

@@ -1294,7 +1294,7 @@ export class ActivityRecordsService {
         importBatchId: provenance.importBatchId ?? null,
         fuelBatchId,
         entryParty: user.role === 'super_admin' && user.membership?.kind === 'company'
-          ? `super-admin-root:${user.membership.subsidiaryId}`
+          ? `super-admin-root:${user.membership.authorityRootId}`
           : entryParty,
       },
     });

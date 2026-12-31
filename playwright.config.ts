@@ -75,6 +75,9 @@ const PLACEHOLDER_POLICY = {
   REGISTRATION_CODE: 'local',
   REGISTRATION_ALLOW_PLACEHOLDER_CONSENT: 'true',
   AUTH_EMAIL_PER_IP_PER_MINUTE: '30',
+  // As QA and production run: a record of a company with no reviewer goes to
+  // the nearest company above it that has one.
+  REVIEW_ANCESTOR_ROUTING: 'true',
 };
 function runtimeApi(): { command: string; env?: Record<string, string> } {
   const owner = process.env.DIRECT_URL || process.env.DATABASE_URL;

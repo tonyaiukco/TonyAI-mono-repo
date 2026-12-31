@@ -2,10 +2,10 @@ import 'reflect-metadata';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as nest from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import type { Response } from 'express';
+import { GUARDS_METADATA, HEADERS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import * as currentUser from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
+import * as fileAnswer from '../common/file-answer';
 import * as contextDto from '../common/reporting-context-query.dto';
 import * as reportDto from './dto/report-query.dto';
 import type { ReportsService } from './reports.service';
@@ -17,7 +17,7 @@ import * as getOnly from './export-get-only.guard';
 const { ReportsController } = controllerModule<typeof import('./reports.controller')>(
   resolve(__dirname, './reports.controller.ts'), {
     '@nestjs/common': nest, '../auth/current-user.decorator': currentUser,
-    '../common/reporting-context-query.dto': contextDto, './dto/report-query.dto': reportDto,
+    '../common/file-answer': fileAnswer, '../common/reporting-context-query.dto': contextDto, './dto/report-query.dto': reportDto,
     './reports.service': { ReportsService: class {} }, './export-get-only.guard': getOnly,
   },
 );
@@ -38,6 +38,8 @@ describe('compiled report controller routing', () => {
     for (const verb of ['GET', 'HEAD']) expect(routeGroup(verb, path)).toBe(group);
     // (15): every export refuses HEAD before it assembles or audits anything.
     expect(Reflect.getMetadata(GUARDS_METADATA, method) ?? []).toEqual(group === 'EXPORT' ? [getOnly.ExportGetOnlyGuard] : []);
+    // A live report is never kept in a cache on the way (LP4-03; security-rls P3-1).
+    if (group === 'EXPORT') expect(Reflect.getMetadata(HEADERS_METADATA, method)).toEqual([{ name: 'Cache-Control', value: 'no-store' }]);
     if (handler.startsWith('context') && group === 'EXPORT') {
       expect(Reflect.getMetadata('design:paramtypes', ReportsController.prototype, handler)[1])
         .toBe(reportDto.ReportingExportQueryDto);
@@ -57,21 +59,18 @@ describe('compiled report controller routing', () => {
     const generators = { generatePdf: vi.fn().mockResolvedValue(bytes), generateExcel: vi.fn().mockResolvedValue(bytes), generateCsv: vi.fn().mockResolvedValue('test-csv') };
     const controller = new ReportsController(generators as unknown as ReportsService);
     const user = { id: 'caller' } as RequestUser;
-    const response = { set: vi.fn().mockReturnThis(), send: vi.fn() };
-    await controller[handler](user, query, response as unknown as Response);
+    const file: nest.StreamableFile = await controller[handler](user, query);
     for (const [name, call] of Object.entries(generators)) {
       if (name === generator) {
         expect(call).toHaveBeenCalledTimes(1);
         expect(call).toHaveBeenCalledWith(user, expected);
       } else expect(call).not.toHaveBeenCalled();
     }
-    expect(response.set).toHaveBeenCalledWith(expect.objectContaining({
-      'Content-Type': type,
-      'Content-Disposition': `attachment; filename="tonyai-live-ghg_protocol_detail-2027-22222222-scope1-fuel.${ext}"`,
-      // A live report is never kept in a cache on the way (LP4-03; security-rls P3-1).
-      'Cache-Control': 'no-store',
-    }));
-    expect(response.send).toHaveBeenCalledWith(ext === 'csv' ? 'test-csv' : bytes);
+    const sent = ext === 'csv' ? Buffer.from('test-csv') : bytes;
+    expect(file.getHeaders()).toEqual({
+      type, disposition: `attachment; filename="tonyai-live-ghg_protocol_detail-2027-22222222-scope1-fuel.${ext}"`, length: sent.length,
+    });
+    expect(file.getStream().read()).toEqual(sent);
   });
 
   it('bounds a legacy selector to blank or an id before any generator runs (19)', async () => {

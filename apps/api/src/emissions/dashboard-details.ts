@@ -52,7 +52,11 @@ export function outstanding(obligation: Obligation, candidates: DashboardRecord[
 export function detailPage(user: RequestUser, context: ReportingContext, selection: DashboardDetailParams,
   outstanding: Outstanding[]): DashboardDetails {
   const { cursor, ...selector } = selection;
-  const binding = JSON.stringify([1, user.organisationId, user.id, user.role, user.membership, user.viewSubsidiaryId, context, selector]);
+  // The membership's shape from before the authority root was added, so a page
+  // opened on the previous release keeps its cursor.
+  const membership = user.membership?.kind === 'company'
+    ? { kind: user.membership.kind, subsidiaryId: user.membership.subsidiaryId } : user.membership;
+  const binding = JSON.stringify([1, user.organisationId, user.id, user.role, membership, user.viewSubsidiaryId, context, selector]);
   const ordered = outstanding.map(row => ({ ...row, key: dashboardObligationKey(row.item) }))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   // Only an anchor still present in this authorised result can resume a page.
