@@ -456,10 +456,45 @@ describe('an upload continued under a company below its authority root (LP4-10, 
     expect([h.rows[0]!.state, h.audits.length]).toEqual(['staged', 0]);
   });
 
+  it('two entities of one company, refused for two reasons: each keeps its own', async () => {
+    authorised = new Set([A]);
+    const at = (locationId: string | null) => row(A, locationId, 'diesel', 'on_road', '10', { year: 2025, month: 3 });
+    const h = harness([at(null), at(L), at(L)], {
+      refuse: (dto) => (dto.locationId === L ? new PeriodLockedError('locked', { periodValue: 'March', reportingYear: 2025 }) : new AccessChangedError()),
+    });
+    const { refused } = await h.service.formPackages(uploader, UPLOAD);
+    expect(refused).toHaveLength(2);
+    expect(refused).toEqual(expect.arrayContaining([
+      { subsidiaryId: A, locationId: null, rows: 1, code: 'access_changed' }, { subsidiaryId: A, locationId: L, rows: 2, code: 'period_locked' },
+    ]));
+  });
+
   it('an entity refused for a reason of its own ends nothing: the ones after it are formed (Codex round 3, F24)', async () => {
     authorised = new Set([A, B]);
     const h = harness([diesel(A), diesel(B)], { refuse: (dto) => (dto.subsidiaryId === A ? new PeriodLockedError('locked', { periodValue: 'March', reportingYear: 2025 }) : undefined) });
     expect(await h.service.formPackages(uploader, UPLOAD)).toMatchObject({ formed: 1, stagedRows: 1, refused: [{ subsidiaryId: A, code: 'period_locked' }] });
+  });
+
+  it('the step ended by a company that left the branch: every entity left is told so, one refused before for a reason of its own too (D-20261230-08; Codex round 5, F39)', async () => {
+    const [D, E, F] = ['f3', 'f4', 'f5'].map((end) => `00000000-0000-4000-8000-0000000000${end}`) as [string, string, string];
+    // The company refused before is the one that moves, or the one whose turn it is.
+    for (const gone of [E, F]) {
+      under([R, A, D, E, F]);
+      authorised = new Set([D, E, F]);
+      const h = harness([diesel(D), diesel(E), diesel(E), diesel(F)], {
+        ...upload,
+        refuse: (dto) => (dto.subsidiaryId === E ? new PeriodLockedError('locked', { periodValue: 'March', reportingYear: 2025 }) : undefined),
+      });
+      const reads = [[D, E, F], [D, E, F], [D, E, F].filter((id) => id !== gone)];
+      for (const accessibleSubsidiaryIds of reads) vi.mocked(lockedReader).mockImplementationOnce(async (_tx, user) => ({ ...user, accessibleSubsidiaryIds }));
+      const out = await h.service.formPackages({ ...inA, accessibleSubsidiaryIds: [D, E, F] }, UPLOAD);
+      expect([out.formed, out.stagedRows]).toEqual([1, 3]);
+      expect(out.refused).toEqual([
+        { subsidiaryId: E, locationId: null, rows: 2, code: 'bulk_upload_outside_selected_company' },
+        { subsidiaryId: F, locationId: null, rows: 1, code: 'bulk_upload_outside_selected_company' },
+      ]);
+      expect(h.rows.map((r) => r.state)).toEqual(['packaged', 'staged', 'staged', 'staged']);
+    }
   });
 
   it('a company outside the root as well keeps the permanent skip', async () => {

@@ -244,16 +244,16 @@ export class BulkPackageFormationService {
     const outsideQuantity: string[] = [];
     const refused: BulkPackageRefusalDTO[] = [];
     let ended = false;
-    const refuse = (index: number, error: unknown) => {
+    const refuse = (group: BulkStagedGroupDTO, error: unknown) => {
       const code = refusalCode(error);
       if (isCallerRefused(error) || (code === OUTSIDE_SELECTED && formed + outsideRows === 0)) throw error;
       if (code === 'unexpected') this.logger.warn(`Package of upload ${upload.id} not formed: ${error instanceof Error ? error.name : 'Error'}`);
       // An upload no longer the selected company's ends the step for every
-      // entity left, whatever becomes of it next (D-20261230-08).
-      ended = code === OUTSIDE_SELECTED;
-      for (const { subsidiaryId, locationId, rows } of groups.slice(index, ended ? undefined : index + 1)) refused.push({ subsidiaryId, locationId, rows, code });
+      // entity left, whatever becomes of it next (D-20261230-08): `result`.
+      if (code === OUTSIDE_SELECTED) ended = true;
+      else refused.push({ subsidiaryId: group.subsidiaryId, locationId: group.locationId, rows: group.rows, code });
     };
-    for (const [index, group] of groups.entries()) {
+    for (const group of groups) {
       if (ended || deadline.expired) break;
       const judged: { rowIds?: string[] } = {};
       if (authorised.has(group.subsidiaryId)) {
@@ -262,7 +262,7 @@ export class BulkPackageFormationService {
           continue;
         } catch (error) {
           if (!isAuthorityLost(error)) {
-            refuse(index, error);
+            refuse(group, error);
             continue;
           }
         }
@@ -276,7 +276,7 @@ export class BulkPackageFormationService {
         // Anything else — the uploader refused, a failed query — ends the
         // step, every row left as it was.
         if (!(error instanceof ConflictException)) throw error;
-        refuse(index, error);
+        refuse(group, error);
       }
     }
 
@@ -286,6 +286,7 @@ export class BulkPackageFormationService {
       formed,
       outsideAccess: { rows: outsideRows, quantity: sumDecimals(outsideQuantity) },
       refused,
+      ended,
     });
   }
 
@@ -295,13 +296,16 @@ export class BulkPackageFormationService {
    * that left their reach during the step is not listed, nor is one another
    * request formed since (Codex review round 2, F16). An entity refused is
    * named while rows of it still wait, by that same snapshot: another step may
-   * have formed or released them meanwhile. 403 when the membership no longer
-   * stands; what the step formed stays.
+   * have formed or released them meanwhile. A step that ended on a company
+   * outside the selected one names every entity that waits with that refusal,
+   * one refused before for a reason of its own too: no step forms it until the
+   * upload is covered (Codex review round 5, F39). 403 when the membership no
+   * longer stands; what the step formed stays.
    */
   private async result(
     user: RequestUser,
     upload: { id: string; organisationId: string },
-    step: { formed: number; outsideAccess: BulkReasonTotalDTO; refused: BulkPackageRefusalDTO[] },
+    step: { formed: number; outsideAccess: BulkReasonTotalDTO; refused: BulkPackageRefusalDTO[]; ended: boolean },
   ): Promise<BulkPackagesResultDTO> {
     const uploadId = upload.id;
     const { reader, packages, sums, waiting } = await this.prisma.$transaction(async (tx) => ({
@@ -317,13 +321,16 @@ export class BulkPackageFormationService {
       waiting: await stagedEntityGroups(tx, upload.organisationId, uploadId),
     }), RESULT_TX);
     const staged = waiting.reduce((rows, group) => rows + group.rows, 0);
-    const refused = step.refused.flatMap((r) => {
-      const group = waiting.find((g) => g.subsidiaryId === r.subsidiaryId && g.locationId === r.locationId);
-      return group ? [{ ...r, rows: group.rows }] : [];
+    const entity = (g: { subsidiaryId: string; locationId: string | null }) => `${g.subsidiaryId}|${g.locationId ?? ''}`;
+    const codes = new Map(step.refused.map((r) => [entity(r), r.code]));
+    const refused = waiting.flatMap(({ subsidiaryId, locationId, rows }) => {
+      const code = step.ended ? OUTSIDE_SELECTED : codes.get(entity({ subsidiaryId, locationId }));
+      return code ? [{ subsidiaryId, locationId, rows, code }] : [];
     });
+    const sumOf = new Map(sums.map((s) => [s.id, s]));
     const neverSubmitted = packages.some((p) => p.status === 'draft' && p.submissionCount === 0);
     const list: BulkUploadPackageDTO[] = packages.filter((p) => inFuelBatchScope(reader, p)).map((p) => {
-      const sum = sums.find((s) => s.id === p.id);
+      const sum = sumOf.get(p.id);
       return {
         fuelBatchId: p.id,
         subsidiaryId: p.subsidiaryId,

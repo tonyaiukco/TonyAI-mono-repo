@@ -39,6 +39,7 @@ import {
   allFileTargets,
   sendResultKey,
   newerWins,
+  heldAfterSend,
   heldForOpenPackages,
   sendWaits,
   openQuestions,
@@ -564,6 +565,20 @@ function fakeDeps(overrides: Partial<BulkSendDeps<FakeFile>> = {}) {
   return deps;
 }
 
+/** As the API answers: once a submission left nothing behind, the packages step says that the upload is finished. */
+function finishing<D extends Pick<BulkSendDeps<FakeFile>, 'formPackages' | 'submitPackages'>>(deps: D): D {
+  let finished = false;
+  return {
+    ...deps,
+    submitPackages: vi.fn(async (ids: string[]) => {
+      const answer = await deps.submitPackages(ids);
+      finished = answer.failed.length === 0;
+      return answer;
+    }),
+    formPackages: vi.fn(async (id: string) => ({ ...(await deps.formPackages(id)), ...(finished ? { unfinished: false } : {}) })),
+  };
+}
+
 const held = (byPackage: Record<string, FakeFile[]>, all: FakeFile[] = []): HeldPackageEvidence<FakeFile> => ({ byPackage, all });
 
 describe('spec "A package is sent only with evidence"', () => {
@@ -584,7 +599,7 @@ describe('spec "A package is sent only with evidence"', () => {
   });
 
   it('scenario "A group-wide statement": "Add to all packages" attaches one document to every package, once', async () => {
-    const deps = fakeDeps();
+    const deps = finishing(fakeDeps());
     const outcome = await sendBulkUpload(deps, UPLOAD, { columns: {} }, held({}, [{ name: 'statement.pdf' }]));
     expect(deps.uploadToPackages).toHaveBeenCalledTimes(1);
     expect(deps.uploadToPackages).toHaveBeenCalledWith(['P-A', 'P-B'], { name: 'statement.pdf' });
@@ -619,10 +634,10 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       // Resumed: the first package was submitted before the drop.
       .mockResolvedValue(formation([pkg('P-A', ENTITY_A, 'submitted'), pkg('P-B', ENTITY_B), pkg('P-C', ENTITY_C)], { formed: 0 }));
-    const deps = fakeDeps({
+    const deps = finishing(fakeDeps({
       send: vi.fn(async () => ({ ...(await fakeDeps().send(UPLOAD, { columns: {} })), formation: null })),
       formPackages,
-    });
+    }));
 
     const stopped = await sendBulkUpload(deps, UPLOAD, { columns: {} }, emptyHeldEvidence<FakeFile>());
     expect(stopped.formation).toBeNull();
@@ -640,6 +655,50 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
       ['P-C', 'submitted'],
     ]);
     expect(resumed.unfinished).toBe(false);
+  });
+
+  // Codex round 5, F40: a package outside the selected company is not listed, but the upload waits for it.
+  describe('whether the whole upload is finished is the API\'s answer, read once the packages shown are submitted', () => {
+    const shown = (unfinished: boolean, status: 'draft' | 'submitted') => formation([pkg('P-A', ENTITY_A, status)], { formed: 0, unfinished });
+    const forms = (...answers: (BulkPackagesResultDTO | Error)[]) => {
+      const step = vi.fn<(id: string) => Promise<BulkPackagesResultDTO>>();
+      for (const answer of answers) if (answer instanceof Error) step.mockRejectedValueOnce(answer); else step.mockResolvedValueOnce(answer);
+      return step.mockRejectedValue(new Error('one read too many'));
+    };
+
+    it.each([[true, 'unfinishedElsewhere'], [false, 'done']] as const)('on a resume and on a send: unfinished %s reads %s, and nothing is attached or submitted again', async (unfinished, key) => {
+      for (const start of ['resume', 'send'] as const) {
+        const first = shown(true, 'draft');
+        const deps = fakeDeps({
+          send: vi.fn(async () => ({ ...(await fakeDeps().send(UPLOAD, { columns: {} })), formation: first })),
+          formPackages: start === 'send' ? forms(shown(unfinished, 'submitted')) : forms(first, shown(unfinished, 'submitted')),
+        });
+        const files = held({ [ENTITY_A]: [{ name: 'a.pdf' }] });
+        const outcome = start === 'send' ? await sendBulkUpload(deps, UPLOAD, { columns: {} }, files) : await continueBulkUpload(deps, UPLOAD, files, { submitUnheld: true });
+        expect([start, outcome.unfinished, sendResultKey(outcome), outcome.formationError]).toEqual([start, unfinished, key, null]);
+        expect(outcome.packages.map((p) => p.outcome.kind)).toEqual(['submitted']);
+        expect([deps.uploadToPackage, deps.submitPackages].map((f) => vi.mocked(f).mock.calls.length)).toEqual([1, 1]);
+        expect(deps.formPackages).toHaveBeenCalledTimes(start === 'send' ? 1 : 2);
+      }
+    });
+
+    it('a read that fails says nothing is finished, and names its error beside the packages submitted', async () => {
+      const down = new Error('down');
+      const outcome = await continueBulkUpload(fakeDeps({ formPackages: forms(shown(true, 'draft'), down) }), UPLOAD, held({ [ENTITY_A]: [{ name: 'a.pdf' }] }), { submitUnheld: true });
+      expect([outcome.unfinished, sendResultKey(outcome), outcome.formationError]).toEqual([true, 'unfinished', down]);
+      expect(outcome.packages.map((p) => p.outcome.kind)).toEqual(['submitted']);
+    });
+
+    it('not read while rows wait or a package shown does: a step more could form, and the answer is known', async () => {
+      const rowsWait = forms(formation([pkg('P-A', ENTITY_A)], { formed: 0, stagedRows: 4 }));
+      expect(await continueBulkUpload(fakeDeps({ formPackages: rowsWait }), UPLOAD, held({ [ENTITY_A]: [{ name: 'a.pdf' }] }), { submitUnheld: true })).toMatchObject({ unfinished: true, formationError: null });
+      const packageWaits = forms(formation([pkg('P-A', ENTITY_A), pkg('P-B', ENTITY_B)], { formed: 0 }));
+      const deps = fakeDeps({ formPackages: packageWaits, submitPackages: vi.fn(async () => ({ submitted: ['P-A'], failed: [{ batchId: 'P-B', code: 'evidence_required' }] })) });
+      expect(await continueBulkUpload(deps, UPLOAD, held({}), { submitUnheld: true })).toMatchObject({ unfinished: true, formationError: null });
+      expect([rowsWait.mock.calls.length, packageWaits.mock.calls.length]).toEqual([1, 1]);
+      // Rows that wait here are resumed here, whatever waits elsewhere.
+      expect(sendResultKey({ formation: formation([], { stagedRows: 4 }), packages: [], unfinished: true })).toBe('unfinished');
+    });
   });
 
   it('formation is called again while a step forms packages and rows wait; a step that forms nothing stops it', async () => {
@@ -699,10 +758,10 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
 
   // phase3-follow-ups-group-a, item 11c (design D9).
   it('scenario "A resume beside a returned package": the draft is sent, the returned one is not and is shown returned', async () => {
-    const deps = fakeDeps({
+    const deps = finishing(fakeDeps({
       formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected'), pkg('P-B', ENTITY_B)], { formed: 0 })),
       submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })),
-    });
+    }));
     const resumed = await continueBulkUpload(deps, UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
     expect(deps.submitPackages).toHaveBeenCalledWith(['P-B']);
     expect(resumed.packages.map((p) => [p.fuelBatchId, p.outcome.kind])).toEqual([['P-A', 'returned'], ['P-B', 'submitted']]);
@@ -788,16 +847,45 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     expect(sendWaits(now, kept)).toBe(true);
   });
 
+  it('what a send leaves held: every file when no package was read, else those a package is still to come for (Codex round 5, F41)', () => {
+    const files = held({ [ENTITY_A]: [{ name: 'a.pdf' }], [ENTITY_B]: [{ name: 'b.pdf' }] }, [{ name: 'all.pdf' }]);
+    const after = (now: BulkPackagesResultDTO) => heldAfterSend(files, { formation: now, packages: mergeFormation([], now) });
+    expect(heldAfterSend(files, { formation: null, packages: [] })).toEqual(files);
+    // Every package was there, and took both.
+    expect(after(formation([pkg('P-A', ENTITY_A), pkg('P-B', ENTITY_B)]))).toEqual(held({}));
+    // B has no package yet: its file and the shared one wait, through a refresh too.
+    const now = formation([pkg('P-A', ENTITY_A)], { stagedRows: 4 });
+    const left = after(now);
+    expect([left.byPackage, left.all]).toEqual([{ [ENTITY_B]: [{ name: 'b.pdf' }] }, files.all]);
+    expect(heldForOpenPackages(left, now.packages)).toEqual(left);
+    // No draft was there to take the shared one.
+    for (const none of [[], [pkg('P-A', ENTITY_A, 'rejected')]]) expect(after(formation(none)).all).toEqual(files.all);
+  });
+
+  it('the file for every package goes once to each: not again to a draft that took it, again to one that could not, and to one formed later', async () => {
+    const photo = { name: 'statement.jpg' };
+    const first = fakeDeps({
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A), pkg('P-B', ENTITY_B)], { formed: 0, stagedRows: 4 })),
+      uploadToPackages: vi.fn(async () => ({ attached: [{ fuelBatchId: 'P-A', evidenceId: 'E' }], failed: [{ fuelBatchId: 'P-B', code: 'storage_unavailable' }] })),
+      submitPackages: vi.fn(async () => ({ submitted: [], failed: [{ batchId: 'P-A', code: 'variance_reason_required' }] })),
+    });
+    const outcome = await continueBulkUpload(first, UPLOAD, held({}, [photo]), { submitUnheld: false });
+    const later = fakeDeps({ formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A), pkg('P-B', ENTITY_B), pkg('P-C', ENTITY_C)], { formed: 0 })) });
+    const kept = heldAfterSend(held({}, [photo]), outcome);
+    await continueBulkUpload(later, UPLOAD, { ...kept, all: [...kept.all, { name: 'new.jpg' }] }, { submitUnheld: true });
+    expect(vi.mocked(later.uploadToPackages).mock.calls).toEqual([[['P-B', 'P-C'], photo], [['P-A', 'P-B', 'P-C'], { name: 'new.jpg' }]]);
+  });
+
   // External review 2 of group A (D9).
   it('says every package was submitted only when every package was: a returned one left is said so (P2)', async () => {
     const deps = fakeDeps({
-      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0 })),
+      formPackages: vi.fn(async () => formation([pkg('P-A', ENTITY_A, 'rejected')], { formed: 0, unfinished: false })),
       uploadToPackage: vi.fn(async () => ({ id: 'ev-old', reused: true })),
     });
     const resumed = await continueBulkUpload(deps, UPLOAD, held({ [ENTITY_A]: [{ name: 'same.pdf' }] }), { submitUnheld: true });
     expect(resumed.unfinished).toBe(false);
     expect(sendResultKey(resumed)).toBe('returnedLeft');
-    const sent = await continueBulkUpload(fakeDeps({ submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })) }), UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
+    const sent = await continueBulkUpload(finishing(fakeDeps()), UPLOAD, emptyHeldEvidence<FakeFile>(), { submitUnheld: true });
     expect(sendResultKey(sent)).toBe('done');
     expect(sendResultKey({ ...sent, formation: null })).toBe('interrupted');
   });
@@ -880,7 +968,7 @@ describe('owner review P2: more packages than one request takes are sent in grou
   }
 
   it('a send of 201 packages with "Add to all packages": evidence and submit each go in two calls (200 + 1), and every package is submitted', async () => {
-    const deps = cappedDeps();
+    const deps = finishing(cappedDeps());
     const outcome = await sendBulkUpload(deps, UPLOAD, { columns: {} }, held({}, [{ name: 'statement.pdf' }]));
     expect(vi.mocked(deps.uploadToPackages).mock.calls.map(([batch]) => batch.length)).toEqual([FUEL_BULK_SUBMIT_MAX, 1]);
     expect(vi.mocked(deps.uploadToPackages).mock.calls.flatMap(([batch]) => batch)).toEqual(ids);

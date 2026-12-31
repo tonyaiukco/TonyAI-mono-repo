@@ -1329,6 +1329,16 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
     ok(await http.call(reviewer.id, 'POST', `/fuel-batches/${mine.id}/submit`, { varianceReason: 'Verified against the invoice' }, B.id));
     const after = ok(await call(B.id, 'POST', `${id}/packages`));
     expect([after.packages.map((p: any) => p.status), after.unfinished]).toEqual([['submitted'], true]);
+    // This read is how the web learns whether the whole upload is finished (Codex round 5, F40): C is in it nowhere, and it forms nothing.
+    expect(JSON.stringify(after)).not.toContain(C.id);
+    expect([after.formed, after.stagedRows, after.refused]).toEqual([0, 0, []]);
+    const theirs = await owner.fuelBatch.findFirstOrThrow({ where: { importBatchId: id, subsidiaryId: C.id } });
+    ok(await http.upload(reviewer.id, '/evidence', PDF, { fuelBatchIds: JSON.stringify([theirs.id]) }, C.id), 201);
+    ok(await http.call(reviewer.id, 'POST', `/fuel-batches/${theirs.id}/submit`, { varianceReason: 'Verified against the invoice' }, C.id));
+    for (const selected of [B.id, C.id, T]) {
+      expect([selected, ok(await call(selected, 'POST', `${id}/packages`)).unfinished]).toEqual([selected, false]);
+    }
+    expect(await owner.fuelBatch.count({ where: { importBatchId: id } })).toBe(2);
   }, 120_000);
 
   it.each(['the assignment is withdrawn', 'the selected company moves out of the root'] as const)('%s between the preview and the send: nothing is sent, and the upload stays a draft', async (change) => {
@@ -1868,6 +1878,21 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
         vi.unstubAllEnvs();
         await last.$disconnect();
       }
+    }, 120_000);
+
+    it.each(['the one refused before', 'the one whose turn it is'] as const)('a company refused for a locked month, then %s leaves: both are told of the company that left (Codex round 5, F39)', async (which) => {
+      const { B, C, D } = companies;
+      const E = await addE();
+      const F = await addE('Example Haulage West');
+      const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5), line(F.name, '34 ABC 104', 6)], [D.id, E.id, F.id]);
+      const [first, second, third] = [D.id, E.id, F.id].sort() as [string, string, string];
+      await lockMarch(second);
+      const formed = ok(await duringWait(holdRowsOf(id, third), () => call(B.id, 'POST', `${id}/packages`), () => move(which === 'the one refused before' ? second : third, C.id)));
+      expect([formed.formed, formed.stagedRows]).toEqual([1, 2]);
+      expect(formed.packages).toEqual([expect.objectContaining({ subsidiaryId: first, locationId: null, status: 'draft', rows: 1, quantity: '100.00' })]);
+      expect(formed.refused).toEqual([second, third].map((subsidiaryId) => ({ subsidiaryId, locationId: null, rows: 1, code: 'bulk_upload_outside_selected_company' })));
+      expect((await owner.bulkRow.findMany({ where: { importBatchId: id, state: 'staged' } })).map((r) => r.subsidiaryId).sort()).toEqual([second, third]);
+      expect(told(await call(B.id, 'POST', `${id}/packages`))).toEqual(OUTSIDE);
     }, 120_000);
 
     it.each(['released', 'formed'] as const)('the last company is %s by another step before the second is judged gone: only the company still waiting is named (Codex round 4, F35)', async (other) => {

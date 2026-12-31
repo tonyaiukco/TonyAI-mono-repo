@@ -16,6 +16,7 @@ import {
   bulkSelection,
   choicesRequest,
   emptyHeldEvidence,
+  heldAfterSend,
   managedBulkCategories,
   savesRowHidingAnswers,
   needsFileEntity,
@@ -65,6 +66,8 @@ import { useBulkEntities } from "./use-bulk-entities";
 interface PackagesView {
   uploadId: string;
   initial: BulkSendOutcome | null;
+  /** What the send left held. */
+  evidence?: HeldPackageEvidence<File>;
   /** Entity key → the preview plan's name. */
   planNames: Map<string, string>;
 }
@@ -252,7 +255,7 @@ export function BulkUploadBox({
       const request = { ...choicesRequest(state), previewToken: state.preview.previewToken };
       const outcome = await sendBulkUpload(BULK_SEND_DEPS, state.uploadId, request, held);
       toast.success(t("result.sent"));
-      setPackagesView({ uploadId: state.uploadId, initial: outcome, planNames });
+      setPackagesView({ uploadId: state.uploadId, initial: outcome, evidence: heldAfterSend(held, outcome), planNames });
       dispatch({ type: "reset" });
       setHeld(emptyHeldEvidence());
       setRecentKey((k) => k + 1);
@@ -313,6 +316,7 @@ export function BulkUploadBox({
             key={packagesView.uploadId}
             uploadId={packagesView.uploadId}
             initial={packagesView.initial}
+            evidence={packagesView.evidence}
             names={packageName(packagesView)}
             onChanged={() => setRecentKey((k) => k + 1)}
             onClose={() => setPackagesView(null)}

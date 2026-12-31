@@ -57,6 +57,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   toast.error.mockClear();
+  toast.success.mockClear();
 });
 
 describe.each(['en', 'tr'] as const)('a company leaves between two formation steps, in %s', (locale) => {
@@ -127,4 +128,59 @@ it('a submit that forms another package and then fails offers a resume, which sh
   steps.mockResolvedValueOnce(formed({ packages: both, formed: 0, stagedRows: 0 }));
   await press('bulk-resume');
   expect(host.querySelectorAll('[data-testid="bulk-result-package"]')).toHaveLength(2);
+});
+
+/**
+ * A package of a company outside the selected one is not listed, but the upload
+ * waits for it: only the API can say that the whole is finished (Codex round 5, F40).
+ */
+describe.each(['en', 'tr'] as const)('the packages shown are submitted, in %s', (locale) => {
+  const text = MESSAGES[locale].bulkFlow.result;
+  const read = (unfinished: boolean, status: 'draft' | 'submitted' = 'submitted') => formed({ packages: [{ ...pkg, status }], formed: 0, stagedRows: 0, unfinished });
+  const status = () => at('bulk-result-status')?.textContent;
+  const opened = async () => {
+    const steps = step().mockResolvedValueOnce(read(true, 'draft'));
+    const submit = vi.spyOn(BULK_SEND_DEPS, 'submitPackages').mockImplementation(async (ids) => ({ submitted: ids, failed: [] }));
+    const attach = [vi.spyOn(BULK_SEND_DEPS, 'uploadToPackage'), vi.spyOn(BULK_SEND_DEPS, 'uploadToPackages')];
+    await show(locale, null);
+    // The submission reads the packages first, then submits, then asks for the whole upload.
+    const submitted = (then: BulkPackagesResultDTO | Error) => {
+      steps.mockResolvedValueOnce(read(true, 'draft'));
+      if (then instanceof Error) steps.mockRejectedValueOnce(then); else steps.mockResolvedValueOnce(then);
+      return press('bulk-submit-packages');
+    };
+    return { steps, submit, attach, submitted };
+  };
+
+  it('one the caller may not read still waits: not finished, by toast or line, and after a refresh too', async () => {
+    const { steps, submit, attach, submitted } = await opened();
+    await submitted(read(true));
+    expect([status(), toast.success.mock.calls.length]).toEqual([text.unfinishedElsewhere, 0]);
+    steps.mockResolvedValueOnce(read(true));
+    await press('sheet-changed');
+    expect(status()).toBe(text.unfinishedElsewhere);
+    // Submitted elsewhere since.
+    steps.mockResolvedValueOnce(read(false));
+    await press('sheet-changed');
+    expect(status()).toBe(text.done);
+    expect([submit.mock.calls, ...attach.map((a) => a.mock.calls.length)]).toEqual([[[['P-A']]], 0, 0]);
+  });
+
+  it('it was the last one: finished, by toast and line', async () => {
+    const { steps, submit, submitted } = await opened();
+    await submitted(read(false));
+    expect([status(), toast.success.mock.calls]).toEqual([text.done, [[text.done]]]);
+    expect([submit.mock.calls.length, steps.mock.calls.length]).toEqual([1, 3]);
+    expect(at('bulk-resume')).toBeNull();
+  });
+
+  it('whether it was cannot be read: not said to be finished, and a resume reads it again', async () => {
+    const { steps, submit, submitted } = await opened();
+    await submitted(new ApiError('x', 409, 'access_changed'));
+    expect([status(), toast.success.mock.calls.length]).toEqual([text.unfinished, 0]);
+    expect(at('bulk-formation-stopped')?.textContent).toBe(MESSAGES[locale].errors.codes.access_changed);
+    steps.mockResolvedValueOnce(read(false));
+    await press('bulk-resume');
+    expect([status(), at('bulk-formation-stopped'), submit.mock.calls.length]).toEqual([text.done, null, 1]);
+  });
 });

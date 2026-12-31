@@ -477,11 +477,12 @@ export interface BulkPackagesResultDTO {
   formed: number;
   /** Rows of entities no longer within the uploader's authority, skipped as `outside_access` by this step. */
   outsideAccess: BulkReasonTotalDTO;
-  /** Entities this step refused whose rows still wait. An entity it did not reach before its deadline is in `stagedRows` alone. */
+  /** Entities this step refused whose rows still wait; every waiting one when a company outside the selected one ended the step.
+   *  An entity it did not reach before its deadline is in `stagedRows` alone. */
   refused: BulkPackageRefusalDTO[];
   /** Rows still staged (waiting for a package). */
   stagedRows: number;
-  /** True while rows are staged or a package has not been submitted yet: the send is not finished. */
+  /** True while rows are staged or a package has not been submitted yet, one the caller may not read included: the send is not finished. */
   unfinished: boolean;
 }
 

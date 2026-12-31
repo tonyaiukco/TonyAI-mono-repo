@@ -25,6 +25,7 @@ import {
   mergeFormation,
   allFileTargets,
   sendWaits,
+  heldAfterSend,
   heldForOpenPackages,
   newerWins,
   sendResultKey,
@@ -53,6 +54,7 @@ import { EvidencePicker } from "./step-preview";
 export function PackagesPanel({
   uploadId,
   initial,
+  evidence,
   names,
   onChanged,
   onClose,
@@ -60,6 +62,8 @@ export function PackagesPanel({
   uploadId: string;
   /** The send's outcome; null to resume an upload (forms what remains, then waits for evidence). */
   initial: BulkSendOutcome | null;
+  /** Documents chosen before the send that no package took (`heldAfterSend`). */
+  evidence?: HeldPackageEvidence<File>;
   /** An entity's name: the preview's plan, else the reader's register. */
   names: (subsidiaryId: string, locationId: string | null) => string;
   onChanged: () => void;
@@ -71,7 +75,7 @@ export function PackagesPanel({
   const describe = useDescribeError();
   const showError = useErrorToast();
   const [outcome, setOutcome] = useState<BulkSendOutcome | null>(initial);
-  const [held, setHeld] = useState<HeldPackageEvidence<File>>(emptyHeldEvidence);
+  const [held, setHeld] = useState<HeldPackageEvidence<File>>(() => evidence ?? emptyHeldEvidence());
   const [working, setWorking] = useState<"loading" | "submitting" | "releasing" | null>(initial ? null : "loading");
   const [releasing, setReleasing] = useState<BulkPackageRefusalDTO | null>(null);
   // A returned package's sheet, where its approver's note is read (D9).
@@ -129,7 +133,7 @@ export function PackagesPanel({
         return;
       }
       setOutcome(next);
-      setHeld(emptyHeldEvidence());
+      setHeld(heldAfterSend(held, next));
       // Said only when every package was submitted (external review 2, D9).
       if (sendResultKey(next) === "done") toast.success(t("result.done"));
     } finally {
@@ -303,7 +307,8 @@ export function PackagesPanel({
         </div>
       )}
 
-      {allTargets.length > 1 && (
+      {/* For one package its own picker is enough, but a file already held for all is shown beside it. */}
+      {(allTargets.length > 1 || (allTargets.length === 1 && held.all.length > 0)) && (
         <div className="space-y-1 rounded-md border border-dashed p-3">
           <p className="text-sm font-medium">{t("preview.addToAll")}</p>
           <EvidencePicker files={held.all} onChange={(all) => setHeld((h) => ({ ...h, all }))} label={t("preview.addToAll")} disabled={busy} />
