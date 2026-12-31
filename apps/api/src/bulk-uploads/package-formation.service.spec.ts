@@ -5,7 +5,7 @@ import { AccessChangedError } from '../auth/access-errors';
 import type { AuditService } from '../audit/audit.service';
 import type { ActivityRecordsService } from '../activity-records/activity-records.service';
 import { PeriodLockedError } from '../activity-records/errors';
-import { CategoryNotGrantedError } from '../activity-records/record-scope';
+import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import { errorCodeOf, ResourceNotFoundError } from '../common/api-error';
 import type { PrismaService } from '../prisma/prisma.service';
 import { lockedReader, rootCompanies } from './current-reader';
@@ -290,7 +290,9 @@ describe('package formation: the uploader’s authority judged again (design D10
     expect(h.records.every((r) => r.subsidiaryId === A)).toBe(true);
   });
 
-  it('a grant withdrawn after A’s package is formed: A’s package stays, B’s rows are skipped (central-reporting spec)', async () => {
+  it.each([
+    ['a grant withdrawn', CategoryNotGrantedError], ['the category given to a central reporter (Codex round 4, F37)', CategoryEnteredByCentralReporterError],
+  ] as const)('%s after A’s package is formed: A’s package stays, B’s rows are skipped (central-reporting spec)', async (_what, Refusal) => {
     authorised = new Set([A, B]);
     // The record core's own re-read under lock refuses B: the withdrawal committed after the step's re-read.
     const h = harness(
@@ -298,7 +300,7 @@ describe('package formation: the uploader’s authority judged again (design D10
       { refuse: (dto) => {
         if (dto.subsidiaryId !== B) return undefined;
         authorised = new Set([A]);
-        return new CategoryNotGrantedError('Mobile Combustion');
+        return new Refusal('Mobile Combustion');
       } },
     );
     const out = await h.service.formPackages(uploader, UPLOAD);

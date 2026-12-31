@@ -31,7 +31,7 @@ import { WorkDeadline } from '../common/work-deadline';
 import { ActivityRecordsService } from '../activity-records/activity-records.service';
 import { CreateActivityRecordDto } from '../activity-records/dto/create-activity-record.dto';
 import { declareFuelBatchStep, lockPeriodsShared, type PeriodKey } from '../activity-records/lifecycle-lock';
-import { CategoryNotGrantedError } from '../activity-records/record-scope';
+import { CategoryEnteredByCentralReporterError, CategoryNotGrantedError } from '../activity-records/record-scope';
 import { lockSingleEntryYears } from '../central-reporting/record-entities';
 import { sumPackageLines } from '../fuel-batches/package-summary';
 import { NoEmissionFactorError, FactorLibraryConflictError } from '../calculations/errors';
@@ -129,11 +129,11 @@ class GroupRefused extends Error {
 /**
  * Whether a record core's refusal says the uploader no longer holds the
  * entity's company for the category (a grant withdrawn, a company role
- * removed, a category untickled since the step's re-read): the rows are then
- * outside the uploader's access, as at the send.
+ * removed, a category unticked or given to a central reporter since the step's
+ * re-read): the rows are then outside the uploader's access, as at the send.
  */
 export function isAuthorityLost(error: unknown): boolean {
-  if (error instanceof CategoryNotGrantedError) return true;
+  if (error instanceof CategoryNotGrantedError || error instanceof CategoryEnteredByCentralReporterError) return true;
   return error instanceof ResourceNotFoundError && errorCodeOf(error) === 'subsidiary_not_found';
 }
 
@@ -282,7 +282,7 @@ export class BulkPackageFormationService {
 
     // An upload whose every entity was skipped, with no package to submit, is finished here.
     await settleUpload(this.prisma, upload.id);
-    return this.result(user, upload.id, {
+    return this.result(user, upload, {
       formed,
       outsideAccess: { rows: outsideRows, quantity: sumDecimals(outsideQuantity) },
       refused,
@@ -292,16 +292,19 @@ export class BulkPackageFormationService {
   /**
    * The upload's packages and staged rows as they stand, with this step's own
    * counts. The caller is read again, in one snapshot with the packages: one
-   * that left their reach during the step is not named, nor is one another
-   * request formed since (Codex review round 2, F16). 403 when the membership
-   * no longer stands; what the step formed stays.
+   * that left their reach during the step is not listed, nor is one another
+   * request formed since (Codex review round 2, F16). An entity refused is
+   * named while rows of it still wait, by that same snapshot: another step may
+   * have formed or released them meanwhile. 403 when the membership no longer
+   * stands; what the step formed stays.
    */
   private async result(
     user: RequestUser,
-    uploadId: string,
+    upload: { id: string; organisationId: string },
     step: { formed: number; outsideAccess: BulkReasonTotalDTO; refused: BulkPackageRefusalDTO[] },
   ): Promise<BulkPackagesResultDTO> {
-    const { reader, packages, sums, staged } = await this.prisma.$transaction(async (tx) => ({
+    const uploadId = upload.id;
+    const { reader, packages, sums, waiting } = await this.prisma.$transaction(async (tx) => ({
       reader: await currentReader(tx, user),
       packages: await tx.fuelBatch.findMany({
         where: { importBatchId: uploadId },
@@ -311,8 +314,13 @@ export class BulkPackageFormationService {
       sums: await tx.$queryRaw<Array<{ id: string; rows: number; quantity: string | null }>>`
         SELECT fuel_batch_id::text AS id, count(*)::int AS rows, sum(quantity)::text AS quantity FROM bulk_rows
         WHERE import_batch_id = ${uploadId}::uuid AND fuel_batch_id IS NOT NULL GROUP BY fuel_batch_id`,
-      staged: await tx.bulkRow.count({ where: { importBatchId: uploadId, state: 'staged' } }),
+      waiting: await stagedEntityGroups(tx, upload.organisationId, uploadId),
     }), RESULT_TX);
+    const staged = waiting.reduce((rows, group) => rows + group.rows, 0);
+    const refused = step.refused.flatMap((r) => {
+      const group = waiting.find((g) => g.subsidiaryId === r.subsidiaryId && g.locationId === r.locationId);
+      return group ? [{ ...r, rows: group.rows }] : [];
+    });
     const neverSubmitted = packages.some((p) => p.status === 'draft' && p.submissionCount === 0);
     const list: BulkUploadPackageDTO[] = packages.filter((p) => inFuelBatchScope(reader, p)).map((p) => {
       const sum = sums.find((s) => s.id === p.id);
@@ -330,7 +338,7 @@ export class BulkPackageFormationService {
       packages: list,
       formed: step.formed,
       outsideAccess: step.outsideAccess,
-      refused: step.refused,
+      refused,
       stagedRows: staged,
       unfinished: staged > 0 || neverSubmitted,
     };

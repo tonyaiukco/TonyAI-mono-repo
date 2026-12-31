@@ -457,7 +457,8 @@ export interface BulkPackageRefusalDTO {
   subsidiaryId: string;
   locationId: string | null;
   rows: number;
-  /** The record path's refusal code (a locked period, a single entry conflict, no factor, …). */
+  /** The record path's refusal code (a locked period, a single entry conflict, no factor, …), or a
+   *  formation step's own (`bulk_upload_outside_selected_company`, `access_changed`). */
   code: string;
 }
 
@@ -470,12 +471,13 @@ export interface BulkPackageRefusalDTO {
  */
 export interface BulkPackagesResultDTO {
   uploadId: string;
-  /** Every package of the upload, formed now or before. */
+  /** The upload's packages the caller may read, formed now or before. */
   packages: BulkUploadPackageDTO[];
   /** Packages this step formed. */
   formed: number;
   /** Rows of entities no longer within the uploader's authority, skipped as `outside_access` by this step. */
   outsideAccess: BulkReasonTotalDTO;
+  /** Entities this step refused whose rows still wait. An entity it did not reach before its deadline is in `stagedRows` alone. */
   refused: BulkPackageRefusalDTO[];
   /** Rows still staged (waiting for a package). */
   stagedRows: number;

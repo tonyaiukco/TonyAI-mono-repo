@@ -898,7 +898,7 @@ describe('preview and send (9.4)', () => {
         },
       } as never),
     );
-    expect(prisma.$transaction).toHaveBeenCalledTimes(3); // the intake's, its promotion at the preview, then the send's
+    expect(prisma.$transaction).toHaveBeenCalledTimes(4); // the intake's, its promotion at the preview, the preview's confirmation, then the send's
     expect(sent).toMatchObject({ state: 'sent', rowsRead: 2, rowsStaged: 2, rowsSkipped: 0, savedChoices: { columnSet: true, entities: 1, values: 1, usages: 1 } });
     expect(sent.groups.map((g) => g.subsidiaryId).sort()).toEqual([A, B].sort());
     expect(db.importBatches[0]!.state).toBe('sent');

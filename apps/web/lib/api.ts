@@ -472,8 +472,14 @@ async function readAccount(write?: { send: () => Promise<AuthUser>; repeat: () =
     const stillAskedBy = await sessionUserId();
     const { membership, dropMembership } = useReportingContextStore.getState();
     const unchanged = askedBy === stillAskedBy && sameSelection(membership, asked);
-    if (unchanged && membership?.key && me.selectedMembership !== undefined && !answersSelection(me, membership)) {
+    if (unchanged && membership && !answersSelection(me, membership)) {
       dropMembership(membership.userId, me.selectedOrganisationId ?? undefined);
+      // The organisation itself is gone, as with `organisation_not_found`: this
+      // answer lists what is left and is of none of it.
+      if (membership.organisationId && me.selectedOrganisationId === null) {
+        read = readMe;
+        continue;
+      }
     }
     if (unchanged || (askedBy === stillAskedBy && membership?.key && answersSelection(me, membership))) return me;
     read = readMe;

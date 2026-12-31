@@ -17,7 +17,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, UserRole } from '@tonyai/db';
-import type { ExecutionContext, Type } from '@nestjs/common';
+import { HttpException, type ExecutionContext, type Type } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { INHERITED_COMPANIES_HEADER, MEMBERSHIP_HEADER, holdsRecords } from '@tonyai/shared-types';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -401,6 +401,9 @@ describe('GET /me and the selected company', () => {
     ],
   } as const;
 
+  /** How each change may refuse a read it overtakes; an answer without the company is the other outcome. */
+  const refusals: Record<keyof typeof lost, string[]> = { 'the role is lowered': [], 'the account is disabled': ['401 account_disabled'], 'the membership is withdrawn': [] };
+
   /**
    * F25: an auditor loses the organisation, and a company is created after
    * that. They never had it, so neither the account nor the scope a request is
@@ -413,7 +416,11 @@ describe('GET /me and the selected company', () => {
     let created: string | null = null;
     const during = async <T>(after: number, run: (client: PrismaService) => Promise<T>) => {
       const paused = pausing(runtime, after, async () => { await take(auditor.id); created = await child(outside, 'Never theirs'); });
-      const answer = await run(paused.client).catch(() => null);
+      const answer = await run(paused.client).catch((error: unknown) => {
+        // A person refused is one of these; anything else is a fault.
+        if (!(error instanceof HttpException) || !refusals[change].includes(`${error.getStatus()} ${errorCodeOf(error)}`)) throw error;
+        return null;
+      });
       return { answer, reads: paused.reads() };
     };
     const back = async () => { await give(auditor.id); if (created) await owner.subsidiary.delete({ where: { id: created } }); created = null; };

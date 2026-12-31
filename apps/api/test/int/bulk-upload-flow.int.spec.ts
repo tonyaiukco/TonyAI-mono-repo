@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as SheetJS from 'xlsx';
 import { UserRole } from '@tonyai/db';
-import { foldCompanyName } from '@tonyai/shared-types';
+import { foldCompanyName, mobileCombustionBulkTarget } from '@tonyai/shared-types';
 import type { RequestUser } from '../../src/auth/auth.types';
 import { DeclarationCellsController } from '../../src/inventory-boundary/declaration-cells';
 import { ActivityRecordsService } from '../../src/activity-records/activity-records.service';
@@ -1570,12 +1570,12 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
   }, 120_000);
 
   /** A second company below B, so that a file may hold two packages of one selection. */
-  const addE = async () => {
+  const addE = async (name = 'Example Haulage South') => {
     const { id } = await owner.subsidiary.create({ data: {
-      organisationId: tenant.organisationId, parentId: companies.B.id, nodeType: 'child_company', legalName: 'Example Haulage South', tradingName: 'Example Haulage South', geographyCode: 'TR',
+      organisationId: tenant.organisationId, parentId: companies.B.id, nodeType: 'child_company', legalName: name, tradingName: name, geographyCode: 'TR',
     }, select: { id: true } });
     await declareEntryCategories(owner, { ...tenant, subsidiaryId: id, otherSubsidiaryId: id }, [2025], ['Mobile Combustion']);
-    return { id, name: 'Example Haulage South' };
+    return { id, name };
   };
   const holdRowsOf = (id: string, subsidiaryId: string) => (tx: Pick<PrismaService, '$queryRaw'>) =>
     tx.$queryRaw`SELECT 1 FROM bulk_rows WHERE import_batch_id = ${id}::uuid AND subsidiary_id = ${subsidiaryId}::uuid FOR UPDATE`;
@@ -1835,10 +1835,7 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
     ] as const)('the first company %s, the second gone, %s: the step ends there, and names every company left', async (wrote, then) => {
       const { B, C, D } = companies;
       const E = await addE();
-      const F = { id: (await owner.subsidiary.create({ data: {
-        organisationId: tenant.organisationId, parentId: B.id, nodeType: 'child_company', legalName: 'Example Haulage West', tradingName: 'Example Haulage West', geographyCode: 'TR',
-      }, select: { id: true } })).id, name: 'Example Haulage West' };
-      await declareEntryCategories(owner, { ...tenant, subsidiaryId: F.id, otherSubsidiaryId: F.id }, [2025], ['Mobile Combustion']);
+      const F = await addE('Example Haulage West');
       const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5), line(F.name, '34 ABC 104', 6)], [D.id, E.id, F.id]);
       const [first, second, third] = [D.id, E.id, F.id].sort() as [string, string, string];
       if (wrote === 'skipped') await move(first, await elsewhere());
@@ -1871,6 +1868,164 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
         vi.unstubAllEnvs();
         await last.$disconnect();
       }
+    }, 120_000);
+
+    it.each(['released', 'formed'] as const)('the last company is %s by another step before the second is judged gone: only the company still waiting is named (Codex round 4, F35)', async (other) => {
+      const { B, C, D } = companies;
+      const E = await addE();
+      const F = await addE('Example Haulage West');
+      const id = await stagedUnder(B.id, [line(D.name, '34 ABC 102', 4), line(E.name, '34 ABC 103', 5), line(F.name, '34 ABC 104', 6)], [D.id, E.id, F.id]);
+      const [first, second, third] = [D.id, E.id, F.id].sort() as [string, string, string];
+      const service = http.app.get(BulkPackageFormationService, { strict: false });
+      const seam = service as unknown as { formGroup: (...args: any[]) => Promise<boolean> };
+      const formGroup = seam.formGroup.bind(service);
+      let met = false;
+      const spy = vi.spyOn(seam, 'formGroup').mockImplementation(async (...args) => {
+        if (!met && args[3].subsidiaryId === second) {
+          met = true;
+          // Another replica's step, as the same person: this one's permit for them is taken.
+          if (other === 'released') expect(await service.releaseStaged(args[0], id, { subsidiaryId: third, locationId: null })).toMatchObject({ released: { rows: 1 } });
+          else {
+            // March closed for the second alone: the other step forms the third past it.
+            await lockMarch(second);
+            expect(await service.formPackages(args[0], id)).toMatchObject({ formed: 1, stagedRows: 1, refused: [{ subsidiaryId: second, code: 'period_locked' }] });
+          }
+          await move(second, C.id);
+        }
+        return formGroup(...args);
+      });
+      try {
+        const formed = ok(await call(B.id, 'POST', `${id}/packages`));
+        expect([met, formed.formed, formed.stagedRows]).toEqual([true, 1, 1]);
+        expect(formed.refused).toEqual([{ subsidiaryId: second, locationId: null, rows: 1, code: 'bulk_upload_outside_selected_company' }]);
+        expect(formed.packages.map((p: any) => p.subsidiaryId)).toEqual(other === 'released' ? [first] : [first, third]);
+        expect(told(await call(B.id, 'POST', `${id}/packages`))).toEqual(OUTSIDE);
+      } finally {
+        spy.mockRestore();
+      }
+    }, 120_000);
+  });
+
+  /**
+   * F33: a preview's and the values' further reads (the overlap notes, the
+   * prices) follow the verdict's transaction. Whatever D became after it left
+   * is in no answer.
+   */
+  describe('a company leaves the scope once the file is judged (Codex round 4, F33)', () => {
+    /** A year of diesel on the road, beside the file's March. */
+    const YEARLY = { reportingYear: 2025, reportingPeriod: 'annual', periodValue: 'Annual', category: MC, activityUnit: 'litres', activityType: mobileCombustionBulkTarget('diesel', 'on_road')!.activityType } as const;
+    /** `run` with the bulk service's reads through a client made of its own. */
+    const through = async <T>(make: (prisma: PrismaService) => PrismaService, run: () => Promise<T>): Promise<T> => {
+      const service = http.app.get(BulkUploadsService, { strict: false });
+      const { prisma } = service as unknown as { prisma: PrismaService };
+      Object.assign(service, { prisma: make(prisma) });
+      try {
+        return await run();
+      } finally {
+        Object.assign(service, { prisma });
+      }
+    };
+
+    it.each([['the sibling', 'values'], ['the sibling', 'preview'], ['outside the root', 'values'], ['outside the root', 'preview']] as const)('to %s, before any read of the %s: no later record, name or price of it is answered', async (to, step) => {
+      const { B, C, D } = companies;
+      const outside = await elsewhere();
+      const id = await upload(B.id, [line(B.name, '34 ABC 101', 3), line(D.name, '34 ABC 102', 4)]);
+      const ask = () => call(B.id, 'POST', `${id}/${step}`, { columns: COLUMNS });
+      const whole = ok(await ask());
+      const pricesOf = (answer: any) => (answer.pricing.companies ?? []).filter((c: any) => c.subsidiaryId === D.id);
+      expect(pricesOf(whole)).toHaveLength(1);
+      /** D moved, and recorded in, after the request's `after`-th read; not while the verdict holds the tree. */
+      const paused = async (after: number) => {
+        let count = () => 0;
+        let moved = false;
+        const answer = await through((prisma) => {
+          const { client, reads } = pausing(prisma, after, async () => {
+            moved = await owner.$transaction(async (tx) => {
+              await tx.$executeRaw`SET LOCAL lock_timeout = '200ms'`;
+              await tx.subsidiary.update({ where: { id: D.id }, data: { parentId: to === 'the sibling' ? C.id : outside, geographyCode: 'GB' } });
+              await tx.activityRecord.create({ data: recordInput({ ...tenant, subsidiaryId: D.id }, { ...YEARLY, createdBy: reviewer.id }) });
+              return true;
+            }).catch((error: unknown) => { if (String(error).includes('55P03') || /lock timeout/.test(String(error))) return false; throw error; });
+          });
+          count = reads;
+          return client;
+        }, ask);
+        return { answer, moved, reads: count() };
+      };
+      const { reads } = await paused(-1);
+      const codes = new Set<string>();
+      let answered = 0;
+      // The verdict's own transaction holds the tree: a move after a move that waited follows it.
+      let held = false;
+      let refusedAfterVerdict = 0;
+      for (let after = 0; after <= reads; after += 1) {
+        const { answer, moved } = await paused(after);
+        const at = `paused after read ${after}: ${answer.text.slice(0, 200)}`;
+        if (answer.status === 200) {
+          answered += 1;
+          expect(answer.json.periodOverlaps ?? [], at).toEqual([]);
+          expect([[], pricesOf(whole)], at).toContainEqual(pricesOf(answer.json));
+          expect(answer.json.pricing.state, at).toBe('settled');
+        } else {
+          expect([moved, answer.status], at).toEqual([true, 409]);
+          codes.add(answer.json.code);
+        }
+        if (!moved) { held = true; continue; }
+        if (held && answer.status !== 200) refusedAfterVerdict += 1;
+        await owner.activityRecord.deleteMany({ where: { subsidiaryId: D.id } });
+        await owner.subsidiary.update({ where: { id: D.id }, data: { parentId: B.id, geographyCode: 'TR' } });
+      }
+      expect([answered > 0, refusedAfterVerdict > 0]).toEqual([true, true]);
+      // Below the root the person is sent to a company that covers it; outside it, asked to try again.
+      expect([...codes]).toEqual([to === 'the sibling' ? 'bulk_upload_outside_selected_company' : 'access_changed']);
+    }, 240_000);
+
+    /** `run` with `change` made just before the first read of `at` that follows the verdict. */
+    const before = async (at: 'fuelDedupeKey.findUnique' | 'activityRecord.findMany', change: () => Promise<unknown>, run: () => Promise<Answer>): Promise<Answer> => {
+      const [model, method] = at.split('.');
+      let made = false;
+      const answer = await through((prisma) => new Proxy(prisma, { get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (key !== model) return typeof value === 'function' ? value.bind(target) : value;
+        return new Proxy(value as object, { get(delegate, name) {
+          const read = Reflect.get(delegate, name) as (...args: unknown[]) => Promise<unknown>;
+          return name !== method ? read : async (...args: unknown[]) => { if (!made) { made = true; await change(); } return read.apply(delegate, args); };
+        } });
+      } }), run);
+      expect(made).toBe(true);
+      return answer;
+    };
+    const recordedIn = (subsidiaryId: string) => owner.activityRecord.create({ data: recordInput({ ...tenant, subsidiaryId }, { ...YEARLY, createdBy: reviewer.id }) });
+    const grantTo = (userId: string, subsidiaryId: string) => owner.userSubsidiaryAccess.create({ data: { userId, organisationId: tenant.organisationId, subsidiaryId, kind: 'central_reporter', role: 'standard_user', categories: [MC] } });
+
+    it('its category is closed by a central reporter instead: a standard user is not told of the record entered since', async () => {
+      const { B } = companies;
+      const person = await addMember(owner, tenant, UserRole.standard_user, { grants: [B.id], categories: [MC] });
+      const central = await addMember(owner, tenant, UserRole.standard_user);
+      const { id } = ok(await http.upload(person.id, '/bulk-uploads', { bytes: await cardWorkbook([line(B.name, '34 ABC 101', 3)]), name: 'kart.xlsx', type: XLSX }, { category: MC }, B.id), 201);
+      const preview = () => http.call(person.id, 'POST', `/bulk-uploads/${id}/preview`, { columns: COLUMNS }, B.id);
+      expect(ok(await preview()).periodOverlaps).toEqual([]);
+      expect(told(await before('activityRecord.findMany', async () => { await grantTo(central.id, B.id); await recordedIn(B.id); }, preview))).toEqual([403, 'category_entered_by_central_reporter']);
+    }, 120_000);
+
+    it.each(['the category unticked for one of a central reporter\'s two companies', 'a company retired', 'a company deleted before its price is read'] as const)('%s: the preview is refused and names nothing of it', async (change) => {
+      const { B, D } = companies;
+      const central = change.startsWith('the category');
+      const person = central ? await addMember(owner, tenant, UserRole.standard_user) : reviewer;
+      if (central) for (const company of [B, D]) await grantTo(person.id, company.id);
+      const key = central ? 'central_reporter' : B.id;
+      const { id } = ok(await http.upload(person.id, '/bulk-uploads', { bytes: await cardWorkbook([line(B.name, '34 ABC 101', 3), line(D.name, '34 ABC 102', 4)]), name: 'kart.xlsx', type: XLSX }, { category: MC }, key), 201);
+      const preview = () => http.call(person.id, 'POST', `/bulk-uploads/${id}/preview`, { columns: COLUMNS }, key);
+      expect(ok(await preview()).packages).toHaveLength(2);
+      const answer = change === 'a company deleted before its price is read'
+        ? await before('fuelDedupeKey.findUnique', () => owner.subsidiary.delete({ where: { id: D.id } }), preview)
+        : await before('activityRecord.findMany', async () => {
+          await recordedIn(D.id);
+          if (central) await owner.userSubsidiaryAccess.updateMany({ where: { userId: person.id, subsidiaryId: D.id }, data: { categories: ['Electricity'] } });
+          else await owner.subsidiary.update({ where: { id: D.id }, data: { retiredAt: new Date() } });
+        }, preview);
+      expect(told(answer), answer.text).toEqual([409, 'access_changed']);
+      expect(answer.text).not.toContain(D.id);
     }, 120_000);
   });
 
@@ -2008,6 +2163,36 @@ describe('a draft under a company below the assigned one (bulk-upload)', () => {
       expect([first, await states(id)], answer.text).toEqual(['settled', [[companies.B.id, 'staged', null]]]);
       expect(ok(answer).refused).toEqual([expect.objectContaining({ code: 'access_changed' })]);
       expect(ok(await asPerson('POST', `${id}/packages`)).formed).toBe(1);
+    }, 120_000);
+
+    it.each(['before the step', 'while the step waits for the rows', 'while the step waits, and withdrawn before the skip'] as const)('given %s: the rows follow the grant as it stands when they are decided (Codex round 4, F37)', async (when) => {
+      const { id, previewToken } = await previewed();
+      await lockMarch(companies.B.id);
+      ok(await asPerson('POST', `${id}/send`, { columns: COLUMNS, previewToken }));
+      await owner.periodLock.deleteMany({ where: { subsidiaryId: companies.B.id } });
+      const packages = () => asPerson('POST', `${id}/packages`);
+      let answer: Answer;
+      if (when === 'before the step') {
+        await give();
+        answer = await packages();
+      } else if (when === 'while the step waits for the rows') {
+        answer = await duringWait(holdRows(id), packages, give);
+      } else {
+        // The skip's own reading of the rows is the first thing it does.
+        const skip = await midway(BulkPackageFormationService, 'SELECT id::text FROM bulk_rows', () => duringWait(holdRows(id), packages, give), withdrawGrant);
+        expect(skip.first).toBe('settled');
+        answer = skip.answer;
+      }
+      const formed = ok(answer);
+      expect(formed.formed).toBe(0);
+      if (when === 'while the step waits, and withdrawn before the skip') {
+        expect(formed).toMatchObject({ stagedRows: 1, outsideAccess: { rows: 0 }, refused: [{ subsidiaryId: companies.B.id, code: 'access_changed' }] });
+        expect(await states(id)).toEqual([[companies.B.id, 'staged', null]]);
+        expect(ok(await packages()).formed).toBe(1);
+      } else {
+        expect(formed).toMatchObject({ stagedRows: 0, outsideAccess: { rows: 1 }, refused: [] });
+        expect(await states(id)).toEqual([[companies.B.id, 'skipped', 'outside_access']]);
+      }
     }, 120_000);
 
     it('the company is deleted while a send judges the file: the delete waits and is refused for what was stored (review of F28)', async () => {

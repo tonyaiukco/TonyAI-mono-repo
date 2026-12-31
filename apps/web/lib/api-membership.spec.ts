@@ -201,6 +201,15 @@ describe('an account answer is the one of the selection the tab holds when it ar
     ]);
   });
 
+  it('a language change answered with no organisation selected drops the one lost, and is not sent again (Codex round 4, F34)', async () => {
+    store().selectMembership('user-a', 'company-a', 'org');
+    fetchMock.mockImplementation(async () => answer({ ...at(null), selectedOrganisationId: null }));
+    await expect(api.updateMyPreferences({ language: 'tr' })).resolves.toMatchObject({ id: 'user-a' });
+    expect(fetchMock.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['PATCH', 'GET']);
+    expect(sent(1)[MEMBERSHIP_HEADER]).toBeUndefined();
+    expect(store().membership).toEqual({ userId: 'user-a', key: null, dropped: true });
+  });
+
   describe('a language change refused late as an unknown company (Codex review round 2, F20)', () => {
     const gone = () => answer({ statusCode: 404, code: 'subsidiary_not_found', message: 'Not found' }, 404);
     const saved = () => fetchMock.mock.calls.filter(([, init]) => init.method === 'PATCH').map(([, init]) => [

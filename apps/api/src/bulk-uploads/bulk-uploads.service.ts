@@ -33,12 +33,13 @@ import {
   mayProceedToPreview,
 } from '@tonyai/shared-types';
 import { inRecordScope } from '../activity-records/record-scope';
+import { AccessChangedError } from '../auth/access-errors';
 import type { RequestUser } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { errorBody } from '../common/api-error';
 import { sanitiseCallerText } from '../common/caller-text';
 import { BULK_FILE_LIMITS, bulkKnownHeaders, readBulkFile, readTooSlow, type BulkFileRead, type BulkFileType } from '../bulk-upload/bulk-file-reader';
-import { assertPlanCovered, uncoveredEntities } from './coverage';
+import { assertPlanCovered, uncoveredCompanies, uncoveredEntities } from './coverage';
 import { currentReader, lockedReader, type ReaderClient } from './current-reader';
 import { captureException } from '../observability/sentry';
 import { PrismaService } from '../prisma/prisma.service';
@@ -134,6 +135,8 @@ async function applyBoundaries(tx: Pick<Prisma.TransactionClient, 'boundaryDecla
  * applied in one go, as the fuel upload's apply (`APPLY_TX`).
  */
 const SEND_TX = { timeout: 120_000, maxWait: 10_000 } as const;
+/** A few reads, all of one moment, waiting for a connection as long as the step's own transactions do. */
+const CONFIRM_TX = { isolationLevel: 'RepeatableRead', timeout: 30_000, maxWait: 10_000 } as const;
 
 /** A final count: some row can be entered, or none. Null while an answer is still missing. */
 type Verdict = 'positive' | 'zero';
@@ -543,10 +546,13 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const { reader, context, plan: answered, eligibility, boundaryExclusions } = judged;
     const plan = answers.entities.size + answers.fuels.size + answers.usages.size > 0 ? planRows({ ...context, ...file, answers: NO_ANSWERS }) : answered;
     const mine = authorisedEntities(context.register, context.authorised);
-    const dedupeKey = await readDedupeKey(this.prisma, upload.organisationId);
-    if (dedupeKey) await this.markRepeats(this.prisma, upload, answered, dedupeKey);
+    const pricing = await this.whilePlanStands(user, upload, answered, async () => {
+      const dedupeKey = await readDedupeKey(this.prisma, upload.organisationId);
+      if (dedupeKey) await this.markRepeats(this.prisma, upload, answered, dedupeKey);
+      return this.packages.priceAllocation(reader, answered.rows);
+    });
     return {
-      eligibility, boundaryExclusions, pricing: await this.packages.priceAllocation(reader, answered.rows),
+      eligibility, boundaryExclusions, pricing,
       uploadId: upload.id,
       entities: mine.map(entityOption),
       entityValues: [...plan.entityValues].map(([key, v]) => ({
@@ -588,19 +594,25 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
     const settled = await this.settleVerdict(user, upload, 'positive', file, bulkErrors.notEligible);
     upload = settled.upload;
     const { reader, context, plan, boundaryExclusions } = settled.judged;
-    // An organisation with no key has stored no keyed row: nothing to repeat.
-    const key = await readDedupeKey(this.prisma, upload.organisationId);
-    if (key) await this.markRepeats(this.prisma, upload, plan, key);
+    const definition = this.definitionOf(upload.category!);
+    const { pricing, uploadedBefore, overlaps } = await this.whilePlanStands(user, upload, plan, async () => {
+      // An organisation with no key has stored no keyed row: nothing to repeat.
+      const key = await readDedupeKey(this.prisma, upload.organisationId);
+      if (key) await this.markRepeats(this.prisma, upload, plan, key);
+      return {
+        pricing: await this.packages.priceAllocation(reader, plan.rows),
+        uploadedBefore: (await this.sentBefore(this.prisma, upload)) !== null,
+        overlaps: await this.periodOverlapsOf(definition.category, plan.rows),
+      };
+    });
     const summary = summarise(plan, answers);
     const labels = context.register.byKey;
-    const definition = this.definitionOf(upload.category!);
-    const pricing = await this.packages.priceAllocation(reader, plan.rows);
     return {
       uploadId: upload.id,
       boundaryExclusions, pricing,
       previewToken: allocationToken(upload.id, read, plan),
-      uploadedBefore: (await this.sentBefore(this.prisma, upload)) !== null,
-      periodOverlaps: await this.periodOverlapsOf(definition.category, plan.rows),
+      uploadedBefore,
+      periodOverlaps: overlaps,
       unit: definition.unit,
       numberFormat: plan.numberFormat ? { format: plan.numberFormat.format, basis: plan.numberFormat.basis } : null,
       rowsRead: summary.rowsRead,
@@ -623,11 +635,44 @@ export class BulkUploadsService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
+   * What the values and the preview read once the file is judged (the prices,
+   * the overlap notes), after that judgement's locks are gone: a company that
+   * left the uploader's reach since would be answered with what it holds now
+   * (Codex review round 4, F33). So the companies the plan names are confirmed
+   * when `read` is over, one that failed too (a company deleted meanwhile has
+   * no price), not held while it runs. Refused as the next step would be: 403 when the uploader or its category no longer stands,
+   * `bulk_upload_outside_selected_company` for a company only the authority
+   * root still reaches; `access_changed` for one that left it too.
+   */
+  private async whilePlanStands<T>(user: RequestUser, upload: ImportBatch, plan: Plan, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } finally {
+      await this.assertPlanStands(user, upload, plan);
+    }
+  }
+
+  /** `whilePlanStands`' confirmation: the uploader and the plan's companies, read at one moment. */
+  private async assertPlanStands(user: RequestUser, upload: ImportBatch, plan: Plan): Promise<void> {
+    const named = new Set(plan.rows.flatMap((row) => row.subsidiaryId ?? []));
+    await this.prisma.$transaction(async (tx) => {
+      const reader = await currentReader(tx, user);
+      assertMayUpload(reader, upload.category!);
+      const authorised = authorisedCompanies(reader, upload.category!, await loadRegister(tx, upload.organisationId));
+      const gone = [...named].filter((id) => !authorised.has(id));
+      if (gone.length === 0) return;
+      const uncovered = await uncoveredCompanies(tx, reader);
+      throw gone.some((id) => uncovered.has(id)) ? bulkErrors.outsideSelectedCompany() : new AccessChangedError();
+    }, CONFIRM_TX);
+  }
+
+  /**
    * The preview's yearly-beside-monthly notes (owner decision 2026-12-01: a
    * note, never a refusal): the rows to send against live records (any status
    * but voided) of the same company, category, fuel, usage and year, and
    * against the file's own rows. Only entities the uploader may write carry a
-   * row to send, so the note names nothing outside its authority.
+   * row to send, so the note names nothing outside its authority as judged;
+   * `whilePlanStands` confirms it.
    */
   private async periodOverlapsOf(category: string, rows: PlannedRow[]): Promise<BulkPeriodOverlapDTO[]> {
     const slots = overlapSlots(rows);

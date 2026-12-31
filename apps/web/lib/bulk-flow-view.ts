@@ -642,7 +642,7 @@ export interface BulkSendOutcome {
   uploadId: string;
   /** The formation as last read; null when it could not be read (the connection dropped). */
   formation: BulkPackagesResultDTO | null;
-  /** The error that stopped formation, when it did. */
+  /** The error that stopped formation, when it did: beside what was formed before it, or beside none. */
   formationError: unknown;
   packages: PackageResult[];
   /** Rows waiting for a package, or a package not submitted: resumed from "Son yüklemeler". */
@@ -670,24 +670,26 @@ const outsideSelected = (result: BulkPackagesResultDTO) => result.refused.some((
  * company: `first` is the send's own
  * formation, or null when it stopped and must be resumed. Idempotent on the
  * server, so calling again stores nothing twice.
+ *
+ * A company that left the selected one between two steps has the next refused
+ * whole: `formationError` is that refusal, the one answer that says what to do,
+ * beside what the steps before it formed (Codex review round 4, F36).
  */
 export async function formUntilSettled(
   formPackages: (uploadId: string) => Promise<BulkPackagesResultDTO>,
   uploadId: string,
   first: BulkPackagesResultDTO | null,
-): Promise<BulkPackagesResultDTO> {
-  let result = first ?? (await formPackages(uploadId));
-  for (let step = 1; step < MAX_FORMATION_STEPS && result.stagedRows > 0 && result.formed > 0 && !outsideSelected(result); step += 1) {
+): Promise<{ formation: BulkPackagesResultDTO; formationError: unknown }> {
+  let formation = first ?? (await formPackages(uploadId));
+  for (let step = 1; step < MAX_FORMATION_STEPS && formation.stagedRows > 0 && formation.formed > 0 && !outsideSelected(formation); step += 1) {
     try {
-      result = await formPackages(uploadId);
-    } catch (error) {
-      // The company left between two steps: what the one before formed is still
-      // the answer, and the rows left are said to wait.
-      if (codeOf(error) !== OUTSIDE_SELECTED) throw error;
-      break;
+      formation = await formPackages(uploadId);
+    } catch (formationError) {
+      if (codeOf(formationError) !== OUTSIDE_SELECTED) throw formationError;
+      return { formation, formationError };
     }
   }
-  return result;
+  return { formation, formationError: null };
 }
 
 const OPEN_PACKAGE: readonly FuelBatchStatus[] = ["draft", "rejected"];
@@ -904,6 +906,8 @@ export async function sendBulkUpload<F extends { name: string }>(
 /**
  * Resuming an unfinished upload, or the send's own second half: forms what
  * remains, attaches the held evidence and submits each package that has it.
+ * Stopped while forming, it attaches and submits nothing: the packages are
+ * those the screen already showed.
  */
 export async function continueBulkUpload<F extends { name: string }>(
   deps: Pick<BulkSendDeps<F>, "formPackages" | "uploadToPackage" | "uploadToPackages" | "submitPackages">,
@@ -911,14 +915,15 @@ export async function continueBulkUpload<F extends { name: string }>(
   held: HeldPackageEvidence<F>,
   options: { first?: BulkPackagesResultDTO | null; submitUnheld: boolean; previous?: readonly PackageResult[] },
 ): Promise<BulkSendOutcome> {
-  let formation: BulkPackagesResultDTO;
+  let settled: Awaited<ReturnType<typeof formUntilSettled>>;
   try {
-    formation = await formUntilSettled(deps.formPackages, uploadId, options.first ?? null);
+    settled = await formUntilSettled(deps.formPackages, uploadId, options.first ?? null);
   } catch (formationError) {
-    return { uploadId, formation: null, formationError, packages: [], unfinished: true };
+    return { uploadId, formation: null, formationError, packages: [...(options.previous ?? [])], unfinished: true };
   }
+  const { formation, formationError } = settled;
   const packages = await finishPackages(deps, formation, held, { submitUnheld: options.submitUnheld, previous: options.previous });
-  return { uploadId, formation, formationError: null, packages, unfinished: unfinishedAfter(formation, packages) };
+  return { uploadId, formation, formationError, packages, unfinished: unfinishedAfter(formation, packages) };
 }
 
 /**

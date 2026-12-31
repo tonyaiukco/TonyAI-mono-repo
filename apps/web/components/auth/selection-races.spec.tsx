@@ -179,6 +179,99 @@ describe('choosing another organisation while its account is read (F6)', () => {
   });
 });
 
+/**
+ * F34 (Codex round 4): the membership of Y ends between the guard, which let the
+ * request in under Y, and the account's own reading: 200, naming no
+ * organisation, and only the one left.
+ */
+describe('another organisation is lost and its account still answers 200', () => {
+  const answeredWithNone = () => json({
+    id: session.userId, role: 'super_admin', organisationId: null, selectedOrganisationId: null, memberships: [], selectedMembership: null, accessibleSubsidiaryIds: [],
+    organisations: [{ organisationId: 'x', legalName: 'Org X', tradingName: null, role: 'super_admin', selected: false }],
+  });
+  const lost = { userId: 'u', key: null, dropped: true };
+  beforeEach(() => { held.y = [company('y1', 'y1'), company('y2', 'y2')]; });
+
+  it.each(['has several companies left', 'has one company left'] as const)('the organisation worked in %s: the picker says so, lists what is left and opens nothing, nor does a reload', async (left) => {
+    if (left === 'has one company left') held.x = [company('b', 'b')];
+    await load('/select-company');
+    expect(organisation('Org Y')).toBeDefined();
+    const release = holdNext();
+    await press(organisation('Org Y'));
+    delete held.y;
+    await release(answeredWithNone());
+    expect(stored()).toEqual(lost);
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    expect(organisation('Org Y')).toBeUndefined();
+    expect(at('membership-tile-b')).not.toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(showError).not.toHaveBeenCalled();
+    await reload('/review');
+    expect(router.replace.mock.calls).toEqual([['/select-company']]);
+    expect(stored()).toEqual(lost);
+    await load('/select-company');
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    await press(at('membership-tile-b'));
+    expect(stored()).toEqual({ userId: 'u', key: 'b', organisationId: 'x' });
+  });
+
+  it('a page loaded with the organisation chosen and no company yet goes to the picker with the message', async () => {
+    useReportingContextStore.getState().selectOrganisation('u', 'y');
+    delete held.y;
+    held.x = [company('b', 'b')];
+    hold = Promise.resolve(answeredWithNone());
+    await load('/review');
+    expect(router.replace.mock.calls).toEqual([['/select-company']]);
+    expect(stored()).toEqual(lost);
+  });
+
+  it('a central reporter\'s tile of it is chosen, and the organisation left has one too: that one is not opened', async () => {
+    const central = { ...company(CENTRAL_REPORTER_MEMBERSHIP, 'y'), kind: 'central_reporter', subsidiaryId: null, role: 'standard_user', authorityRootId: null } as MembershipDTO;
+    held = { x: [central], y: [central, company('y1', 'y1')] };
+    useReportingContextStore.getState().selectOrganisation('u', 'y');
+    await load('/select-company');
+    const release = holdNext();
+    await press(at(`membership-tile-${central.key}`));
+    delete held.y;
+    // The account read again answers with the one membership left, of the same key.
+    const again = Promise.resolve(json({ ...(await account('x', null).json() as object), selectedMembership: central.key }));
+    const answered = release(answeredWithNone());
+    hold = again;
+    await answered;
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(stored()).toEqual(lost);
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+    expect(at(`membership-tile-${central.key}`)?.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('the account read after it fails: it stays lost, and nothing is brought back', async () => {
+    await load('/select-company');
+    const release = holdNext();
+    await press(organisation('Org Y'));
+    delete held.y;
+    // Set once the held answer is taken: the read that follows it.
+    const failed = release(answeredWithNone());
+    hold = Promise.resolve(json({ statusCode: 500, code: 'internal_error', message: 'x' }, 500));
+    await failed;
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual(lost);
+    expect(message()).toBe(MESSAGES.en.companySelection.dropped);
+  });
+
+  it('another person signs in while it is read: the answer drops nothing of theirs', async () => {
+    await load('/select-company');
+    const release = holdNext();
+    await press(organisation('Org Y'));
+    const late = answeredWithNone();
+    session.userId = 'v';
+    forgetOnSessionChange('SIGNED_IN', 'v');
+    await release(late);
+    expect(stored()?.dropped).toBeUndefined();
+    expect(message()).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
 describe('an organisation lost while a choice is read is not brought back', () => {
   const failure = () => json({ statusCode: 500, code: 'internal_error', message: 'x' }, 500);
 

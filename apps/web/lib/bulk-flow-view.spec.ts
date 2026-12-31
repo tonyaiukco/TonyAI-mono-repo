@@ -654,9 +654,10 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
           refused: [{ subsidiaryId: ENTITY_C, locationId: null, rows: 7, code: 'period_locked' }],
         }),
       );
-    const result = await formUntilSettled(step, UPLOAD, null);
+    const { formation: result, formationError } = await formUntilSettled(step, UPLOAD, null);
     expect(step).toHaveBeenCalledTimes(3);
     expect(result.refused).toHaveLength(1);
+    expect(formationError).toBeNull();
   });
 
   it('a step that ends on a company outside the selected one is the answer: what it formed is finished, and nothing more is asked (D-20261230-08; review of F24)', async () => {
@@ -679,10 +680,13 @@ describe('spec "An interrupted send is resumed and stores nothing twice"', () =>
     const deps = (code: string) => fakeDeps({ formPackages: refuse(code), submitPackages: vi.fn(async (ids: string[]) => ({ submitted: ids, failed: [] })) });
     const held = emptyHeldEvidence<FakeFile>();
     const kept = await continueBulkUpload(deps('bulk_upload_outside_selected_company'), UPLOAD, held, { first, submitUnheld: true });
-    expect(kept).toMatchObject({ formationError: null, unfinished: true, formation: { stagedRows: 7 } });
+    // Codex round 4, F36: what stopped it is said beside what was formed.
+    expect(kept).toMatchObject({ formationError: { code: 'bulk_upload_outside_selected_company' }, unfinished: true, formation: { stagedRows: 7 } });
     expect(kept.packages.map((p) => p.outcome.kind)).toEqual(['submitted']);
     expect(await continueBulkUpload(deps('internal_error'), UPLOAD, held, { first, submitUnheld: true })).toMatchObject({ formation: null, formationError: { code: 'internal_error' } });
-    // The first step of a resume has nothing before it.
+    // The first step of a resume has nothing before it, but the packages on screen are still formed.
+    const [shown] = kept.packages;
+    expect(await continueBulkUpload(deps('bulk_upload_outside_selected_company'), UPLOAD, held, { submitUnheld: true, previous: [shown!] })).toMatchObject({ formation: null, packages: [shown] });
     expect(await continueBulkUpload(deps('bulk_upload_outside_selected_company'), UPLOAD, held, { submitUnheld: true })).toMatchObject({ formation: null, formationError: { code: 'bulk_upload_outside_selected_company' } });
   });
 

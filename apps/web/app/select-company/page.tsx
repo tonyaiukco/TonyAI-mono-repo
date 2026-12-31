@@ -209,6 +209,12 @@ export default function SelectCompanyPage() {
         return;
       }
       setUser(me);
+      if (!isCurrentOrganisationGeneration(generation)) {
+        // The organisation is gone, and one that is left has a tile of the same
+        // key (a central reporter's): that one was not chosen.
+        setOpening(null);
+        return;
+      }
       open(tileDestination({ kind: tile.kind, role: tile.roleKey }, after()), me.selectedOrganisationId ?? organisationId);
     } catch (e) {
       // The account on screen is still the previous selection's — unless the
