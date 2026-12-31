@@ -10,6 +10,8 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 **Partly replaced by a later decision.** These earlier entries still stand in part; read the later decision beside them. Each pair is taken from the later decision's own row or text; the logs are not rewritten.
 
+- [D-20260929-01](log/2026-09.md#d-20260929-01) D04: for approved 2026 gas records by [D-20261231-01](log/2026-12.md#d-20261231-01); the lock part of D03 and D04 by [D-20261231-02](log/2026-12.md#d-20261231-02), once change 15 is released.
+- [D-20260715-02](log/2026-07.md#d-20260715-02): by [D-20261231-02](log/2026-12.md#d-20261231-02), once change 15 is released.
 - [D-20261028-01](log/2026-10.md#d-20261028-01): the paused self-hosted route by [D-20261210-03](log/2026-12.md#d-20261210-03); "Codex runs the project" by [D-20261107-02](log/2026-11.md#d-20261107-02).
 - [D-20261105-01](log/2026-11.md#d-20261105-01) (3), the billed-GCV part: by [D-20261230-05](log/2026-12.md#d-20261230-05).
 - [D-20261109-02](log/2026-11.md#d-20261109-02): the production deferral by [D-20261216-01](log/2026-12.md#d-20261216-01).
@@ -25,14 +27,21 @@ Every decision the owner has taken, one row each, newest first. The text of each
 - [D-20261130-03](log/2026-11.md#d-20261130-03): by [D-20261201-02](log/2026-12.md#d-20261201-02).
 - [D-20261202-02](log/2026-12.md#d-20261202-02): item 27 settled by [D-20261214-01](log/2026-12.md#d-20261214-01).
 - [D-20261202-05](log/2026-12.md#d-20261202-05) (3), "merges alone and first": named exceptions for changes 01–08 in [D-20261230-04](log/2026-12.md#d-20261230-04).
-- [D-20261206-03](log/2026-12.md#d-20261206-03) (2): by [D-20261206-05](log/2026-12.md#d-20261206-05).
+- [D-20261206-03](log/2026-12.md#d-20261206-03): (2) by [D-20261206-05](log/2026-12.md#d-20261206-05); the separate period locks of (1) by [D-20261231-02](log/2026-12.md#d-20261231-02), once change 15 is released.
 - [D-20261223-02](log/2026-12.md#d-20261223-02) (4): by [D-20261225-01](log/2026-12.md#d-20261225-01).
 - [D-20261225-01](log/2026-12.md#d-20261225-01): (2) by [D-20261225-02](log/2026-12.md#d-20261225-02); (5) by [D-20261225-04](log/2026-12.md#d-20261225-04).
 - [D-20261230-01](log/2026-12.md#d-20261230-01) (4), the open retests: by [D-20261230-02](log/2026-12.md#d-20261230-02).
+- [D-20261230-03](log/2026-12.md#d-20261230-03) (2): 09 and 15 by [D-20261231-04](log/2026-12.md#d-20261231-04).
+- [D-20261230-05](log/2026-12.md#d-20261230-05) (5): for approved 2026 gas records by [D-20261231-01](log/2026-12.md#d-20261231-01).
 - [D-20261230-06](log/2026-12.md#d-20261230-06) (1), a company that moves during a formation step: exception in [D-20261230-08](log/2026-12.md#d-20261230-08).
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261231-05](log/2026-12.md#d-20261231-05) | 2026-12-31 | A natural gas record whose input can be read in two ways is confirmed and saved again by its author; an approved one goes to the owner on a separate list and does not change meanwhile (owner; settles D-20261231-01 (7)) |  |
+| [D-20261231-04](log/2026-12.md#d-20261231-04) | 2026-12-31 | Changes 09 and 15 of the product package plan enter the pre-G6 scope; 10–12 and 14 wait for the reviewer's documents and 13 stays blocked; the order is revised (owner; amends D-20261230-03 (2)) |  |
+| [D-20261231-03](log/2026-12.md#d-20261231-03) | 2026-12-31 | A company-wide and a location record may share a month with a notice; D11 stands, so no final report until the mix is corrected (owner) |  |
+| [D-20261231-02](log/2026-12.md#d-20261231-02) | 2026-12-31 | Period locks are retired and only the year closes; a final report requires the closed year; change 15, a pull request of its own (owner; replaces D-20260715-02 once released) |  |
+| [D-20261231-01](log/2026-12.md#d-20261231-01) | 2026-12-31 | Approved 2026 natural gas records are recalculated once with their approval kept; the audit log keeps both values (owner; replaces D-20261230-05 (5) for these records) |  |
 | [D-20261230-08](log/2026-12.md#d-20261230-08) | 2026-12-30 | Packages already formed stand when a company of the file moves during a formation step; the remaining rows wait and the next step is refused (owner; exception to D-20261230-06 (1)) |  |
 | [D-20261230-07](log/2026-12.md#d-20261230-07) | 2026-12-30 | A company marked inactive but not retired stays selectable and open to entry; only retirement closes it (owner) |  |
 | [D-20261230-06](log/2026-12.md#d-20261230-06) | 2026-12-30 | A bulk upload with rows of companies outside the selected company, but inside the assignment, is refused with 409 instead of skipping those rows; the message is approved (owner) |  |
