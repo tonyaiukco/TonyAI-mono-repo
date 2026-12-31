@@ -4,7 +4,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Latest read-back releases ([releases](releases.md)): production `p4-1` on `app.tonyai.io` (#491; LP2-04 accepted), released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)); hosted QA serves `main` at #493 as `ci226-1` (routing switch on).
+- Latest read-back releases ([releases](releases.md)): production `p4-1` on `app.tonyai.io` (#491; LP2-04 accepted), released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)); hosted QA serves `main` at #499 as `ci232-1` (routing switch on).
 - Production's app settings change through a reviewed file and an approved run ([D-20261225-04](../decisions/log/2026-12.md#d-20261225-04)). One copy of the web app now stays running.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until saved again; waits for the new specification.
@@ -12,7 +12,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## In flight
 
 - LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -08). 09–14 are blocked.
-- LP4-10 change 01 (company selection) is built and in review, with no migration. Process emissions are now change 14: specification v1.0 arrived, its first-release scope is open.
+- LP4-10 change 01 (company selection, #499) is merged and live on QA, with no migration; its [follow-ups](../plan/open-questions/2026-12-30-company-selection.md) are filed. Process emissions are now change 14: specification v1.0 arrived, its first-release scope is open.
 - Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
 - QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.
@@ -23,6 +23,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Owed
 
+- **Owner/QA:** try company selection on QA (change 01): a super admin opens a company below the assigned one.
 - **Owner:** QA's real-file round (T1–T11) is finished, but whether it passed is not recorded; the two removals of [D-20261202-02](../decisions/log/2026-12.md#d-20261202-02) wait for that word.
 - **Owner:** on QA, a personnel row for the staff screen, then the test organisation's deletion after a fresh preview (item 45.6).
 - **Owner/QA:** the cause of S7 and #425's data checks ([follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md)).
@@ -37,7 +38,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Next
 
-- LP4-10: merge change 01 (company selection) and check it on QA, then 02–08 in the plan's order.
+- LP4-10: changes 02–08 in the plan's order.
 - LP5-01 (integrated regression and sign-off), LP5-03 (capacity and recovery) and LP5-04 (release manifest and handover) toward G5, without LP5-02.
 - Then LP6-01 (controlled opening) and LP6-02 (first close and pilot review).
 
