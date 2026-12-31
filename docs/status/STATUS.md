@@ -11,8 +11,8 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## In flight
 
-- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved ([D-20261230-03](../decisions/log/2026-12.md#d-20261230-03) to -08). 09–14 are blocked.
-- LP4-10 change 01 (company selection, #499) is merged and live on QA, with no migration; its [follow-ups](../plan/open-questions/2026-12-30-company-selection.md) are filed. Process emissions are now change 14: specification v1.0 arrived, its first-release scope is open.
+- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved and revised after the team's answers ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01) to -05). Scope before G6: 01–09 and 15. 10–12 and 14 wait for documents, 13 for provider and privacy decisions.
+- LP4-10 change 01 (company selection, #499) is merged and live on QA, with no migration; its [follow-ups](../plan/open-questions/2026-12-30-company-selection.md) are filed.
 - Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
 - QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.
@@ -24,6 +24,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 ## Owed
 
 - **Owner/QA:** try company selection on QA (change 01): a super admin opens a company below the assigned one.
+- **Product manager and reviewer:** the open answers and documents in the plan's [register](../plan/product-package-plan.md#pending-decision-register).
 - **Owner:** QA's real-file round (T1–T11) is finished, but whether it passed is not recorded; the two removals of [D-20261202-02](../decisions/log/2026-12.md#d-20261202-02) wait for that word.
 - **Owner:** on QA, a personnel row for the staff screen, then the test organisation's deletion after a fresh preview (item 45.6).
 - **Owner/QA:** the cause of S7 and #425's data checks ([follow-ups](../plan/open-questions/2026-12-08-phase3-round4-round5-pr2.md)).
@@ -38,7 +39,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Next
 
-- LP4-10: changes 02–08 in the plan's order.
+- LP4-10: change 02 (natural gas, with the one-time recalculation), then 03, 04, 09, 05, 15, 06, 07, 08.
 - LP5-01 (integrated regression and sign-off), LP5-03 (capacity and recovery) and LP5-04 (release manifest and handover) toward G5, without LP5-02.
 - Then LP6-01 (controlled opening) and LP6-02 (first close and pilot review).
 

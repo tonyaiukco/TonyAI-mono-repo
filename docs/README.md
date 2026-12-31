@@ -27,7 +27,7 @@ Every document under `docs/`, what it is for and its class. Start with [`status/
 | [`status/STATUS.md`](status/STATUS.md) | living | Where the project stands: release, in flight, owed, next, sequence. Read at session start. |
 | [`status/releases.md`](status/releases.md) | living | One line per hosted release: date, revision, pull request, retest. |
 | [`plan/launch-plan.md`](plan/launch-plan.md) | living | Pilot scope, the gates G0–G6 in order with what each requires and whether it is met, long-lead items, launch-blocking questions. |
-| [`plan/product-package-plan.md`](plan/product-package-plan.md) | living | The approved plan for product package v1.1 (LP4-10): its 14 pull requests, dependencies, pending decisions and acceptance criteria. |
+| [`plan/product-package-plan.md`](plan/product-package-plan.md) | living | The approved plan for product package v1.1 (LP4-10): its 15 pull requests, dependencies, pending decisions and acceptance criteria. |
 | [`plan/backlog.md`](plan/backlog.md) | living | The assignment ledger and the LP0–LP7 task cards; finished cards reduced to one line. |
 | [`plan/execution-rules.md`](plan/execution-rules.md) | living | Start-here steps, fixed pilot scope and rules, working agreement, phase map, definition of done, assignment and handoff templates. |
 | [`plan/open-questions/README.md`](plan/open-questions/README.md) | living | Index of the review follow-up groups; each group file is listed there. |
