@@ -532,6 +532,23 @@ describe.each(DTOS)('%s — parameters (LP4-02, D3, D7)', (_name, Dto) => {
     }
   });
 
+  it('accepts the meter indexes and reading dates, a last index below the first included', () => {
+    for (const parameters of [
+      { volumeCorrectionFactor: 1.2, meterIndexFirst: 1000, meterIndexLast: 2000 },
+      // A replaced or rolled-over meter.
+      { volumeCorrectionFactor: 1.2, meterIndexFirst: 99_990, meterIndexLast: 12 },
+      { meterIndexFirst: 0 }, { meterIndexLast: 12.5 }, { meterIndexFirst: null, meterIndexLast: null },
+      { readingDateFirst: '2026-01-31', readingDateLast: '2026-02-28' }, { readingDateFirst: '2026-01-31', readingDateLast: '2026-01-31' },
+      { readingDateLast: '2026-02-28' }, { readingDateFirst: null },
+    ]) {
+      expect(refused({ category: 'Natural Gas', parameters })).not.toContain('parameters');
+    }
+  });
+
+  it('refuses reading dates in the wrong order', () => {
+    expect(refused({ category: 'Natural Gas', parameters: { readingDateFirst: '2026-02-28', readingDateLast: '2026-01-31' } })).toContain('parameters');
+  });
+
   it('refuses both calorific values', () => {
     expect(refused({ category: 'Natural Gas', parameters: { ncvKcalPerSm3: 8100, billedGcvKcalPerSm3: 9000 } })).toContain('parameters');
   });
@@ -548,6 +565,14 @@ describe.each(DTOS)('%s — parameters (LP4-02, D3, D7)', (_name, Dto) => {
     ['cvBasis', 'NET'],
     ['cvBasis', 1],
     ['cvBasis', true],
+    ['meterIndexFirst', -1],
+    ['meterIndexLast', '12'],
+    ['meterIndexLast', 1e301],
+    ['readingDateFirst', '2026-02-30'],
+    ['readingDateFirst', '31.01.2026'],
+    ['readingDateLast', '2026-01-31T00:00:00Z'],
+    ['readingDateLast', 20260131],
+    ['readingDateLast', '0999-01-01'],
   ])('refuses Natural Gas %s of %s', (field, value) => {
     expect(refused({ category: 'Natural Gas', parameters: { [field]: value } })).toContain('parameters');
   });

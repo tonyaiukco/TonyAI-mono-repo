@@ -69,7 +69,7 @@ export type ErrorWords = ErrorDescription;
 
 export type DescribeError = (error: unknown) => ErrorDescription;
 
-export type SubmitIssueTranslator = (key: `bulkIssues.${BulkSubmitIssueCode}` | 'codes.calculation_stale') => string;
+export type SubmitIssueTranslator = (key: `bulkIssues.${BulkSubmitIssueCode}` | 'codes.calculation_stale' | 'codes.gas_input_confirmation_required') => string;
 
 export function submitIssueLabel(code: BulkSubmitIssueCode, translate: SubmitIssueTranslator): string {
   return translate(`bulkIssues.${code}`);
@@ -77,7 +77,9 @@ export function submitIssueLabel(code: BulkSubmitIssueCode, translate: SubmitIss
 
 export function submitIssueMessage(issue: BulkSubmitIssue, translate: SubmitIssueTranslator): string | null {
   if (issue.code === 'not_processed_deadline') return null;
-  return issue.code === 'calculation_stale' ? translate('codes.calculation_stale') : issue.message;
+  return issue.code === 'calculation_stale' || issue.code === 'gas_input_confirmation_required'
+    ? translate(`codes.${issue.code}`)
+    : issue.message;
 }
 
 /**

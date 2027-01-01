@@ -530,7 +530,10 @@ The owner `direct-url` stays unchanged. Follow this order:
 
 1. Copy the last **deployed** manifest to `release-r002.json`, assign a new
    `release_id`, and retain both image digests, cleanup hold, sweep interval and
-   backend version. Keep the previous manifest unchanged as evidence.
+   backend version. Keep the previous manifest unchanged as evidence. While a release capability is
+   enabled, export the manifest after it was enabled and have the served release's `candidate.json`
+   ready ([runbook 11](11-qa-hosted.md#enabling-a-release-capability-on-hosted-qa)): step 7 refuses
+   without them, and by then the password has changed.
 2. Generate a new `openssl rand -hex 32` password privately as in initial step 2.
    Save the old and new runtime URLs privately until revocation is verified.
    Store the new full URL at the hidden prompt, using the already-created manifest:
@@ -646,7 +649,8 @@ the API reports failed sends; signed-in users notice nothing.
 4. Store the new value at the hidden prompt with `release_secrets.py store --name smtp-password`.
    In the exported manifest change only `release_id` and `mail.password_secret_version`. The
    foundation already grants the secret, so no foundation apply is needed.
-5. Run `release_secrets.py verify`, then the application plan and `deploy-apps.sh`
+5. Run `release_secrets.py verify`, then the application plan and `deploy-apps.sh`, with
+   `--candidate` while a release capability is on
    ([runbook 03 §3.5](03-deploy.md#35-api-smtp-parameters-lp4-01)).
 6. Send one password reset to a synthetic account and see it arrive from `no-reply@tonyai.io`.
 7. Enable `QA deploy` again.
@@ -712,7 +716,9 @@ manifest, assign a new revision suffix, use its qualified API/web digests and
 current enabled credential versions. If the web's embedded public key was revoked,
 rebuild that compatible source for the current project/public key first. Record
 the resulting digest and provenance. Run exact-version verification and
-`deploy-apps.sh` with this manifest; repeat runbook 04. The newer candidate JSON
+`deploy-apps.sh` with this manifest; repeat runbook 04. While a release capability is live, pass
+that release's own candidate JSON with `--candidate`: a source that cannot read what the capability
+wrote is refused, whatever is acknowledged. The newer candidate JSON
 never participates automatically. Retain the failed release and recovery evidence.
 
 ## Recover backend state or a vault

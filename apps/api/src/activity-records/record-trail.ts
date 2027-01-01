@@ -212,6 +212,13 @@ function repriceChanges(diff: Json): RecordTrailChangeDTO[] {
   return before === null && after === null ? [] : [{ field: 'figure', before, after }];
 }
 
+/** An approved record's correction (`gas-recalculation`) stores both whole calculations: shown as the figure's change. */
+function recalculationChanges(diff: Json): RecordTrailChangeDTO[] {
+  const before = figureOf(diff.before);
+  const after = figureOf(diff.after);
+  return before === null && after === null ? [] : [{ field: 'figure', before, after }];
+}
+
 export function buildRecordTrail(
   rows: readonly TrailAuditRow[],
   lookups: TrailLookups,
@@ -257,14 +264,18 @@ export function buildRecordTrail(
           ? text(diff.voidReason)
           : kind === 'submitted' || kind === 'resubmitted'
             ? (text(diff.varianceReason) ?? savedVarianceReason)
-            : null;
+            : row.action === 'recalculate'
+              ? text(diff.reason) // A code: the screen words it.
+              : null;
 
     const changes =
       kind === 'edited' && isObject(diff.before) && isObject(diff.after)
         ? editChanges(diff.before, diff.after, lookups)
         : row.action === 'reprice'
           ? repriceChanges(diff)
-          : [];
+          : row.action === 'recalculate'
+            ? recalculationChanges(diff)
+            : [];
 
     return {
       id: row.id,

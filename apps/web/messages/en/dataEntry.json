@@ -8,6 +8,8 @@
   "noSubsidiaries": "No subsidiaries accessible to your account.",
   "location": "Location",
   "wholeCompany": "Whole subsidiary",
+  "locationClosed": "The location used before is closed. Choose a location.",
+  "chooseLocation": "Choose a location",
   "category": "Category",
   "fuelOrGas": "Fuel or gas",
   "vehicleMode": "Vehicle mode or vessel fuel",
@@ -138,6 +140,7 @@
       "derived": "derived from the billed gross calorific value"
     },
     "volumeCorrection": " Volume correction factor: {factor}.",
+    "billedGcv": " Gross calorific value: {gcv} kcal/Sm³ ({origin}).",
     "sealedOn": "Package sealed on {date}."
   },
   "inputs": {
@@ -202,7 +205,71 @@
       "netOption": "Net {unit} (lower calorific value)",
       "help": "Gas bills in Türkiye state energy on the upper calorific value, so that is the default. Choose net only if your bill says its figure is on the lower calorific value.",
       "missing": "Choose the bill's calorific basis, net or gross, before the figure can be calculated or saved.",
-      "derivedNet": "Priced on ≈ {net} {unit} net: × {ratio} ({ncv} / {gcv} kcal/Sm³), the reference ratio of {publisher} {edition}."
+      "derivedNet": "Priced on ≈ {net} {unit} net: × {ratio} ({ncv} / {gcv} kcal/Sm³), the reference ratio of {publisher} {edition}.",
+      "derivedNetInvoice": "Priced on ≈ {net} {unit} net: ÷ {constant} kWh/Sm³, then at {ncv} kcal/Sm³ (× {ratio} in all), the reference net value of {publisher} {edition}."
+    },
+    "gas": {
+      "units": {
+        "cubic_metres": "Cubic metres — m³",
+        "corrected_cubic_metres": "Corrected volume — std m³",
+        "standard_cubic_metres": "Normalised — Sm³ (9,155 kcal)"
+      },
+      "indexFirst": "First index",
+      "indexLast": "Last index",
+      "indexHelp": "Optional. Their difference fills a blank activity value.",
+      "indexReversed": "The last index is below the first. If the meter was replaced or rolled over, enter the volume by hand.",
+      "indexDifference": "Last index − First index = {difference} m³",
+      "indexMismatch": "Index difference {difference} m³; value entered {value} m³.",
+      "useDifference": "Use the index difference",
+      "factorHelp": "Printed on the invoice as “Basınç düzeltme katsayısı” (pressure correction factor).",
+      "factorMissing": "Enter the volume correction factor. The invoice prints it as “Basınç düzeltme katsayısı” (pressure correction factor).",
+      "gcvHelp": "Optional: the average gross calorific value on the invoice. Blank means {value} kcal/Sm³.",
+      "gcvHelpUnknown": "Optional: the average gross calorific value on the invoice.",
+      "ncvFixed": "Fixed: this unit is a volume already normalised to 9,155 kcal.",
+      "info": {
+        "standard": "It turns the volume read from the meter in m³ into the corrected volume (std m³): gas at 15 °C and 1013.25 mbar.",
+        "arithmetic": "Metered value × factor = std m³. The billed gross calorific value then normalises it to Sm³ at 9,155 kcal.",
+        "standardUnit": "If you enter the corrected volume printed on the invoice, choose std m³ instead and enter no factor."
+      },
+      "readingDateFirst": "First reading date",
+      "readingDateLast": "Last reading date",
+      "readingDateIssues": {
+        "incomplete_first": "This date is incomplete or not in the calendar. Complete it, or clear it to leave it blank.",
+        "incomplete_last": "This date is incomplete or not in the calendar. Complete it, or clear it to leave it blank.",
+        "invalid_first": "Enter a date between 1900 and 2099, or leave it blank.",
+        "invalid_last": "Enter a date between 1900 and 2099, or leave it blank.",
+        "reversed": "The last reading date is before the first."
+      },
+      "readingDatesRefused": "Correct the reading dates in the additional context.",
+      "previewWaitsFactor": "Enter the volume correction factor to see the live tCO₂e value.",
+      "previewWaitsUnit": "Choose the unit to see the live tCO₂e value.",
+      "correctedVolume": "Corrected volume (std m³)",
+      "invoiceEnergy": "Invoice energy (kWh)",
+      "comparison": "For comparison with the invoice. These two values do not enter the figure.",
+      "confirm": {
+        "title": "Check this record against the invoice",
+        "sm3_billed_gcv": "Stored: {value} Sm³ with a billed gross calorific value of {gcv} kcal/Sm³. The quantity can be the corrected volume (std m³) or a volume already normalised to 9,155 kcal (Sm³).",
+        "sm3_ncv": "Stored: {value} Sm³ with a net calorific value of {ncv} kcal/Sm³. Sm³ now always means a volume normalised to 9,155 kcal, whose net value is 8,250 kcal/Sm³.",
+        "m3_ncv": "Stored: {value} m³ with a net calorific value of {ncv} kcal/Sm³. A volume in m³ now takes the billed gross calorific value instead, or none.",
+        "choose": "Choose the unit as the invoice prints it. The stored value stays; correct it if the invoice says otherwise.",
+        "chosen": "The unit is chosen. A stored value the form no longer shows is removed when you save."
+      },
+      "confirmTyped": {
+        "title": "Check this entry against the invoice",
+        "sm3_billed_gcv": "Entered: {value} Sm³ with a billed gross calorific value of {gcv} kcal/Sm³. The quantity can be the corrected volume (std m³) or a volume already normalised to 9,155 kcal (Sm³).",
+        "sm3_ncv": "Entered: {value} Sm³ with a net calorific value of {ncv} kcal/Sm³. Sm³ now always means a volume normalised to 9,155 kcal, whose net value is 8,250 kcal/Sm³.",
+        "m3_ncv": "Entered: {value} m³ with a net calorific value of {ncv} kcal/Sm³. A volume in m³ now takes the billed gross calorific value instead, or none.",
+        "choose": "Choose the unit as the invoice prints it. The value you entered stays; correct it if the invoice says otherwise.",
+        "chosen": "The unit is chosen. A value the form no longer shows is not saved."
+      },
+      "chooseUnit": "Choose the unit",
+      "ruleUnread": "This record holds inputs that need the release's reference values, which could not be loaded. It can be saved once they are.",
+      "ruleFormer": "This record holds inputs that this environment does not accept at the moment. Saving it now would remove them, so it cannot be saved.",
+      "ruleFormerLeave": "For another record, choose another category first.",
+      "moveRefused": "This record holds meter indexes or reading dates, which are kept only for a site in Türkiye. Choose a site in Türkiye, or clear them there before you move the record. The indexes are shown for the unit m³.",
+      "moveUnconfirmed": "The quantity may be read in two ways. Choose a site in Türkiye and the unit the invoice prints before you move the record.",
+      "restored": "The natural gas entry is back as you left it.",
+      "ruleRetry": "Try again"
     },
     "selfGeneration": {
       "title": "Own generation behind the meter",
@@ -238,6 +305,7 @@
       "removalNotice": "Saving as another category removes this record's self-generation details."
     },
     "basisReset": "This figure was on the net calorific basis. Outside Türkiye's rules an energy bill is priced as gross, so enter the bill's gross figure.",
+    "basisAfterSave": "The quantity was cleared: the save left this record on another calorific basis than the one shown. Check the basis and enter the quantity again.",
     "recalculatedOnSave": "The factor edition changed while you were editing. The figures are being calculated again on the current edition.",
     "unitChangeReset": "The quantity was cleared: a figure entered for one unit is not the same number in another. Enter it in the new unit.",
     "categoryReset": "The quantity was cleared with the category: enter it for the new category.",
@@ -469,6 +537,7 @@
     "scopeLine": "Scope {scope} · {kg} kgCO₂e",
     "unitConverted": "Unit converted from {from} to {to} before applying the factor.",
     "grossToNet": "A gross energy figure, reduced to net by the factor release's reference ratio (× {ratio}) before the factor is applied.",
+    "grossToNetInvoice": "A gross energy figure: ÷ {constant} kWh/Sm³, then at the factor release's reference net calorific value (× {ratio} in all), before the factor is applied.",
     "invoiceRequired": "You can still save and submit this entry. An invoice is required before it can be submitted, since without an emission factor the invoice is the only record of what was consumed.",
     "invoiceCompleteness": "Recorded against a location for a single month, it also counts towards that location's invoice completeness — which is measured from the invoice, not from the calculated figure."
   },

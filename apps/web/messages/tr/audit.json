@@ -11,6 +11,7 @@
   "allActions": "Tüm işlemler",
   "actions": {
     "reprice": "Emisyon yeniden hesaplandı",
+    "recalculate": "Onaylı emisyon düzeltildi",
     "reject": "İade edildi",
     "self_approve": "Kendi kaydını onayladı",
     "role_model_change": "Rol modeli değişti",

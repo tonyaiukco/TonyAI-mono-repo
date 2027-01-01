@@ -2,6 +2,7 @@ import { formatNumber } from '@/lib/i18n/number';
 import type { ViewCopy } from '@/lib/i18n/view-translator';
 import {
   isCvBasis,
+  isProvenanceSnapshot,
   isSelfGenerationSource,
   mayDecideRecord,
   normalizeRecordParameters,
@@ -9,12 +10,15 @@ import {
   recordParameterShape,
   recordSupplier,
   selfGenerationBalance,
+  SM3_GCV_KCAL,
+  usesTrCalculationRules,
   type ActivityRecordDTO,
   type ActivityRecordPageFilters,
   type ActivityRecordStatus,
   type CvBasis,
   type FuelBatchFilters,
   type ElectricityRecordParameters,
+  type NaturalGasRecordParameters,
   type ReviewQueue,
   type SelfGenerationBalance,
   type SelfGenerationSource,
@@ -29,6 +33,50 @@ export function reviewCalorificBasis(record: Pick<ActivityRecordDTO, 'category' 
   if (recordParameterShape(record.category) !== 'natural_gas' || record.parameters === null) return null;
   const basis = (record.parameters as { cvBasis?: unknown }).cvBasis;
   return isCvBasis(basis) ? basis : null;
+}
+
+/** A Türkiye gas record's own inputs as the review sheet shows them (natural-gas-entry). */
+export interface ReviewGasInputs {
+  indexFirst: number | null;
+  indexLast: number | null;
+  volumeCorrectionFactor: number | null;
+  /** The billed gross calorific value and where it came from: the invoice, or the reference a blank one stands for. */
+  billedGcv: { value: number; source: 'invoice' | 'default' } | null;
+  /** A typed net calorific value, which only a record written under the former rule holds. */
+  ncv: number | null;
+  readingDateFirst: string | null;
+  readingDateLast: string | null;
+}
+
+/**
+ * The gas inputs a reviewer compares with the invoice, read from the record;
+ * null for any other record. A volume in m³ or std m³ with no billed value was
+ * priced at the reference, which is said rather than left out; one priced on a
+ * typed net value was not.
+ */
+export function reviewGasInputs(
+  record: Pick<ActivityRecordDTO, 'category' | 'parameters' | 'activityUnit' | 'calculation'>,
+): ReviewGasInputs | null {
+  if (recordParameterShape(record.category) !== 'natural_gas') return null;
+  if (!isProvenanceSnapshot(record.calculation) || !usesTrCalculationRules(record.calculation.geographyCode)) return null;
+  const held = (record.parameters ?? {}) as NaturalGasRecordParameters;
+  const ncv = held.ncvKcalPerSm3 ?? null;
+  const billed = held.billedGcvKcalPerSm3 ?? null;
+  const metered = record.activityUnit === 'cubic_metres' || record.activityUnit === 'corrected_cubic_metres';
+  return {
+    indexFirst: held.meterIndexFirst ?? null,
+    indexLast: held.meterIndexLast ?? null,
+    volumeCorrectionFactor: held.volumeCorrectionFactor ?? null,
+    billedGcv:
+      billed !== null
+        ? { value: billed, source: 'invoice' }
+        : metered && ncv === null
+          ? { value: SM3_GCV_KCAL, source: 'default' }
+          : null,
+    ncv,
+    readingDateFirst: held.readingDateFirst ?? null,
+    readingDateLast: held.readingDateLast ?? null,
+  };
 }
 
 /**

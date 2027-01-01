@@ -64,7 +64,7 @@ class RuntimeDeploymentTests(unittest.TestCase):
                 def invoke_mock(*args, **kwargs):
                     self.assertEqual(args[3], 'approved-apply' if approved else 'apply')
                     events.append('plan'); kwargs['before_apply'](); events.append('apply')
-                with patch('sys.argv', ['deploy_apps', '--backend', 'unused', '--inputs', str(release)] + (['--approved-apply'] if approved else [])), patch('deploy_apps.check_hold_transition'), patch('deploy_apps.verify', side_effect=lambda *a, **kw: events.append('verify')), patch('deploy_apps.invoke', side_effect=invoke_mock), patch('deploy_apps.settle', side_effect=lambda *a, **kw: events.append('settle')) as settled, patch('deploy_apps.drain', side_effect=lambda *a, **kw: events.append('drain')) as stopped:
+                with patch('sys.argv', ['deploy_apps', '--backend', 'unused', '--inputs', str(release)] + (['--approved-apply'] if approved else [])), patch('deploy_apps.preflight'), patch('deploy_apps.verify', side_effect=lambda *a, **kw: events.append('verify')), patch('deploy_apps.invoke', side_effect=invoke_mock), patch('deploy_apps.settle', side_effect=lambda *a, **kw: events.append('settle')) as settled, patch('deploy_apps.drain', side_effect=lambda *a, **kw: events.append('drain')) as stopped:
                     main()
                 self.assertEqual(events, ['plan', 'drain', 'apply', 'settle', 'verify'])
                 self.assertGreaterEqual(settled.call_args.kwargs['attempts'] * 2, 150)
@@ -79,7 +79,7 @@ class RuntimeDeploymentTests(unittest.TestCase):
             verified.assert_called_once()
 
     def test_readback_checks_every_runtime_setting_and_accepts_arm_extra_fields(self):
-        defects = ['none', 'cpu', 'cpu-bool', 'memory', 'min', 'max', 'grace', 'mode', 'containers', 'revision'] + list(expected_env(inputs()['release']))
+        defects = ['none', 'cpu', 'cpu-bool', 'memory', 'min', 'max', 'grace', 'mode', 'containers', 'revision', 'capability'] + list(expected_env(inputs()['release']))
         for defect in defects:
             with self.subTest(defect=defect):
                 contract = inputs(); api = app('api', contract)
@@ -90,6 +90,7 @@ class RuntimeDeploymentTests(unittest.TestCase):
                 if defect == 'memory': container['resources']['memory'] = '1Gi'
                 if defect in ('min', 'max'): template['scale'][defect + 'Replicas'] = 2
                 if defect == 'grace': template['terminationGracePeriodSeconds'] = 30
+                if defect == 'capability': container['env'].append({'name': 'ENABLED_CAPABILITIES', 'value': 'natural_gas_v31'})
                 if defect == 'mode': props['configuration']['activeRevisionsMode'] = 'Multiple'
                 if defect == 'containers': template['containers'].append(container.copy())
                 if defect in expected_env(contract['release']): container['env'] = [e for e in container['env'] if e['name'] != defect]

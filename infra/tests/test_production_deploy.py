@@ -490,6 +490,34 @@ class BindingTests(unittest.TestCase):
                                       for name in ('bucket-preflight', 'migrate', 'owner-check')])
 
 
+class CapabilityTests(unittest.TestCase):
+    ON = {'ENABLED_CAPABILITIES': {'value': 'natural_gas_v31'}}
+
+    @staticmethod
+    def reads(*holding):
+        def read(*args):
+            sha, marker = args[4], args[6]
+            return marker.encode() + b'\0' if sha in holding else b''
+        return read
+
+    def test_both_releases_read_what_a_run_turns_on(self):
+        prod.check_capabilities(SHA, LIVE, {}, self.ON, self.reads(SHA, LIVE))
+        with self.assertRaisesRegex(SafeFailure, 'production serves .* cannot read what natural_gas_v31'):
+            prod.check_capabilities(SHA, LIVE, {}, self.ON, self.reads(SHA))
+        with self.assertRaisesRegex(SafeFailure, 'to deploy .* cannot read what natural_gas_v31'):
+            prod.check_capabilities(SHA, LIVE, {}, self.ON, self.reads(LIVE))
+
+    def test_a_revert_is_refused_while_the_capability_is_or_was_live(self):
+        for wanted in (self.ON, {}):
+            with self.subTest(wanted=wanted), self.assertRaisesRegex(SafeFailure, 'to deploy'):
+                prod.check_capabilities(SHA, LIVE, self.ON, wanted, self.reads(LIVE))
+        prod.check_capabilities(SHA, LIVE, self.ON, self.ON, self.reads(SHA))
+        prod.check_capabilities(SHA, LIVE, self.ON, {}, self.reads(SHA))
+
+    def test_nothing_enabled_asks_nothing(self):
+        prod.check_capabilities(SHA, LIVE, {}, {}, self.reads())
+
+
 class RolloutTests(unittest.TestCase):
     def rollout(self, azure, forward_only=None, rid='p7-1'):
         urls, logs = [], []
@@ -587,6 +615,8 @@ class CommandTests(unittest.TestCase):
                 patch.object(prod, 'auth_policy_at', lambda sha: 'new'), patch.object(prod, 'bind') as bound, \
                 patch.object(qa, 'show', lambda f, kind, read: live_app(kind)), \
                 patch.object(prod, 'check_live', return_value=LIVE) as live, patch.object(prod, 'check_settings') as compared, \
+                patch.object(prod, 'settings_at', return_value={'api': 'state'}), patch.object(prod.settings, 'flat', lambda state: {}), \
+                patch.object(prod, 'check_capabilities') as readable, \
                 patch.object(qa, 'migrate', return_value=({'status': 'x', 'applied_count': 1}, {'platform_default_findings': 0})) as migrate:
             files = self.files(work, record())
             with self.assertRaisesRegex(SafeFailure, 'PRODUCTION_AUTH_POLICY_DIGEST'):
@@ -601,6 +631,8 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(migrate.call_args.kwargs.get('approved'), [])
         live.assert_called_once()
         compared.assert_called_once()
+        readable.assert_called_once()
+        self.assertEqual(readable.call_args.args[:2], (SHA, LIVE))
         self.assertEqual(live.call_args.args[:5], (FOUNDATION, tested(), PROJECT, 'e' * 32, 'p7-1'))
         self.assertEqual(live.call_args.args[6], LIVE)
         self.assertEqual(migrate.call_args.args[1:3], (record(), 'e' * 32))

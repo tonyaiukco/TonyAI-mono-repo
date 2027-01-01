@@ -224,6 +224,24 @@ describe('buildRecordTrail — the events of one record, in order', () => {
     expect(odd.changes).toEqual([]);
   });
 
+  it('shows an approved record\'s correction as its figure\'s change with the reason code, never the calculations', () => {
+    const image = (tCo2e: unknown) => ({ subsidiaryId: 's-1', calculation: { factorId: 'f-1', tCo2e } });
+    const diff = { reason: 'natural_gas_v31', operator: 'operator', before: image(2.32), after: image(2.38) };
+    const events = buildRecordTrail(
+      [
+        row('recalculate', diff, { userId: null, role: null }),
+        row('recalculate', { before: { tCo2e: 1 }, after: 7 }, { userId: null, role: null }),
+      ],
+      lookups,
+    );
+    expect(events[0]).toMatchObject({
+      kind: 'other', action: 'recalculate', actor: null, reason: 'natural_gas_v31',
+      changes: [{ field: 'figure', before: 2.32, after: 2.38 }],
+    });
+    expect(JSON.stringify(events[0])).not.toMatch(/calculation"|operator"/);
+    expect(events[1]).toMatchObject({ reason: null, changes: [] });
+  });
+
   it('names an actor who no longer exists by role only', () => {
     const [event] = buildRecordTrail(
       [row('approve', transition('submitted', 'approved'), { userId: 'u-gone', role: 'consultant' })],

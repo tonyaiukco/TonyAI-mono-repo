@@ -148,6 +148,8 @@ class RecordTests(unittest.TestCase):
                 self.refused('record, mail: ', record(mail={**RECORD['mail'], part: secret}), secret)
         self.refused('record, evidence_assistant: ', record(evidence_assistant={'enabled': secret, 'tolerance_percent': 1}), secret)
         self.refused('record, runtime_limits: ', record(runtime_limits={'NODE_OPTIONS': 1}))
+        for bad in (secret, [], [secret], None, ['natural_gas_v31', 'natural_gas_v31']):
+            self.refused('record, enabled_capabilities: ', record(enabled_capabilities=bad), secret)
         self.refused('record, storage_sweep_interval_seconds: ', record(storage_sweep_interval_seconds=0))
 
     def test_a_grace_that_leaves_no_time_to_restore_is_refused(self):
@@ -190,6 +192,7 @@ EXPRESSIONS = {
     'SMTP_HOST': 'var.release.mail.host', 'SMTP_PORT': 'tostring(var.release.mail.port)', 'SMTP_SECURE': 'tostring(var.release.mail.secure)',
     'SMTP_USER': 'var.release.mail.user', 'MAIL_FROM': 'var.release.mail.from', 'APP_URL': 'local.web_origin',
     'REVIEW_ANCESTOR_ROUTING': 'tostring(var.release.review_ancestor_routing)',
+    'ENABLED_CAPABILITIES': 'join(",", var.release.enabled_capabilities)',
     'EVIDENCE_ASSISTANT': 'var.release.evidence_assistant.enabled ? "on" : "off"',
     'EVIDENCE_ASSISTANT_TOLERANCE_PERCENT': 'tostring(var.release.evidence_assistant.tolerance_percent)',
     'STORAGE_CLEANUP_HOLD': 'var.release.storage_cleanup_hold ? "1" : "0"',
@@ -245,7 +248,8 @@ class TerraformParityTests(unittest.TestCase):
     main = (INFRA / 'terraform/application/main.tf').read_text()
 
     def rendered(self):
-        return settings.render(record(evidence_assistant={'enabled': True, 'tolerance_percent': 1}), FOUNDATION, PROJECT)
+        return settings.render(record(evidence_assistant={'enabled': True, 'tolerance_percent': 1}, enabled_capabilities=['natural_gas_v31']),
+                               FOUNDATION, PROJECT)
 
     def test_names_and_values_agree(self):
         self.assertEqual(parity(self.text, self.rendered()), [])
@@ -839,12 +843,24 @@ class CommandTests(unittest.TestCase):
 
     def test_check_compares_the_live_settings_with_the_described_start(self):
         seen = []
+        accepted = {'api': settings.live(live_app('api'), 'api', FOUNDATION)}
         with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), patch('builtins.print'), \
-                patch.object(prod, 'check_live', return_value=LIVE), patch.object(prod, 'check_settings', lambda *a: seen.append(a[:3])):
+                patch.object(prod, 'check_live', return_value=LIVE), patch.object(prod, 'settings_at', lambda *a: state()), \
+                patch.object(prod, 'check_settings', lambda *a: seen.append(a[:3]) or accepted):
             prod.main(['check', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': START})
             prod.main(['check', *self.files(work)], self.env)
         # A start that never arrived is not `unknown`: check_settings refuses the empty one.
         self.assertEqual(seen, [(FOUNDATION, PROJECT, START), (FOUNDATION, PROJECT, '')])
+
+    def test_check_refuses_a_capability_a_release_cannot_read(self):
+        accepted = {'api': settings.live(live_app('api'), 'api', FOUNDATION)}
+        on = state(enabled_capabilities=['natural_gas_v31'])
+        with tempfile.TemporaryDirectory() as work, patch.object(prod, 'check_candidate', lambda c: SHA), patch('builtins.print'), \
+                patch.object(prod, 'check_live', return_value=LIVE), patch.object(prod, 'settings_at', lambda *a: on), \
+                patch.object(prod, 'check_settings', lambda *a: accepted), \
+                patch.object(prod.check_capabilities, '__defaults__', (lambda *a: b'',)), \
+                self.assertRaisesRegex(SafeFailure, 'to deploy .* cannot read what natural_gas_v31 writes'):
+            prod.main(['check', *self.files(work)], {**self.env, 'DESCRIBED_SETTINGS': START})
 
     def test_rollout_applies_this_commits_settings(self):
         wanted, seen, checked = state(web_replicas={'min': 1, 'max': 2}), {}, []

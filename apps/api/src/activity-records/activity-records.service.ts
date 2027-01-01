@@ -67,6 +67,7 @@ import {
   REPORTING_PERIODS,
   type RecordParty,
   type PendingRouting,
+  type NaturalGasRule,
 } from '@tonyai/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertEntryBoundary, checkEntryBoundary } from '../inventory-boundary/entry-eligibility';
@@ -444,11 +445,16 @@ export class ActivityRecordsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    calculations: CalculationsService,
+    private readonly calculations: CalculationsService,
     private readonly audit: AuditService,
     private readonly evidence: EvidenceService,
   ) {
     this.recordCalculation = new ActivityRecordCalculation(prisma, calculations);
+  }
+
+  /** The Türkiye natural gas rule every record is priced with here. */
+  get gasRule(): NaturalGasRule {
+    return this.calculations.gasRule;
   }
 
   /**
@@ -766,7 +772,8 @@ export class ActivityRecordsService {
    * must still describe `locked` — the same engine inputs, else a writer got
    * in between and the answer is the lost race, `record_changed` (C2-A) — and
    * the stored snapshot must be the recomputed one (`compareSnapshots`, P6).
-   * Otherwise nothing commits: `calculation_stale`, 409, no params. The log
+   * Otherwise nothing commits: `calculation_stale`, 409, no params — or, for gas
+   * inputs with two meanings, `gas_input_confirmation_required`, 400. The log
    * line names the part that differs, so a library change is told from a
    * direct writer's rewrite ("LP4-02 follow-ups" (6)) — never a value.
    *
@@ -788,6 +795,13 @@ export class ActivityRecordsService {
     recomputed: Recomputed,
   ): void {
     if (!sameEngineInputs(read, locked)) throw new RecordChangedError();
+    // Saving again would answer the same, so `calculation_stale` would send the
+    // author round in circles: this one says what to check, and a reviewer who
+    // meets it returns the record.
+    if (!recomputed.ok && recomputed.confirmation) {
+      this.logger.warn(`${recomputed.refusal}: ${operation} of record ${locked.id} refused`);
+      throw recomputed.confirmation;
+    }
     let why: string | null = null;
     if (!recomputed.ok) {
       why = `recompute refused (${recomputed.refusal})`;

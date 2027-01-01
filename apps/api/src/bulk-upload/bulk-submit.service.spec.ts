@@ -522,6 +522,12 @@ describe('BulkSubmitService — every refusal maps to its own code and sentence'
     // read as `unexpected` — and a recompute that refused (a 422 or a 400 from
     // the engine) arrives as this class too, never as `not_found`.
     [new CalculationStaleError(), 'calculation_stale', /save the draft again/i],
+    // Natural gas v3.1: a 400 as `activity_type_required` is, but its own issue.
+    [
+      new CalculationInputError('gas_input_confirmation_required', 'Check the invoice and enter the gas as m³.', { shape: 'sm3_ncv' }),
+      'gas_input_confirmation_required',
+      /check the invoice/i,
+    ],
     // inc28-fuel-bulk D9: a ConflictException too — a fuel batch's record is
     // named as one, never `unexpected`.
     [new RecordInBatchError(), 'record_in_batch', /fuel batch/i],

@@ -1918,6 +1918,13 @@ describe('BulkUploadService — the template', () => {
     expect(buffer.length).toBeGreaterThan(1000);
   });
 
+  it('describes natural gas by the rule in force', async () => {
+    const { records, service } = build();
+    expect(await referenceTextOf(await service.template(standardUser()))).not.toContain('corrected_cubic_metres, standard_cubic_metres');
+    Object.assign(records, { gasRule: 'v3.1' });
+    expect(await referenceTextOf(await service.template(standardUser()))).toContain('corrected_cubic_metres, standard_cubic_metres');
+  });
+
   it('writes nothing', async () => {
     const { prisma, records, audit, service } = build();
 

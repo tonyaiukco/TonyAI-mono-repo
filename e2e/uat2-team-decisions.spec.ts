@@ -6,7 +6,6 @@ import evidenceEn from '../apps/web/messages/en/evidence.json';
 import reviewEn from '../apps/web/messages/en/review.json';
 import enCategories from '../apps/web/messages/en/categories.json';
 import enPeriods from '../apps/web/messages/en/periods.json';
-import enUnits from '../apps/web/messages/en/units.json';
 import {
   API_BASE,
   APPROVER_EMAIL,
@@ -100,8 +99,8 @@ test('a first-period record is named, needs no variance reason, and shows its pa
     await pickByFieldLabel(page, dataEntryEn.period, enPeriods.granularity.quarterly);
     await pickByFieldLabel(page, dataEntryEn.periodValue, enPeriods.values.Q1);
     await page.getByRole('combobox', { name: dataEntryEn.unit, exact: true }).click();
-    await page.getByRole('option', { name: enUnits.label.standard_cubic_metres, exact: true }).click();
-    await expect(page.locator('#input-ncv')).toHaveValue(String(E2E_TR_INPUTS.referenceNcv));
+    await page.getByRole('option', { name: dataEntryEn.inputs.gas.units.standard_cubic_metres, exact: true }).click();
+    await expect(page.locator('#input-ncv')).toHaveValue(E2E_TR_INPUTS.referenceNcv.toLocaleString('en-US'));
     await page.getByPlaceholder(dataEntryEn.activityValuePlaceholder).fill('100');
 
     // S2: the preview names the package seal date, beside its source and in the conversion note.

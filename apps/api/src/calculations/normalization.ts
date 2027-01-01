@@ -84,6 +84,10 @@ const UNIT_RULES: Record<string, UnitRule> = {
   // the m³ rule. Sm³ reaches kWh only through a sourced conversion row, as m³
   // does, and a release's reference conditions state what it means (LP4-02 D5).
   standard_cubic_metres: { target: 'standard_cubic_metres', multiplier: 1, basis: 'identity' },
+  // The corrected volume a Türkiye invoice prints, at the gas's own calorific
+  // value. An identity: it becomes Sm³ (9,155 kcal) only through the billed
+  // value, in `tr-rules.ts`, never here.
+  corrected_cubic_metres: { target: 'corrected_cubic_metres', multiplier: 1, basis: 'identity' },
   // Nm³ is NOT Sm³. Normal cubic metres are referenced to 0 °C, standard to
   // 15 °C (ISO 13443) — an Nm³ holds ~5.5% more gas (288.15/273.15 = 1.0549).
   // They must never come to share a multiplier, and an Nm³ user told about
@@ -131,6 +135,10 @@ export const UNIT_ALIAS_SPELLINGS: Readonly<Record<string, string>> = {
   standard_cubic_metre: 'standard_cubic_metres',
   standard_cubic_metres: 'standard_cubic_metres',
   scm: 'standard_cubic_metres',
+  'std m3': 'corrected_cubic_metres',
+  'std m³': 'corrected_cubic_metres',
+  corrected_cubic_metre: 'corrected_cubic_metres',
+  corrected_cubic_metres: 'corrected_cubic_metres',
   nm3: 'normal_cubic_metres',
   'nm³': 'normal_cubic_metres',
   normal_cubic_metre: 'normal_cubic_metres',

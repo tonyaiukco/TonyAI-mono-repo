@@ -97,10 +97,13 @@ export class AuditService {
       diff?: unknown;
     },
     tx?: Writer,
+    /** Chosen by a caller that must find this very row again when its commit goes unanswered. */
+    id?: string,
   ): Promise<void> {
     const writer: Writer = tx ?? this.prisma;
     await writer.auditLog.create({
       data: {
+        ...(id ? { id } : {}),
         userId: null,
         role: null,
         organisationId: entry.organisationId,

@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { ActivityRecordsService } from '../../src/activity-records/activity-records.service';
 import { AuditService } from '../../src/audit/audit.service';
 import { CalculationsService } from '../../src/calculations/calculations.service';
+import { NO_CAPABILITIES, type EnabledCapabilities } from '../../src/common/release-capabilities';
 import { EvidenceService } from '../../src/evidence/evidence.service';
 import { PeriodLocksService } from '../../src/period-locks/period-locks.service';
 import type { PrismaService } from '../../src/prisma/prisma.service';
@@ -37,11 +38,13 @@ export { INT_FACTOR_POLICY };
 export function lifecycleServices(
   prisma: PrismaService,
   storage: StorageStub | StorageService = storageStub(),
+  /** What this environment has enabled: nothing, as a new environment. */
+  capabilities: EnabledCapabilities = NO_CAPABILITIES,
 ) {
   const audit = new AuditService(prisma);
   const intents = new StorageIntentsService(prisma, storage as unknown as StorageService);
   const evidence = new EvidenceService(prisma, storage as unknown as StorageService, audit, intents);
-  const records = new ActivityRecordsService(prisma, new CalculationsService(prisma, INT_FACTOR_POLICY), audit, evidence);
+  const records = new ActivityRecordsService(prisma, new CalculationsService(prisma, INT_FACTOR_POLICY, capabilities), audit, evidence);
   const periodLocks = new PeriodLocksService(prisma, audit);
   return { records, evidence, periodLocks, storage, intents };
 }

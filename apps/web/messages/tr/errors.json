@@ -11,6 +11,7 @@
     "variance_reason_required": "Sapma nedeni gerekiyor",
     "record_in_batch": "Bir yakıt paketine ait — paketi gönderin",
     "calculation_stale": "Hesap güncel değil",
+    "gas_input_confirmation_required": "Gaz girdileri için fatura gerekli",
     "unexpected": "İncelemeye gönderilemedi",
     "category_outside_boundary": "Beyan edilen envanter sınırının dışında",
     "category_not_granted": "Kategori artık size atanmış değil"
@@ -78,6 +79,7 @@
     "parameter_missing": "Faktör sürümünde bu hesabın gerektirdiği bir değer eksik. Yöneticinize başvurun.",
     "ncv_out_of_range": "Alt ısıl değer, faktör sürümünün kabul ettiği aralığın dışında. Değeri ve birimini (kcal/Sm³) kontrol edin.",
     "volume_correction_out_of_range": "Hacim düzeltme katsayısı kabul edilen aralığın (0,75–30) dışında. Faturadaki katsayıyı kontrol edin.",
+    "gas_input_confirmation_required": "Faturayı kontrol edin, miktarın faturada yazdığı birimi seçin ve kaydı yeniden kaydedin. Bu gaz girdileri iki farklı şekilde okunabiliyor.",
     "billed_gcv_out_of_range": "Faturadaki üst ısıl değer, faktör sürümünün kabul ettiği aralığın dışında. Faturadaki değeri ve birimini (kcal/Sm³) kontrol edin.",
     "no_factor": "Bu kategori, yakıt ya da gaz, coğrafya ve yıl için henüz bir emisyon faktörü yok.",
     "placeholder_refused": "Bu girişi yalnızca yer tutucu (placeholder) emisyon faktörleri karşılıyor ve burada kullanılmıyorlar.",
@@ -221,6 +223,11 @@
       "generationTopology": "Tesisin kendi üretiminin şebeke sayacına göre nerede olduğunu belirtin.",
       "selfGenerationSource": "Tesisin kendi üretiminin kaynağını belirtin: güneş, rüzgâr, doğal gaz kojenerasyonu ya da dizel jeneratör.",
       "selfGeneratedKwh": "Tesisin bu dönemde kendi ürettiği elektriği kWh olarak belirtin."
+    },
+    "gas_input_confirmation_required": {
+      "sm3_billed_gcv": "Sm³ (9.155 kcal) faturadaki üst ısıl değeri almaz, bu yüzden bu miktar iki farklı şekilde okunabiliyor. Faturayı kontrol edip birimi seçin: üst ısıl değerle birlikte m³ veya std m³, ya da bu değer olmadan Sm³ (9.155 kcal).",
+      "sm3_ncv": "Sm³ (9.155 kcal) yalnızca 8.250 alt ısıl değerle hesaplanır. Faturayı kontrol edin ve bu gazı faturadaki üst ısıl değeriyle m³ veya std m³ olarak girin.",
+      "m3_ncv": "m³ cinsinden okuma alt ısıl değeri değil, faturadaki üst ısıl değeri alır. Faturayı kontrol edip üst ısıl değeri (kcal/Sm³) girin veya boş bırakın."
     },
     "not_record_approver": {
       "super_admin": "Bu kayda siz değil, şirketinin bir Süper Yöneticisi karar verir.",

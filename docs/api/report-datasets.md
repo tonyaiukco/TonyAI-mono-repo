@@ -15,6 +15,9 @@ The dataset records one bounded, consistent capture of the declared boundary,
 records and their unchanged calculation snapshots, evidence references, period
 locks and factor/conversion release standing, read in one consistent database
 snapshot and retained; every total and format of an issuance derives from it.
+Before that snapshot opens, the capture takes a table lock that only the one-time
+[natural gas recalculation](../development/commands.md#correct-approved-natural-gas-figures-once-specification-v31)
+conflicts with: a capture runs wholly before or wholly after it.
 Renderers never query current metadata separately. Capture
 and persistence happen before rendering; an issuance exists only after the
 immutable dataset and exact PDF bytes are retained. Storage failures require a
@@ -125,6 +128,9 @@ request. Empty sets fail closed. Capturers and issuers have no bypass; `datasetI
 `issuanceId`, `artifactId` and fingerprints are never capabilities. Refusals are
 indistinguishable from not-found. Never redact retained data. All-accessible
 is not all-owned: an inventory selection covers the entire declared boundary.
+
+`capturedAt` is the time of the one database snapshot every fact was read in, after any wait for
+another writer: a release withdrawn by then reads withdrawn, and one withdrawn later does not.
 
 `datasetId` identifies retained facts; `issuanceId` identifies a particular
 language/template/renderer output. PDF, CSV and Excel projections of the same

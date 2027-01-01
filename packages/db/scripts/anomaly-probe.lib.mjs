@@ -43,7 +43,7 @@ export const BASELINE_STATUSES = ['submitted', 'under_review', 'approved', 'lock
 /** In base units. `cubic_metres` repeats the Sm³ number: a guard, not a conversion. */
 export const FIRST_PERIOD_CEILINGS = {
   Electricity: { kWh: 1_000_000 },
-  'Natural Gas': { kWh: 2_500_000, standard_cubic_metres: 250_000, cubic_metres: 250_000 },
+  'Natural Gas': { kWh: 2_500_000, standard_cubic_metres: 250_000, cubic_metres: 250_000, corrected_cubic_metres: 250_000 },
   'Mobile Combustion': { litres: 100_000, kg: 100_000 },
   'Fugitive Gas': { standard_cubic_metres: 200_000 },
   Fuel: { litres: 100_000, kg: 150_000 },
@@ -69,6 +69,7 @@ export const CEILING_UNIT_MULTIPLIERS = {
   gj: { base: 'kWh', multiplier: 1000 / 3.6 },
   standard_cubic_metres: { base: 'standard_cubic_metres', multiplier: 1 },
   cubic_metres: { base: 'cubic_metres', multiplier: 1 },
+  corrected_cubic_metres: { base: 'corrected_cubic_metres', multiplier: 1 },
   litres: { base: 'litres', multiplier: 1 },
   uk_gallons: { base: 'litres', multiplier: 4.54609 },
   us_gallons: { base: 'litres', multiplier: 3.785411784 },

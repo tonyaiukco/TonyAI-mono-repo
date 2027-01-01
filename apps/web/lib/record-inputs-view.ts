@@ -1,6 +1,7 @@
 import {
   ACTIVITY_VALUE_MAX,
   EQUIPMENT_TYPES_WITH_ALTERNATIVE,
+  KWH_PER_KCAL,
   isCvBasis,
   isProvenanceSnapshot,
   isSelfGenerationSource,
@@ -22,7 +23,8 @@ import {
   type ReleaseParameterDTO,
   type SelfGenerationSource,
 } from "@/lib/types";
-import { formatNumber } from "@/lib/i18n/number";
+import { grossKwhPerSm3Of } from "@/lib/conversion-view";
+import { formatNumber, type TypedDecimal } from "@/lib/i18n/number";
 
 /**
  * Data Entry's per-record calculation inputs (LP4-02 PR4, D3): which a record
@@ -56,7 +58,7 @@ export function recordInputMode(category: string, geographyCode: string | null, 
   const shape = recordParameterShape(category);
   if (geographyCode === null || !usesTrCalculationRules(geographyCode)) return null;
   if (shape === "refrigerant") return "refrigerant";
-  if (shape === "natural_gas" && (unit === "standard_cubic_metres" || unit === "cubic_metres")) return "natural_gas";
+  if (shape === "natural_gas" && isGasVolumeUnit(unit)) return "natural_gas";
   // A bill's energy: the author states its calorific basis (ng-kwh-form).
   if (shape === "natural_gas" && isGasEnergyUnit(unit)) return "natural_gas_energy";
   return null;
@@ -71,9 +73,32 @@ export interface GasInputs {
   volumeCorrectionFactor: number | null;
   /** A bill's calorific basis, as chosen or stored on the record (ng-kwh-engine, ng-kwh-form). */
   cvBasis: CvBasis | null;
+  /** The meter's indexes and the reading dates (specification v3.1): never priced. */
+  indexFirst: number | null;
+  indexLast: number | null;
+  readingDateFirst: string | null;
+  readingDateLast: string | null;
 }
 
-export const NO_GAS_INPUTS: GasInputs = Object.freeze({ ncv: null, billedGcv: null, volumeCorrectionFactor: null, cvBasis: null });
+/** The gas fields showing a text or date that cannot be read, each with that text; null for a date, whose text the browser keeps. */
+export type RefusedGasInputs = ReadonlyMap<keyof GasInputs, TypedDecimal | null>;
+/**
+ * What a gas field holds. `entered` says that the author worked in it just now,
+ * also when the number stays the same; a field says what it holds as it mounts
+ * or changes language too, and that is no entry. `typed` is null for a date.
+ */
+export type GasInputsChange = (next: Partial<GasInputs>, field: keyof GasInputs, refused: boolean, typed: TypedDecimal | null, entered: boolean) => void;
+
+export const NO_GAS_INPUTS: GasInputs = Object.freeze({
+  ncv: null,
+  billedGcv: null,
+  volumeCorrectionFactor: null,
+  cvBasis: null,
+  indexFirst: null,
+  indexLast: null,
+  readingDateFirst: null,
+  readingDateLast: null,
+});
 
 /** A release's reference value (`reference_ncv`, `reference_gcv`), or null when it holds none. */
 export function referenceValue(rows: readonly ReleaseParameterDTO[], key: "reference_ncv" | "reference_gcv"): number | null {
@@ -150,12 +175,20 @@ export function gasEnergyIssue(inputs: GasInputs, mode: RecordInputMode): "basis
  * (ng-kwh-form): `reference_ncv / reference_gcv` of the release the bill's
  * factor sits in, the rows its calculation reads. Null when the release cannot
  * give a ratio below 1; no default stands in, the calculation's refusal speaks.
+ * Under specification v3.1 the invoice constant (`grossKwhPerSm3`) takes the
+ * place of the release's gross value, as the engine prices it.
  */
 export function derivedNetQuantity(
   quantity: number,
   rows: readonly ReleaseParameterDTO[],
-): { ratio: number; net: number; ncv: number; gcv: number } | null {
+  grossKwhPerSm3: number | null = null,
+): { ratio: number; net: number; ncv: number; gcv: number | null } | null {
   const ncv = referenceValue(rows, "reference_ncv");
+  if (grossKwhPerSm3 !== null) {
+    if (ncv === null || !(ncv > 0)) return null;
+    const ratio = (ncv * KWH_PER_KCAL) / grossKwhPerSm3;
+    return ratio < 1 ? { ratio, net: quantity * ratio, ncv, gcv: null } : null;
+  }
   const gcv = referenceValue(rows, "reference_gcv");
   if (ncv === null || gcv === null || !(ncv > 0) || !(gcv > 0)) return null;
   const ratio = ncv / gcv;
@@ -180,9 +213,9 @@ export interface NetSource {
  */
 export function previewedNetSource(preview: ActivityCalculationSnapshot | null): NetSource | null {
   if (!isProvenanceSnapshot(preview) || preview.snapshotSchema !== 3) return null;
-  if (referenceValue(preview.parameterRows, "reference_ncv") === null || referenceValue(preview.parameterRows, "reference_gcv") === null) {
-    return null;
-  }
+  const byConstant = grossKwhPerSm3Of(preview) !== null;
+  if (referenceValue(preview.parameterRows, "reference_ncv") === null) return null;
+  if (!byConstant && referenceValue(preview.parameterRows, "reference_gcv") === null) return null;
   return { release: preview.factorRelease, parameters: preview.parameterRows };
 }
 
@@ -198,6 +231,10 @@ export function gasInputsFromRecord(category: string, parameters: unknown): GasI
     billedGcv: stored.billedGcvKcalPerSm3 ?? null,
     volumeCorrectionFactor: stored.volumeCorrectionFactor ?? null,
     cvBasis: isCvBasis(stored.cvBasis) ? stored.cvBasis : null,
+    indexFirst: stored.meterIndexFirst ?? null,
+    indexLast: stored.meterIndexLast ?? null,
+    readingDateFirst: stored.readingDateFirst ?? null,
+    readingDateLast: stored.readingDateLast ?? null,
   };
 }
 
@@ -390,7 +427,7 @@ export function clearsNetEnergyQuantity(
 
 /** The natural gas units of a volume reading. */
 function isGasVolumeUnit(unit: string): boolean {
-  return unit === "standard_cubic_metres" || unit === "cubic_metres";
+  return unit === "standard_cubic_metres" || unit === "cubic_metres" || unit === "corrected_cubic_metres";
 }
 
 /**

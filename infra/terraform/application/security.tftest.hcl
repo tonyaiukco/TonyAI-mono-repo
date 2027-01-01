@@ -484,6 +484,91 @@ run "registration_code_value_refused" {
   expect_failures = [var.release]
 }
 
+# Release capabilities: absent means no setting; present, the names reach the API alone;
+# a name the API would refuse at boot is refused at plan.
+run "enabled_capabilities_absent_are_unconfigured" {
+  command = plan
+  assert {
+    condition     = alltrue([for e in local.api_env : e.name != "ENABLED_CAPABILITIES"])
+    error_message = "A release that enables no capability must give the API no setting."
+  }
+}
+run "enabled_capabilities_reach_the_api_only" {
+  command = plan
+  variables {
+    release = {
+      source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      release_id                     = "r001"
+      supabase_project_ref           = "abcdefghijklmnopqrst"
+      api_digest                     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web_digest                     = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      database_secret_version        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      backend_secret_version         = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      storage_cleanup_hold           = false
+      storage_sweep_interval_seconds = 300
+      enabled_capabilities           = ["natural_gas_v31"]
+    }
+  }
+  assert {
+    condition     = [for e in azapi_resource.app["api"].body.properties.template.containers[0].env : e.value if e.name == "ENABLED_CAPABILITIES"] == ["natural_gas_v31"] && alltrue([for e in azapi_resource.app["web"].body.properties.template.containers[0].env : e.name != "ENABLED_CAPABILITIES"])
+    error_message = "Enabled capabilities must reach the API exactly as released, and never the web."
+  }
+}
+run "unknown_capabilities_are_refused" {
+  command = plan
+  variables {
+    release = {
+      source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      release_id                     = "r001"
+      supabase_project_ref           = "abcdefghijklmnopqrst"
+      api_digest                     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web_digest                     = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      database_secret_version        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      backend_secret_version         = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      storage_cleanup_hold           = false
+      storage_sweep_interval_seconds = 300
+      enabled_capabilities           = ["scope3"]
+    }
+  }
+  expect_failures = [var.release]
+}
+run "repeated_capabilities_are_refused" {
+  command = plan
+  variables {
+    release = {
+      source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      release_id                     = "r001"
+      supabase_project_ref           = "abcdefghijklmnopqrst"
+      api_digest                     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web_digest                     = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      database_secret_version        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      backend_secret_version         = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      storage_cleanup_hold           = false
+      storage_sweep_interval_seconds = 300
+      enabled_capabilities           = ["natural_gas_v31", "natural_gas_v31"]
+    }
+  }
+  expect_failures = [var.release]
+}
+run "empty_capabilities_are_refused" {
+  command = plan
+  variables {
+    release = {
+      source_sha                     = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      release_id                     = "r001"
+      supabase_project_ref           = "abcdefghijklmnopqrst"
+      api_digest                     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      web_digest                     = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      database_secret_version        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      backend_secret_version         = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      storage_cleanup_hold           = false
+      storage_sweep_interval_seconds = 300
+      enabled_capabilities           = []
+    }
+  }
+  expect_failures = [var.release]
+}
+
 # The evidence assistant (inc29-evidence-assistant task 10.1, D8): absent means no
 # setting; present, both values are emitted exactly, off explicitly; a tolerance
 # the API would refuse at boot is refused at plan.

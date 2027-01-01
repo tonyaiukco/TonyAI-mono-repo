@@ -37,6 +37,11 @@ Every decision the owner has taken, one row each, newest first. The text of each
 
 | Identifier | Date | Decision | Superseded |
 |---|---|---|---|
+| [D-20261231-10](log/2026-12.md#d-20261231-10) | 2026-12-31 | An open gas record with meter indexes or reading dates does not move outside Türkiye until they are cleared (owner) |  |
+| [D-20261231-09](log/2026-12.md#d-20261231-09) | 2026-12-31 | After a draft is saved the location and the draft both stay; only a submission clears the entry (owner; reads item 50) |  |
+| [D-20261231-08](log/2026-12.md#d-20261231-08) | 2026-12-31 | Approved gross energy gas records are recalculated with the others and counted apart (owner; details D-20261231-01 (1)) |  |
+| [D-20261231-07](log/2026-12.md#d-20261231-07) | 2026-12-31 | An approved gas record with a billed value of exactly 8,250 is listed for the owner and left unchanged (owner; adds to D-20261231-05 (3)) |  |
+| [D-20261231-06](log/2026-12.md#d-20261231-06) | 2026-12-31 | Production receives change 02 alone and finishes its recalculation before the migration that removes the TA001 exception is merged (owner; details D-20261231-01 (3), (6)) |  |
 | [D-20261231-05](log/2026-12.md#d-20261231-05) | 2026-12-31 | A natural gas record whose input can be read in two ways is confirmed and saved again by its author; an approved one goes to the owner on a separate list and does not change meanwhile (owner; settles D-20261231-01 (7)) |  |
 | [D-20261231-04](log/2026-12.md#d-20261231-04) | 2026-12-31 | Changes 09 and 15 of the product package plan enter the pre-G6 scope; 10–12 and 14 wait for the reviewer's documents and 13 stays blocked; the order is revised (owner; amends D-20261230-03 (2)) |  |
 | [D-20261231-03](log/2026-12.md#d-20261231-03) | 2026-12-31 | A company-wide and a location record may share a month with a notice; D11 stands, so no final report until the mix is corrected (owner) |  |

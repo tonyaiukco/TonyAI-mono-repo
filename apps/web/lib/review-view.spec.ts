@@ -1,6 +1,6 @@
 import { MESSAGES } from '@/messages';
 import { describe, it, expect, vi } from 'vitest';
-import { offersMasterkeyQueue, reviewBatchFilters, reviewCalorificBasis, reviewEntryParty, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, daysSince, waitingLabel as waitingLabelWith } from './review-view';
+import { offersMasterkeyQueue, reviewBatchFilters, reviewCalorificBasis, reviewEntryParty, reviewGasInputs, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, daysSince, waitingLabel as waitingLabelWith } from './review-view';
 import { copyFor } from '@/lib/i18n/testing';
 
 const waitingLabel = (iso: string | null, now?: number) => waitingLabelWith(iso, copyFor('review'), now);
@@ -108,6 +108,40 @@ describe('the review sheet\'s calorific basis (ng-kwh-engine)', () => {
   it('shows the basis a TR natural gas bill carries', () => {
     expect(reviewCalorificBasis(record('Natural Gas', { cvBasis: 'gross' }))).toBe('gross');
     expect(reviewCalorificBasis(record('Natural Gas', { cvBasis: 'net' }))).toBe('net');
+  });
+
+  describe('the inputs a gas figure rests on (natural-gas-entry)', () => {
+    const gas = (activityUnit: string, parameters: unknown, geographyCode = 'TR') =>
+      reviewGasInputs({
+        category: 'Natural Gas', activityUnit, parameters,
+        calculation: { snapshotSchema: 3, factorId: 'f', tCo2e: 1, geographyCode },
+      } as unknown as Parameters<typeof reviewGasInputs>[0]);
+
+    it('shows each one the record holds, the billed value as the invoice\'s', () => {
+      expect(gas('cubic_metres', {
+        volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400, meterIndexFirst: 0, meterIndexLast: 1000,
+        readingDateFirst: '2026-01-01', readingDateLast: '2026-01-31',
+      })).toEqual({
+        indexFirst: 0, indexLast: 1000, volumeCorrectionFactor: 1.2, billedGcv: { value: 9400, source: 'invoice' }, ncv: null,
+        readingDateFirst: '2026-01-01', readingDateLast: '2026-01-31',
+      });
+    });
+
+    it('says a blank billed value is 9,155 by default, on m³ and std m³ alone', () => {
+      const byDefault = { value: 9155, source: 'default' };
+      expect(gas('cubic_metres', { volumeCorrectionFactor: 1.2 })?.billedGcv).toEqual(byDefault);
+      expect(gas('corrected_cubic_metres', null)?.billedGcv).toEqual(byDefault);
+      expect(gas('standard_cubic_metres', null)?.billedGcv).toBeNull();
+      expect(gas('kWh', { cvBasis: 'gross' })?.billedGcv).toBeNull();
+      // A record priced on a typed net value was not priced at the reference.
+      expect(gas('cubic_metres', { volumeCorrectionFactor: 1.2, ncvKcalPerSm3: 8400 })).toMatchObject({ billedGcv: null, ncv: 8400 });
+      expect(MESSAGES.tr.review.sheet.gas.source.default).toBe('{value}, varsayılan');
+    });
+
+    it('shows nothing outside Türkiye or for another category', () => {
+      expect(gas('cubic_metres', null, 'UK')).toBeNull();
+      expect(reviewGasInputs({ category: 'Electricity', activityUnit: 'kWh', parameters: null, calculation: null } as never)).toBeNull();
+    });
   });
 
   it('shows nothing for a volume reading, a record without parameters, or another category', () => {

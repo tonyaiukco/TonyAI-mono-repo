@@ -4,10 +4,11 @@ import { NestFactory } from '@nestjs/core';
 import { AuditService } from '../audit/audit.service';
 import { CalculationsService } from '../calculations/calculations.service';
 import { FACTOR_POLICY, bootFactorPolicy } from '../calculations/factor-policy';
+import { ENABLED_CAPABILITIES, bootEnabledCapabilities } from '../common/release-capabilities';
 import { isLocalDatabase } from '../factor-releases/factor-release.cli';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
-import { DraftRepriceService, type DraftRepriceReport } from './draft-reprice.service';
+import { DraftRepriceService, DraftRepriceUnread, type DraftRepriceReport } from './draft-reprice.service';
 
 interface Options {
   apply: boolean;
@@ -42,6 +43,7 @@ export function requireDatabase(options: Options, url: string | undefined): void
     AuditService,
     CalculationsService,
     { provide: FACTOR_POLICY, useFactory: bootFactorPolicy },
+    { provide: ENABLED_CAPABILITIES, useFactory: bootEnabledCapabilities },
     DraftRepriceService,
   ],
 })
@@ -75,11 +77,13 @@ export async function main(
     requireDatabase(options, databaseUrl);
     const report = await execute(options);
     out.write(`${JSON.stringify(report, null, 2)}\n`);
-    return report.counts.refused === 0 ? 0 : 2;
+    // A busy record is not priced, and an unconfirmed one may be: the run is to be repeated.
+    const unsettled = [...report.records, ...report.reviewQueue.uncomparable].some((r) => r.reason === 'busy' || r.reason === 'write_unconfirmed');
+    return report.counts.refused === 0 && !unsettled ? 0 : 2;
   } catch (error) {
     // Engine refusals are reported by code. Unexpected connection or database
     // errors may contain credentials or caller data, so keep those out of output.
-    err.write(error instanceof UsageError ? `${error.message}\n` : 'Draft re-pricing failed.\n');
+    err.write(error instanceof UsageError || error instanceof DraftRepriceUnread ? `${error.message}\n` : 'Draft re-pricing failed.\n');
     return 2;
   }
 }

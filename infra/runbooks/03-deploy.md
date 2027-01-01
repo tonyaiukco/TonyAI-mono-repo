@@ -231,6 +231,10 @@ python3 infra/scripts/release_secrets.py verify --inputs .infra-local/staging/re
 bash infra/scripts/deploy-apps.sh --backend .infra-local/staging/backend.json --inputs .infra-local/staging/release-r001.json
 ```
 
+Add `--candidate <candidate.json>`, the build record of these images, while a
+[release capability](11-qa-hosted.md#enabling-a-release-capability-on-hosted-qa) is on; the
+deploy refuses to go on without it. `terraform_run.py application apply` on its own is refused.
+
 The first command is **owner-only**. It reads exact versions into memory, verifies
 enabled state, strict runtime TLS and backend-key project binding. The deployment
 path itself requires no Key Vault data read: it takes IDs from the approved
@@ -483,7 +487,7 @@ manifest of step 3 only after that wait.
    it — and `terraform_run.py application plan`. Read the plan: the API gains one
    secret reference and two settings, the revision suffix and `release` tag change,
    the images do not. Apply with
-   `bash infra/scripts/deploy-apps.sh --backend <backend file> --inputs <new-manifest>`.
+   `bash infra/scripts/deploy-apps.sh --backend <backend file> --inputs <new-manifest>` (with `--candidate <candidate.json>` while a [release capability](11-qa-hosted.md#enabling-a-release-capability-on-hosted-qa) is on).
 4. **Read back.** `bash infra/scripts/deploy-apps.sh --backend <backend file> --inputs <new-manifest> --verify-only` requires the `registration-code`
    reference at the exact version on the API identity, `REGISTRATION_CODE` as a
    reference and never a value, `REGISTRATION_ALLOW_PLACEHOLDER_CONSENT` exactly as
@@ -556,7 +560,7 @@ checkout of `main`, as for any owner release:
    Read the plan: the API gains (or changes) the two settings
    `EVIDENCE_ASSISTANT=off` and `EVIDENCE_ASSISTANT_TOLERANCE_PERCENT`; the revision
    suffix and `release` tag change; the images and secrets do not.
-4. `bash infra/scripts/deploy-apps.sh --backend <backend file> --inputs <new-manifest>`,
+4. `bash infra/scripts/deploy-apps.sh --backend <backend file> --inputs <new-manifest>` (with `--candidate <candidate.json>` while a [release capability](11-qa-hosted.md#enabling-a-release-capability-on-hosted-qa) is on),
    then `--verify-only` once the outgoing revision has gone. The readback requires
    both settings on the API as released — the switch exactly, the tolerance as the same
    number in any form the API accepts — as plain values, and none on the web app; it

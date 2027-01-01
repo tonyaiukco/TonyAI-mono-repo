@@ -13,10 +13,12 @@ import {
   PERIOD_VALUES,
   RECORD_INVOICE_NO_MAX_LENGTH,
   RECORD_SUPPLIER_MAX_LENGTH,
+  TR_NATURAL_GAS_UNITS_V31,
   REPORTING_PERIODS,
   WHOLE_COMPANY_ENTITY_LABEL,
   recordActivityTypesFor,
   type BulkUploadColumn,
+  type NaturalGasRule,
   type Category,
 } from '@tonyai/shared-types';
 import { neutraliseCell } from '../common/csv-cell';
@@ -41,6 +43,27 @@ export interface TemplateEntities {
 
 const SHEET_RECORDS = 'Records';
 const SHEET_REFERENCE = 'Reference';
+
+/** How a file states a Türkiye gas quantity, per version of its rule. No calorific value here either (D2). */
+const GAS_COLUMN_HELP: Readonly<Record<NaturalGasRule, Record<'ncvKcalPerSm3' | 'billedGcvKcalPerSm3' | 'volumeCorrectionFactor' | 'cvBasis', string>>> = {
+  'v2.1': {
+    ncvKcalPerSm3:
+      "Natural Gas: the net calorific value, kcal/Sm³, when it is not the factor release's default. Leave blank for the default.",
+    billedGcvKcalPerSm3: 'Natural Gas: the gross calorific value on the bill, kcal/Sm³. Give it or ncvKcalPerSm3, not both.',
+    volumeCorrectionFactor:
+      'Natural Gas in cubic_metres (a meter reading): the factor that brings it to Sm³. Required for cubic_metres, blank for standard_cubic_metres.',
+    cvBasis: `Natural Gas in kWh or MWh (a bill's energy): the calorific basis the bill states it on, ${CV_BASES.join(' or ')}. Required for kWh and MWh, blank for standard_cubic_metres and cubic_metres. A gross figure is reduced to net by the factor release's own reference values.`,
+  },
+  'v3.1': {
+    ncvKcalPerSm3:
+      "Natural Gas: leave blank. A bill's calorific value is the gross one, in billedGcvKcalPerSm3; a row whose net value is not the reference is refused.",
+    billedGcvKcalPerSm3:
+      'Natural Gas in cubic_metres or corrected_cubic_metres: the gross calorific value on the bill, kcal/Sm³. Leave blank to use the reference value. Refused for standard_cubic_metres, which is already at the reference value.',
+    volumeCorrectionFactor:
+      'Natural Gas in cubic_metres (a meter reading): the correction factor (K) on the bill. Required for cubic_metres, blank for every other unit.',
+    cvBasis: `Natural Gas in kWh or MWh (a bill's energy): the calorific basis the bill states it on, ${CV_BASES.join(' or ')}. Required for kWh and MWh, blank for a volume. A gross figure is converted to the reference volume first.`,
+  },
+};
 
 /** 1-based column index of a template column, for data validation ranges. */
 function columnIndex(name: BulkUploadColumn): number {
@@ -125,9 +148,13 @@ interface RangeValidations {
  * the importer refuses a type its category does not have, on its column —
  * but a flat list would still offer `R-32` to a Fuel row, so the types are
  * listed per category on sheet 2 as well.
+ *
+ * `gasRule` is the environment's: the sheet explains the natural gas columns as
+ * this environment's importer reads them.
  */
 export async function buildTemplateWorkbook(
   entities: TemplateEntities,
+  gasRule: NaturalGasRule = 'v2.1',
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'TonyAI';
@@ -297,6 +324,9 @@ export async function buildTemplateWorkbook(
         : 'No emission factor is seeded for this category yet, so its unit is not constrained.',
     ]);
   }
+  if (gasRule === 'v3.1') {
+    reference.addRow(['Natural Gas in Türkiye', `${TR_NATURAL_GAS_UNITS_V31.join(', ')} (corrected_cubic_metres is the bill's std m³)`]);
+  }
 
   section('Activity types, by category');
   head(['category', 'Accepted activityType']);
@@ -315,21 +345,22 @@ export async function buildTemplateWorkbook(
   // would outlive an erratum.
   section('Calculation inputs (Türkiye)');
   head(['column', 'Use']);
+  const gasHelp = GAS_COLUMN_HELP[gasRule];
   reference.addRow([
     'ncvKcalPerSm3',
-    'Natural Gas: the net calorific value, kcal/Sm³, when it is not the factor release\'s default. Leave blank for the default.',
+    gasHelp.ncvKcalPerSm3,
   ]);
   reference.addRow([
     'billedGcvKcalPerSm3',
-    'Natural Gas: the gross calorific value on the bill, kcal/Sm³. Give it or ncvKcalPerSm3, not both.',
+    gasHelp.billedGcvKcalPerSm3,
   ]);
   reference.addRow([
     'volumeCorrectionFactor',
-    'Natural Gas in cubic_metres (a meter reading): the factor that brings it to Sm³. Required for cubic_metres, blank for standard_cubic_metres.',
+    gasHelp.volumeCorrectionFactor,
   ]);
   reference.addRow([
     'cvBasis',
-    `Natural Gas in kWh or MWh (a bill's energy): the calorific basis the bill states it on, ${CV_BASES.join(' or ')}. Required for kWh and MWh, blank for standard_cubic_metres and cubic_metres. A gross figure is reduced to net by the factor release's own reference values.`,
+    gasHelp.cvBasis,
   ]);
   reference.addRow([
     'equipmentType',

@@ -10,6 +10,7 @@ import {
   trailValueKey,
   trailFieldLabel,
   trailKindLabel,
+  trailReason,
   TRAIL_KIND_STYLE,
   type TrailTranslator,
 } from "./record-trail-view";
@@ -76,6 +77,21 @@ describe("record trail — kinds", () => {
   });
 });
 
+describe("record trail — an approved figure's correction", () => {
+  const reason = "natural_gas_v31";
+  it("names the action and words its reason in both languages", () => {
+    for (const locale of ["en", "tr"] as const) {
+      const t = tFor(locale);
+      expect(trailKindLabel({ kind: "other", action: "recalculate" }, t)).not.toBe("recalculate");
+      expect(trailReason({ action: "recalculate", reason }, t)).not.toContain(reason);
+    }
+  });
+  it("leaves what a person wrote, and an unknown code, as they are", () => {
+    expect(trailReason({ action: "reject", reason }, tFor("en"))).toBe(reason);
+    expect(trailReason({ action: "recalculate", reason: "other_code" }, tFor("en"))).toBe("other_code");
+  });
+});
+
 describe("record trail — fields and values", () => {
   it("writes 1200.5 as 1.200,5 in Turkish and 1,200.5 in English", () => {
     expect(formatTrailValue("activityValue", 1200.5, { t: tFor("tr"), locale: "tr" })).toBe("1.200,5");
@@ -99,6 +115,13 @@ describe("record trail — fields and values", () => {
     expect(trailFieldLabel("input.invoice_no", t)).toBe("Fatura no");
     expect(trailFieldLabel("parameters.equipment.1.refillKg", t)).toBe("2. ekipman satırı: dolum (kg)");
     expect(trailFieldLabel("parameters.cvBasis", t)).toBe("Isıl değer esası");
+    // Every gas input a record may hold is named in both languages (natural-gas-entry).
+    for (const locale of ["en", "tr"] as const) {
+      for (const key of ["volumeCorrectionFactor", "billedGcvKcalPerSm3", "meterIndexFirst", "meterIndexLast", "readingDateFirst", "readingDateLast"]) {
+        expect(trailFieldLabel(`parameters.${key}`, tFor(locale)), key).not.toContain("parameters");
+      }
+    }
+    expect(trailFieldLabel("parameters.meterIndexLast", t)).toBe("Son endeks (m³)");
   });
 
   it("writes an empty string as a dash, a yes/no in the user's language, and a category by its name", () => {

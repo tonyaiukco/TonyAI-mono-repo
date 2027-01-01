@@ -137,6 +137,12 @@ export const UNIT_DIMENSIONS = [
   'metered_volume',
   /** A gas volume corrected to stated reference conditions (Sm³). */
   'standard_volume',
+  /**
+   * The corrected volume a Türkiye gas invoice prints (std m³): at reference
+   * conditions, but at the gas's own billed calorific value, so not yet the
+   * Sm³ (9,155 kcal) a release prices. No factor or conversion is per this unit.
+   */
+  'corrected_volume',
   'distance',
   'passenger_distance',
   'mass',
@@ -157,6 +163,7 @@ export const DIMENSION_BASE_UNIT: Readonly<Record<UnitDimension, string>> = {
   fuel_volume: 'litres',
   metered_volume: 'cubic_metres',
   standard_volume: 'standard_cubic_metres',
+  corrected_volume: 'corrected_cubic_metres',
   distance: 'kilometres',
   passenger_distance: 'passenger_kilometres',
   mass: 'kg',
@@ -242,6 +249,15 @@ export const ACTIVITY_UNITS: readonly ActivityUnitSpec[] = [
     target: 'kWh',
     dimension: 'standard_volume',
   },
+  {
+    // Türkiye natural gas only (`TR_NATURAL_GAS_UNITS_V31`), never in
+    // `CATEGORY_UNITS`: that map holds in every geography and admits factors.
+    value: 'corrected_cubic_metres',
+    label: 'Corrected volume — std m³ (natural gas)',
+    symbol: 'std m³',
+    target: 'kWh',
+    dimension: 'corrected_volume',
+  },
   { value: 'therms', label: 'Therms (natural gas)', symbol: 'therms', target: 'kWh', dimension: 'energy' },
   { value: 'gj', label: 'GJ (natural gas)', symbol: 'GJ', target: 'kWh', dimension: 'energy' },
   { value: 'litres', label: 'Litres (liquid fuel)', symbol: 'L', target: 'litres', dimension: 'fuel_volume' },
@@ -319,7 +335,7 @@ export function unitsForCategory(category: string): readonly ActivityUnitSpec[] 
   const allowed = CATEGORY_UNITS[category as Category];
   return allowed
     ? ACTIVITY_UNITS.filter((u) => allowed.includes(u.value))
-    : ACTIVITY_UNITS.filter((u) => !u.blocked && u.dimension !== 'standard_volume');
+    : ACTIVITY_UNITS.filter((u) => !u.blocked && u.dimension !== 'standard_volume' && u.dimension !== 'corrected_volume');
 }
 
 /**
@@ -3264,6 +3280,10 @@ export const CALCULATION_REFUSAL_CODES = [
   'ncv_out_of_range',
   /** A volume correction factor outside `VOLUME_CORRECTION_FACTOR_MIN`–`MAX`. */
   'volume_correction_out_of_range',
+  /** Stored or sent Türkiye gas inputs that can be read in two ways
+   *  (specification v3.1): only the invoice says which. `params.shape`
+   *  (`GasConfirmationShape`) says what is unclear (a sentence selector). */
+  'gas_input_confirmation_required',
   /** No factor covers this category, activity, geography and year. */
   'no_factor',
   /** Only non-authoritative factors cover it, and they are not allowed here. */
@@ -3304,6 +3324,7 @@ export const CALCULATION_REFUSAL_STATUS: Readonly<
   billed_gcv_out_of_range: 400,
   ncv_out_of_range: 400,
   volume_correction_out_of_range: 400,
+  gas_input_confirmation_required: 400,
   no_factor: 422,
   placeholder_refused: 422,
   ambiguous_factor: 409,
@@ -3328,7 +3349,7 @@ export interface CalculationRefusalBody {
   message: string;
   code: CalculationRefusalCode;
   coverage?: CoverageKey;
-  /** `parameters_required`'s sentence selector (`input`), as `API_ERROR_PARAMS` declares. */
+  /** A sentence selector (`parameters_required`'s `input`, `gas_input_confirmation_required`'s `shape`), as `API_ERROR_PARAMS` declares. */
   params?: ApiErrorParams;
 }
 
@@ -3838,6 +3859,8 @@ export const API_ERROR_PARAMS: Readonly<Partial<Record<ApiErrorCode, readonly st
     variance_reason_required: Object.freeze(['basis']),
     /** `input` (`ParametersRequiredInput`): a SENTENCE SELECTOR. */
     parameters_required: Object.freeze(['input']),
+    /** `shape` (`GasConfirmationShape`): a SENTENCE SELECTOR. */
+    gas_input_confirmation_required: Object.freeze(['shape']),
     period_locked: Object.freeze(['period', 'year']),
     company_already_registered: Object.freeze(['name']),
     location_in_boundary: Object.freeze(['count']),
@@ -3910,6 +3933,7 @@ export function varianceBasisOf(verdict: AnomalyVerdict): VarianceBasis {
 export const API_ERROR_SENTENCE_SELECTORS: Readonly<Partial<Record<ApiErrorCode, string>>> = Object.freeze({
   variance_reason_required: 'basis',
   parameters_required: 'input',
+  gas_input_confirmation_required: 'shape',
   not_record_approver: 'approver',
   evidence_backs_locked_records: 'reach',
   single_entry_period_conflict: 'side',
@@ -4537,7 +4561,35 @@ export interface NaturalGasRecordParameters {
   volumeCorrectionFactor?: number | null;
   /** The basis of an energy bill (kWh or MWh): `net` or `gross`. */
   cvBasis?: CvBasis | null;
+  /**
+   * The meter's first and last index, for a reading in m³ (specification v3.1).
+   * Kept as printed: no figure is derived from them, and a last index below the
+   * first is a replaced or rolled-over meter, not an error.
+   */
+  meterIndexFirst?: number | null;
+  meterIndexLast?: number | null;
+  /** The first and last reading date, `YYYY-MM-DD`; the last never before the first. */
+  readingDateFirst?: string | null;
+  readingDateLast?: string | null;
 }
+
+/** The meter indexes of a gas reading: inputs of an m³ record alone. */
+export const METER_INDEX_INPUTS = Object.freeze(['meterIndexFirst', 'meterIndexLast'] as const satisfies readonly (keyof NaturalGasRecordParameters)[]);
+/** The reading dates of a gas record, in any unit. */
+export const READING_DATE_INPUTS = Object.freeze(['readingDateFirst', 'readingDateLast'] as const satisfies readonly (keyof NaturalGasRecordParameters)[]);
+
+/** A real calendar date from 1900 to 2099, as the shape CHECK reads one. */
+export function isReadingDate(value: unknown): value is string {
+  return isIsoDate(value) && /^(19|20)/.test(value);
+}
+
+/**
+ * The version of the Türkiye natural gas rule a calculation follows: `v3.1` where
+ * the environment has enabled `natural_gas_v31`, else `v2.1`. The API answers
+ * which (`ReleaseParametersDTO.naturalGas`); no client chooses it.
+ */
+export const NATURAL_GAS_RULES = Object.freeze(['v2.1', 'v3.1'] as const);
+export type NaturalGasRule = (typeof NATURAL_GAS_RULES)[number];
 
 /** One equipment type's line on a refrigerant record (D3, D7). */
 export interface RefrigerantEquipmentLine extends EnteredEquipmentMasses {
@@ -4702,6 +4754,15 @@ export const FACILITY_CONSUMPTION_KWH_INPUT = 'facilityConsumptionKwh' satisfies
 export const GROSS_TO_NET_RATIO_INPUT = 'grossToNetRatio';
 
 /**
+ * The inputs a Türkiye gas calculation names under specification v3.1: the
+ * corrected volume of a metered m³ reading, the Sm³ (9,155 kcal) the factor
+ * prices, and the invoice constant that turns gross kWh into that Sm³.
+ */
+export const CORRECTED_VOLUME_INPUT = 'correctedVolumeStdM3';
+export const NORMALISED_VOLUME_INPUT = 'normalisedVolumeSm3';
+export const GROSS_KWH_PER_SM3_INPUT = 'grossKwhPerSm3';
+
+/**
  * How far a record's grid import may sit from the import its self-generation
  * block implies before the energy balance warns: 5% of the expected import
  * (Decisions 2026-11-20, D6). A methodology value, not a tuning knob.
@@ -4838,6 +4899,64 @@ export function usesTrCalculationRules(geographyCode: string): boolean {
 /** kWh per kcal, definitional: 4.184 kJ per kcal, 3,600 kJ per kWh (D5). */
 export const KWH_PER_KCAL = 4.184 / 3600;
 
+/**
+ * Gross kWh per Sm³ (9,155 kcal), the constant Türkiye gas invoices are
+ * converted with: specification v3.1 §1, D-20261230-05. Not derived from 9,155,
+ * and not a release parameter: `reference_gcv` stays the release's.
+ */
+export const GROSS_KWH_PER_SM3 = 10.64;
+/** The gross calorific value a quantity in Sm³ is normalised to, and the one a blank billed value stands for (specification v3.1 §1). */
+export const SM3_GCV_KCAL = 9155;
+/** The only net calorific value a quantity already in Sm³ (9,155 kcal) takes (specification v3.1 §1). */
+export const SM3_NCV_KCAL = 8250;
+
+/** The Türkiye gas inputs specification v3.1 can read in two ways: only the invoice says which. */
+export const GAS_CONFIRMATION_SHAPES = Object.freeze(['sm3_billed_gcv', 'sm3_ncv', 'm3_ncv'] as const);
+export type GasConfirmationShape = (typeof GAS_CONFIRMATION_SHAPES)[number];
+
+/** Which of them a unit (canonical) and its parameters are, or null when they have one meaning. */
+export function gasConfirmationShape(unit: string, parameters: NaturalGasRecordParameters | null | undefined): GasConfirmationShape | null {
+  const ncv = parameters?.ncvKcalPerSm3 ?? null;
+  if (unit === 'standard_cubic_metres') {
+    if ((parameters?.billedGcvKcalPerSm3 ?? null) !== null) return 'sm3_billed_gcv';
+    return ncv !== null && ncv !== SM3_NCV_KCAL ? 'sm3_ncv' : null;
+  }
+  return unit === 'cubic_metres' && ncv !== null ? 'm3_ncv' : null;
+}
+
+export interface NaturalGasQuantities {
+  /** The corrected volume, std m³; null for a unit that has none. */
+  correctedStdM3: number | null;
+  /** The volume at the reference calorific value, Sm³ (9,155 kcal); null for net energy. */
+  normalisedSm3: number | null;
+  /** The gross energy the invoice prints, kWh; null for net energy. */
+  invoiceKwh: number | null;
+}
+
+/**
+ * The volumes and the invoice energy of a Türkiye gas quantity (specification
+ * v3.1): the one arithmetic behind the engine's figure, the form's preview and
+ * the review sheet. Unrounded. Null while an input it needs is missing.
+ */
+export function naturalGasQuantities(
+  entry: { value: number; unit: string; parameters?: NaturalGasRecordParameters | null },
+  reference: { gcvKcalPerSm3: number; grossKwhPerSm3: number },
+): NaturalGasQuantities | null {
+  const { value, unit } = entry;
+  const p = entry.parameters ?? null;
+  if (unit === 'kWh' || unit === 'MWh') {
+    const kwh = unit === 'MWh' ? value * 1000 : value;
+    if (p?.cvBasis === 'net') return { correctedStdM3: null, normalisedSm3: null, invoiceKwh: null };
+    return p?.cvBasis === 'gross' ? { correctedStdM3: null, normalisedSm3: kwh / reference.grossKwhPerSm3, invoiceKwh: kwh } : null;
+  }
+  if (unit === 'standard_cubic_metres') return { correctedStdM3: null, normalisedSm3: value, invoiceKwh: value * reference.grossKwhPerSm3 };
+  const factor = unit === 'corrected_cubic_metres' ? 1 : unit === 'cubic_metres' ? (p?.volumeCorrectionFactor ?? null) : null;
+  if (factor === null) return null;
+  const correctedStdM3 = value * factor;
+  const normalisedSm3 = correctedStdM3 * ((p?.billedGcvKcalPerSm3 ?? reference.gcvKcalPerSm3) / reference.gcvKcalPerSm3);
+  return { correctedStdM3, normalisedSm3, invoiceKwh: normalisedSm3 * reference.grossKwhPerSm3 };
+}
+
 /** Specification v2.1 §2.4: a standard m³ at 15 °C to 0 °C, exactly 273/288. */
 export const LEAKAGE_TEMPERATURE_RATIO = 273 / 288;
 /** Specification v2.1 §2.1: the AR6 GWP of fugitive methane. */
@@ -4868,6 +4987,20 @@ export const MARINE_GAS_OIL_UNITS = Object.freeze(['kg', 'tonnes'] as const);
 
 /** The units TR natural gas is offered in, in the order Data Entry lists them. */
 export const TR_NATURAL_GAS_UNITS = Object.freeze(['cubic_metres', 'standard_cubic_metres', 'kWh', 'MWh'] as const);
+
+/** The same under specification v3.1, in the invoice's order: metered, corrected, normalised, energy. */
+export const TR_NATURAL_GAS_UNITS_V31 = Object.freeze([
+  'cubic_metres',
+  'corrected_cubic_metres',
+  'standard_cubic_metres',
+  'kWh',
+  'MWh',
+] as const);
+
+/** The units Türkiye natural gas takes under one version of its rule. */
+export function trNaturalGasUnits(rule: NaturalGasRule): readonly string[] {
+  return rule === 'v3.1' ? TR_NATURAL_GAS_UNITS_V31 : TR_NATURAL_GAS_UNITS;
+}
 
 /**
  * The gases a NEW Refrigerants record is not offered (UAT round 4, BUG-12):
@@ -4908,14 +5041,15 @@ export function unitsForRecord(
   category: string,
   geographyCode: string | null,
   activityType?: string | null,
+  gasRule: NaturalGasRule = 'v2.1',
 ): readonly ActivityUnitSpec[] {
   const units = unitsForCategory(category);
   if (geographyCode === null || !usesTrCalculationRules(geographyCode)) return units;
   const only = (values: readonly string[]) => units.filter((u) => values.includes(u.value));
   if (category === 'Natural Gas') {
-    // In TR_NATURAL_GAS_UNITS' order: the volumes first, so a new record still
-    // starts on m³ (ng-kwh-form, Decision 1).
-    return TR_NATURAL_GAS_UNITS.flatMap((value) => units.filter((u) => u.value === value));
+    // In the rule's own order: the volumes first, so a new record still starts
+    // on m³ (ng-kwh-form, Decision 1).
+    return trNaturalGasUnits(gasRule).flatMap((value) => ACTIVITY_UNITS.filter((u) => u.value === value));
   }
   if (category === 'Mobile Combustion') {
     if (activityType !== MARINE_GAS_OIL_ACTIVITY_TYPE) return only(['litres']);
@@ -4948,6 +5082,18 @@ export interface ReleaseParameterDTO {
 export interface ReleaseParametersDTO {
   release: FactorReleaseSnapshot | null;
   parameters: ReleaseParameterDTO[];
+  /**
+   * How Türkiye natural gas is entered and priced here, whether or not a release
+   * resolves: answered for that query alone, and only once the environment has
+   * enabled specification v3.1. Absent is the former rule, `v2.1`.
+   */
+  naturalGas?: NaturalGasEntryDTO;
+}
+
+export interface NaturalGasEntryDTO {
+  rule: Exclude<NaturalGasRule, 'v2.1'>;
+  /** Gross kWh per Sm³ (9,155 kcal): the invoice constant, `GROSS_KWH_PER_SM3`. */
+  grossKwhPerSm3: number;
 }
 
 /** Query of `GET /api/v1/factors/parameters`. */
@@ -6325,7 +6471,7 @@ export function isLegacyShortWindowVerdict(record: {
 
 /** The unit a ceiling is stated in: the base unit of its definitional family,
  *  plus metered cubic metres, which have no definitional route to Sm³. */
-export type CeilingBaseUnit = 'kWh' | 'standard_cubic_metres' | 'cubic_metres' | 'litres' | 'kg';
+export type CeilingBaseUnit = 'kWh' | 'standard_cubic_metres' | 'cubic_metres' | 'corrected_cubic_metres' | 'litres' | 'kg';
 
 /**
  * The first-period typo ceilings, in base units (Decisions 2026-11-12).
@@ -6347,6 +6493,8 @@ export type CeilingBaseUnit = 'kWh' | 'standard_cubic_metres' | 'cubic_metres' |
  * `cubic_metres` repeats the Sm³ number (owner, 2026-11-13). It is the same
  * guard applied to a metered volume, NOT a conversion: m³ and Sm³ are
  * different quantities and only a sourced row may convert one to the other.
+ * `corrected_cubic_metres` repeats it too: the guard compares the corrected
+ * volume, as it does for m³ × correction factor (product package plan, 02).
  *
  * Not here: marine gas oil (`MARINE_GAS_OIL_CEILING_KG`, checked first) and
  * Refrigerants (`REFRIGERANT_LINE_CEILING_KG`, per equipment line). Scope 3
@@ -6360,6 +6508,7 @@ export const FIRST_PERIOD_CEILINGS: Readonly<
     kWh: 2_500_000,
     standard_cubic_metres: 250_000,
     cubic_metres: 250_000,
+    corrected_cubic_metres: 250_000,
   }),
   'Mobile Combustion': Object.freeze({ litres: 100_000, kg: 100_000 }),
   'Fugitive Gas': Object.freeze({ standard_cubic_metres: 200_000 }),
@@ -6406,6 +6555,7 @@ export const CEILING_UNIT_MULTIPLIERS: Readonly<
   gj: Object.freeze({ base: 'kWh', multiplier: 1000 / 3.6 }),
   standard_cubic_metres: Object.freeze({ base: 'standard_cubic_metres', multiplier: 1 }),
   cubic_metres: Object.freeze({ base: 'cubic_metres', multiplier: 1 }),
+  corrected_cubic_metres: Object.freeze({ base: 'corrected_cubic_metres', multiplier: 1 }),
   litres: Object.freeze({ base: 'litres', multiplier: 1 }),
   uk_gallons: Object.freeze({ base: 'litres', multiplier: 4.54609 }),
   us_gallons: Object.freeze({ base: 'litres', multiplier: 3.785411784 }),
@@ -7553,6 +7703,10 @@ export const AUDIT_ACTIONS = [
   /** An open draft's figure recalculated under the refill rule by the operator
    *  command, with a null user and the figures before and after. */
   'reprice',
+  /** An approved record's figure corrected by the operator command after an
+   *  approved change of the formula: null user, both whole calculations, and
+   *  the reason's code. The approval itself does not move. */
+  'recalculate',
   'generate',
   // A batch act on activity records — the import of a file, the submit of
   // many ids — beside the per-record rows the create/submit path writes. The
@@ -8669,6 +8823,11 @@ export const BULK_SUBMIT_ISSUE_CODES = [
    * which reads the figure.
    */
   'calculation_stale',
+  /**
+   * Türkiye gas inputs that can be read in two ways (specification v3.1): the
+   * author checks the invoice, chooses the unit and saves the draft again.
+   */
+  'gas_input_confirmation_required',
   /**
    * Anomalous against the baseline as recomputed NOW, with no variance reason.
    * The import's `would_block_submit` warning, arrived at.

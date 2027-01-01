@@ -106,6 +106,27 @@ describe('a record\'s calculation inputs in a report (LP4-02 PR5, task 5.3)', ()
     expect(calculationInputs(gross, words(locale, catalogue))).toContain(expected);
   });
 
+  // Natural gas v3.1: each named input is worded, and a default is never called the bill's.
+  it.each([
+    ['en', "billed GCV 9,400 kcal/Sm³; NCV 8,250 kcal/Sm³ (the release's default); volume correction ×1.2; corrected volume 1,200 std m³; normalised volume 1,232.11 Sm³ (9,155 kcal)",
+      "GCV 9,155 kcal/Sm³ (the release's default)", "normalised volume 1,127.82 Sm³ (9,155 kcal); gross to net ×0.901159 (÷ 10.64 kWh/Sm³, then the factor release's reference NCV)"],
+    ['tr', 'faturadaki ÜID 9.400 kcal/Sm³; AID 8.250 kcal/Sm³ (faktör sürümünün varsayılan değeri); hacim düzeltme ×1,2; düzeltilmiş hacim 1.200 std m³; normalize hacim 1.232,11 Sm³ (9.155 kcal)',
+      'ÜID 9.155 kcal/Sm³ (faktör sürümünün varsayılan değeri)', 'normalize hacim 1.127,82 Sm³ (9.155 kcal); brütten nete ×0,901159 (÷ 10,64 kWh/Sm³, ardından faktör sürümünün referans AID değeri)'],
+  ] as const)('%s words the inputs specification v3.1 names, in both catalogues', (locale, metered, blank, gross) => {
+    const of = (parameters: Array<[string, number, 'user' | 'default' | 'derived']>) =>
+      v3({ parameters: parameters.map(([name, value, origin]) => ({ name, value, origin })) });
+    for (const catalogue of [REPORT_CATALOGUES[locale], ISSUANCE_CATALOGUES[locale]]) {
+      expect(calculationInputs(of([
+        ['billedGcvKcalPerSm3', 9400, 'user'], ['ncvKcalPerSm3', 8250, 'default'], ['volumeCorrectionFactor', 1.2, 'user'],
+        ['correctedVolumeStdM3', 1200, 'derived'], ['normalisedVolumeSm3', 1232.113599, 'derived'],
+      ]), words(locale, catalogue))).toBe(metered);
+      expect(calculationInputs(of([['billedGcvKcalPerSm3', 9155, 'default']]), words(locale, catalogue))).toBe(blank);
+      expect(calculationInputs(of([
+        ['grossKwhPerSm3', 10.64, 'default'], ['normalisedVolumeSm3', 1127.819549, 'derived'], ['grossToNetRatio', (8250 * 4.184) / 3600 / 10.64, 'derived'],
+      ]), words(locale, catalogue))).toBe(gross);
+    }
+  });
+
   // UAT round 4, BUG-12: a fire suppression line reads as a refrigerant line does.
   it.each([
     ['en', 'fire extinguisher: 6 kg × 4% + 0 kg refilled = 0.24 kg released; '

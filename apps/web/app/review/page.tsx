@@ -88,7 +88,7 @@ import { readEvidencePage, sharedWithNote } from "@/lib/evidence-view";
 import { EvidenceAssistantPanel } from "@/components/review/evidence-assistant-panel";
 import { useActorWords, useEntityWords, useErrorToast, useRecordWords, useStableErrorToast } from "@/lib/i18n/hooks";
 import { formatComputedAmount, formatNumber, formatReadAmount } from "@/lib/i18n/number";
-import { offersMasterkeyQueue, reviewCalorificBasis, reviewEntryParty, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, waitingLabel } from "@/lib/review-view";
+import { offersMasterkeyQueue, reviewCalorificBasis, reviewEntryParty, reviewGasInputs, reviewRecordFilters, reviewReferences, reviewSelfGeneration, shownReviewQueue, waitingLabel } from "@/lib/review-view";
 import { ReviewPackages, reviewPackageCount } from "@/components/fuel-packages/review-packages";
 import { categoryWithActivity } from "@/lib/vocabulary";
 import { recordActorLabel } from "@/lib/record-actor";
@@ -1019,6 +1019,32 @@ function ReviewQueuePage() {
                       <span className="text-muted-foreground">{t("sheet.calorificBasis")}</span>
                       <span className="col-span-2" data-testid="review-calorific-basis">{t(`sheet.calorificBasisValue.${basis}`)}</span>
                     </>
+                  );
+                })()}
+                {/* The inputs a gas figure rests on, to check against the invoice (natural-gas-entry). */}
+                {(() => {
+                  const gas = reviewGasInputs(selected);
+                  if (gas === null) return null;
+                  const day = (iso: string) =>
+                    new Intl.DateTimeFormat(LOCALE_FORMAT_TAGS[locale], { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
+                      .format(new Date(`${iso}T00:00:00Z`));
+                  const kcal = (value: number) => `${formatReadAmount(value, locale)} kcal/Sm³`;
+                  const rows: [key: "indexFirst" | "indexLast" | "volumeCorrectionFactor" | "billedGcv" | "ncv" | "readingDateFirst" | "readingDateLast", value: string | null][] = [
+                    ["indexFirst", gas.indexFirst === null ? null : `${formatReadAmount(gas.indexFirst, locale)} m³`],
+                    ["indexLast", gas.indexLast === null ? null : `${formatReadAmount(gas.indexLast, locale)} m³`],
+                    ["volumeCorrectionFactor", gas.volumeCorrectionFactor === null ? null : formatReadAmount(gas.volumeCorrectionFactor, locale)],
+                    ["billedGcv", gas.billedGcv === null ? null : t(`sheet.gas.source.${gas.billedGcv.source}`, { value: kcal(gas.billedGcv.value) })],
+                    ["ncv", gas.ncv === null ? null : kcal(gas.ncv)],
+                    ["readingDateFirst", gas.readingDateFirst === null ? null : day(gas.readingDateFirst)],
+                    ["readingDateLast", gas.readingDateLast === null ? null : day(gas.readingDateLast)],
+                  ];
+                  return rows.map(([key, value]) =>
+                    value === null ? null : (
+                      <Fragment key={key}>
+                        <span className="text-muted-foreground">{t(`sheet.gas.${key}`)}</span>
+                        <span className="col-span-2 tabular-nums" data-testid={`review-gas-${key}`}>{value}</span>
+                      </Fragment>
+                    ),
                   );
                 })()}
                 {/* What ties the record to its evidence file, each shown only when held (BUG-16). */}

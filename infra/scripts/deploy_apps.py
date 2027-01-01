@@ -13,6 +13,8 @@ from mail_settings import verify_mail_environment
 from registration_settings import verify_registration_environment
 from evidence_assistant_settings import verify_evidence_assistant_environment
 from public_hosts import web_origins
+from release_capabilities import (live_capabilities, refuse_dropped_capabilities, refuse_older_reader, refuse_unreadable,
+                                  settings_by_name, validate_capabilities, verify_capabilities_environment)
 
 
 def expected_custom_domains(foundation, group_id, stem, kind):
@@ -47,6 +49,7 @@ def verify(inputs, read=az):
         verify_mail_environment(container.get('env', []), foundation, release, kind)
         verify_registration_environment(container.get('env', []), foundation, release, kind)
         verify_evidence_assistant_environment(container.get('env', []), release, kind)
+        verify_capabilities_environment(container.get('env', []), release, kind)
         switches = [e for e in container.get('env', []) if e.get('name') == 'REVIEW_ANCESTOR_ROUTING']
         expected_switch = release.get('review_ancestor_routing') if kind == 'api' else None
         if len(switches) != int(expected_switch is not None) or any(
@@ -117,38 +120,101 @@ def verify(inputs, read=az):
     print('PASS: both ready revisions, image digests, HTTPS origins and exact secret references match the release.')
 
 
-def check_hold_transition(inputs, acknowledge=False, read=az):
-    """Refuse an implicit restore-hold release before any plan/apply."""
-    foundation, release = validate_release(inputs)
+def live_apps(foundation, read=az):
+    """The live apps by kind. An app is absent only when the group's own listing leaves it out: a failed read raises."""
+    group = ('--subscription', foundation['subscription_id'], '-g', foundation['resource_group'])
+    listed = read('containerapp', 'list', *group, '--query', '[].name')
+    if not isinstance(listed, list) or any(not isinstance(name, str) for name in listed):
+        raise SafeFailure('Cannot determine which apps are live; deployment refused.')
+    apps = {}
+    for kind in ('api', 'web'):
+        name = foundation['prefix'] + '-' + foundation['environment'] + '-' + kind
+        if name.lower() not in {item.lower() for item in listed}:
+            continue
+        app = read('containerapp', 'show', *group, '-n', name, '--query',
+                   '{name:name,source:tags.source,containers:properties.template.containers}')
+        if (not isinstance(app, dict) or app.get('name') != name
+                or not isinstance(app.get('containers'), list) or len(app['containers']) != 1):
+            raise SafeFailure('Cannot read the live ' + kind + ' app; deployment refused.')
+        apps[kind] = app
+    return apps
+
+
+def live_environment(app):
+    return settings_by_name(app['containers'][0].get('env'))
+
+
+def check_hold_transition(release, apps, acknowledge=False):
+    """Refuse an implicit restore-hold release."""
     if release['storage_cleanup_hold']:
         return
-    name = foundation['prefix'] + '-' + foundation['environment'] + '-api'
-    app = read('containerapp', 'show', '--subscription', foundation['subscription_id'],
-               '-g', foundation['resource_group'], '-n', name, '--query',
-               '{name:name,containers:properties.template.containers}')
-    if not isinstance(app, dict) or app.get('name') != name:
+    if 'api' not in apps:
         raise SafeFailure('Cannot determine the live cleanup hold; deployment refused.')
-    containers = app['containers']
-    holds = [item.get('value') for container in containers for item in container.get('env', [])
-             if item['name'] == 'STORAGE_CLEANUP_HOLD']
-    if holds != ['0'] and not acknowledge:
+    if live_environment(apps['api']).get('STORAGE_CLEANUP_HOLD', {}).get('value') != '0' and not acknowledge:
         raise SafeFailure('Live cleanup hold is on or unknown. Read the restore reports before using --ack-clear-storage-hold.')
+
+
+def check_capability_transition(inputs, apps, candidate=None, acknowledge=False, read_git=None, acknowledge_older=False):
+    """What an enabled capability has written stays readable, whatever the hold and the acknowledgement say.
+
+    `acknowledge` allows one thing, a live capability left out of the release. The release's source must
+    still read its data, and the candidate proves that this source built the selected images.
+    `acknowledge_older` allows a source without a marker that the served one has, while that capability
+    is neither live nor asked for.
+    """
+    from qa_autodeploy import bind_at, git_bytes
+    read_git = read_git or git_bytes
+    release = inputs['release']
+    env = live_environment(apps['api']) if 'api' in apps else {}
+    live = set(live_capabilities(env) or [])
+    wanted = set(validate_capabilities(release) or [])
+    if not acknowledge:
+        refuse_dropped_capabilities(env, release)
+    if candidate is not None:
+        bind_at(candidate, inputs, release['source_sha'], read_git)
+    elif live | wanted:
+        raise SafeFailure('With a release capability enabled, pass --candidate: the build record that ties '
+                          "this release's images to its source.")
+    refuse_unreadable(release['source_sha'], live | wanted, 'The release to deploy', read_git)
+    # An apply that stops halfway leaves one of these images beside the data a new capability writes.
+    for kind, app in apps.items():
+        refuse_unreadable(app.get('source'), wanted - live, 'The live ' + kind, read_git)
+        if not acknowledge_older:
+            refuse_older_reader(app.get('source'), release['source_sha'], 'The live ' + kind, read_git)
+
+
+def preflight(inputs, candidate=None, acknowledge_hold=False, acknowledge_capability=False, acknowledge_older=False,
+              read=az, read_git=None):
+    """Every check against what is live, before any plan or apply."""
+    foundation, release = validate_release(inputs)
+    apps = live_apps(foundation, read)
+    check_hold_transition(release, apps, acknowledge_hold)
+    check_capability_transition(inputs, apps, candidate, acknowledge_capability, read_git, acknowledge_older)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', required=True)
     parser.add_argument('--inputs', required=True)
+    parser.add_argument('--candidate',
+                        help="The build record of the release's images; required while a release capability is enabled.")
     parser.add_argument('--verify-only', action='store_true')
     parser.add_argument('--ack-clear-storage-hold', action='store_true',
                         help='Acknowledge reviewed restore reports before clearing an existing cleanup hold.')
+    parser.add_argument('--ack-disable-capability', action='store_true',
+                        help='Acknowledge that this release turns off a capability that is live (runbook 18). '
+                             'The release must still be able to read its data.')
+    parser.add_argument('--ack-older-reader', action='store_true',
+                        help='Acknowledge that no data of a capability was ever written here, to deploy a release '
+                             'without the marker that the served one has (runbook 18).')
     parser.add_argument('--approved-apply', action='store_true',
                         help='Apply a saved application plan after protected environment approval.')
     args = parser.parse_args()
     inputs = json.loads(Path(args.inputs).read_text())
     validate_release(inputs)
     if not args.verify_only:
-        check_hold_transition(inputs, args.ack_clear_storage_hold)
+        candidate = json.loads(Path(args.candidate).read_text()) if args.candidate else None
+        preflight(inputs, candidate, args.ack_clear_storage_hold, args.ack_disable_capability, args.ack_older_reader)
         grace = validate_limits(inputs['release'].get('runtime_limits', {}))['SHUTDOWN_GRACE_MS']
         attempts = (grace + 30000 + 1999) // 2000
         invoke('application', args.backend, args.inputs,

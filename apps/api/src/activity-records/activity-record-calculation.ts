@@ -13,10 +13,12 @@ import {
   type ActivityCalculationSnapshot,
   type AnomalyVerdict,
   type Category,
+  type NaturalGasRule,
   type RecordParameters,
   type ReportingPeriod,
 } from '@tonyai/shared-types';
 import type { CalculationsService } from '../calculations/calculations.service';
+import { CalculationInputError } from '../calculations/errors';
 import { storedUnit } from '../calculations/storable-unit';
 import { ResourceNotFoundError } from '../common/api-error';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -28,7 +30,13 @@ import type { PrismaService } from '../prisma/prisma.service';
  */
 export type Recomputed =
   | { ok: true; calculation: ActivityCalculationSnapshot }
-  | { ok: false; refusal: string };
+  | {
+      ok: false;
+      refusal: string;
+      /** Set when only the author, with the invoice, can say what the stored gas
+       *  inputs mean (specification v3.1): the one refusal a caller passes on. */
+      confirmation?: CalculationInputError;
+    };
 
 /**
  * The record's columns the engine reads — with the geography of its subsidiary
@@ -168,6 +176,8 @@ export class ActivityRecordCalculation {
     inputs: { reportingPeriod: string; parameters: RecordParameters | null },
     /** False when `activityUnit` came from the stored record, not this request. */
     unitChosenNow = true,
+    /** The gas rule to price by, for the operator's list alone; the environment's when absent. */
+    gasRule?: NaturalGasRule,
   ): Promise<{ calculation: ActivityCalculationSnapshot; scope: number }> {
     if (!accessibleSubsidiaryIds.includes(subsidiaryId)) {
       // Tenant isolation: cannot attach a record to an inaccessible subsidiary.
@@ -206,7 +216,7 @@ export class ActivityRecordCalculation {
         // read in the company's own organisation (a server-side option).
         subsidiaryId,
       },
-      { enforceCategoryUnit: unitChosenNow, organisationId: subsidiary.organisationId },
+      { enforceCategoryUnit: unitChosenNow, organisationId: subsidiary.organisationId, ...(gasRule ? { gasRule } : {}) },
     );
     return { calculation, scope };
   }
@@ -229,7 +239,7 @@ export class ActivityRecordCalculation {
    * lookup accepts only a REPEATABLE READ or SERIALIZABLE one
    * (`CaptureSnapshot`), which no record writer holds.
    */
-  async recompute(accessibleSubsidiaryIds: string[], record: ActivityRecord): Promise<Recomputed> {
+  async recompute(accessibleSubsidiaryIds: string[], record: ActivityRecord, gasRule?: NaturalGasRule): Promise<Recomputed> {
     try {
       const { calculation } = await this.computeSnapshot(
         record.subsidiaryId,
@@ -242,11 +252,13 @@ export class ActivityRecordCalculation {
         record.activityType ?? null,
         { reportingPeriod: record.reportingPeriod, parameters: (record.parameters ?? null) as RecordParameters | null },
         false,
+        gasRule,
       );
       return { ok: true, calculation };
     } catch (e) {
       if (e instanceof HttpException && e.getStatus() < 500) {
-        return { ok: false, refusal: refusalName(e) };
+        const confirmation = e instanceof CalculationInputError && e.code === 'gas_input_confirmation_required' ? e : undefined;
+        return { ok: false, refusal: refusalName(e), ...(confirmation ? { confirmation } : {}) };
       }
       throw e;
     }

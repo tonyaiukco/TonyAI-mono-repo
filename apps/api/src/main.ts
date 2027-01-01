@@ -9,6 +9,7 @@ import { AppModule } from './app.module';
 import { JsonLogger } from './observability/json-logger';
 import { configureApp } from './app-setup';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { bootEnabledCapabilities } from './common/release-capabilities';
 import { configurePool, readRuntimeConfig } from './common/runtime-config';
 import { RuntimeLimits } from './common/runtime-limits';
 import { REGISTRATION_CONFIG, type RegistrationConfig } from './users/registration-config';
@@ -26,6 +27,8 @@ async function bootstrap() {
   // Likewise on a placeholder-factor flag set where it must not be (K3): read
   // once, here, before any module can price a record.
   const factorPolicy = bootFactorPolicy();
+  // And on a capability this release does not know: it could not honour it.
+  const capabilities = bootEnabledCapabilities();
   // And on a registration code of the wrong shape, or registration enabled
   // over a placeholder KVKK notice the environment has not allowed.
 
@@ -64,6 +67,8 @@ async function bootstrap() {
     readerVersion: READER_VERSION,
     limits: READER_LIMITS,
   });
+  // Stated at every boot: what this environment has enabled, read back after a deploy.
+  logger.event('info', 'enabled_capabilities', { capabilities: [...capabilities] });
   // Stated at every boot, so "placeholders are off here" is a log line an
   // operator can point at rather than an absence of evidence (LP3-03, K3).
   logger.event('info', 'factor_policy', {

@@ -14,6 +14,15 @@ export async function sealedLibraryVersion(db: Pick<Prisma.TransactionClient, '$
   return JSON.stringify(rows);
 }
 
+/**
+ * Holds every release's standing until this transaction ends: a seal, an
+ * erratum or a withdrawal takes the exclusive counterpart by trigger. What
+ * the library answers after this is what it answers at the commit.
+ */
+export async function lockReleaseStanding(tx: Pick<Prisma.TransactionClient, '$executeRaw'>): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('tonyai.approval.release_standing'), 0)`;
+}
+
 /** Called after the locked record has passed a fresh calculation comparison. */
 export async function assertApprovalStanding(
   tx: Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw' | 'factorRelease'>,
@@ -21,9 +30,8 @@ export async function assertApprovalStanding(
   category: string,
   snapshot: ActivityCalculationSnapshot | null,
 ): Promise<void> {
-  // The migration takes the exclusive counterpart before a release changes standing.
   // The subsequent read sees a completed withdrawal or holds it until this decision commits.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('tonyai.approval.release_standing'), 0)`;
+  await lockReleaseStanding(tx);
   if (await sealedLibraryVersion(tx) !== initialLibrary) throw new CalculationStaleError();
   if (category === 'Water' && isUncalculated(snapshot) && snapshot.snapshotSchema === 1 &&
       snapshot.category === 'Water' && snapshot.reasonCode === 'no_emission_factor' &&

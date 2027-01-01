@@ -97,6 +97,24 @@ describe('CaptureSnapshot.open', () => {
     expect(CaptureSnapshot.isOpened(real)).toBe(true);
   });
 
+  it('stamps a snapshot before anything is read, and names a time for no other', async () => {
+    const order: string[] = [];
+    const stamped = (at: string | null) => ({
+      ...library([]),
+      $executeRaw: vi.fn(async () => { order.push('stamp'); return 0; }),
+      $queryRaw: vi.fn(async () => { order.push('read'); return [{ isolation: 'repeatable read', at }]; }),
+    });
+    const snapshot = await CaptureSnapshot.openStamped(asTx(stamped('2026-10-15T12:00:01.234Z')));
+    expect(order).toEqual(['stamp', 'read']);
+    await expect(CaptureSnapshot.openedAt(snapshot)).resolves.toBe('2026-10-15T12:00:01.234Z');
+    for (const none of [null, '']) {
+      await expect(CaptureSnapshot.openedAt(await CaptureSnapshot.open(asTx(stamped(none))))).rejects.toThrow(CaptureSnapshotError);
+    }
+    const root = { ...rootClient(), $executeRaw: vi.fn() };
+    await expect(CaptureSnapshot.openStamped(asTx(root))).rejects.toThrow(CaptureSnapshotError);
+    expect(root.$executeRaw).not.toHaveBeenCalled();
+  });
+
   it('refuses a level it cannot read', async () => {
     const tx = { ...library([]), $queryRaw: vi.fn(async () => []) };
     await expect(CaptureSnapshot.open(asTx(tx))).rejects.toThrow(CaptureSnapshotError);

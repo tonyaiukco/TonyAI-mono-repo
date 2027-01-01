@@ -788,7 +788,7 @@ test('live annual results show TR 2025 draft targets only with labelled local in
       [
         'Natural Gas',
         null,
-        'standard_cubic_metres',
+        'corrected_cubic_metres',
         { billedGcvKcalPerSm3: E2E_TR_INPUTS.referenceGcv },
         false,
       ],

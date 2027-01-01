@@ -55,6 +55,16 @@ import { datasetRow, datasetSummary, listDatasetSummaries, readableBy, readDatas
 
 const SNAPSHOT_TX = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 };
 
+/**
+ * The insert's own table lock, taken before the snapshot exists (LOCK TABLE
+ * takes none). The approved gas correction takes the conflicting mode: it waits
+ * for every capture that may still hold an old figure and then names it, and a
+ * capture that waited for the correction reads the corrected figures.
+ */
+async function announceCapture(tx: Pick<Prisma.TransactionClient, '$executeRaw'>): Promise<void> {
+  await tx.$executeRaw`LOCK TABLE "public"."report_datasets" IN ROW EXCLUSIVE MODE`;
+}
+
 /** An extract's filters from the request; none is an inventory. */
 export function selectionOf(dto: CaptureReportDatasetRequest): DatasetSelection {
   return {
@@ -107,7 +117,8 @@ export class ReportDatasetsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const snapshot = await CaptureSnapshot.open(tx);
+        await announceCapture(tx);
+        const snapshot = await CaptureSnapshot.openStamped(tx);
         await verifyDeclarationFreeze(tx, organisationId, capture);
         const dataset = await this.assemble(snapshot, user, organisationId, capture.boundaryId, selection, capture.closure);
         const referenced = referencedSubsidiaryIds(dataset);

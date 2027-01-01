@@ -1,10 +1,11 @@
-import { GROSS_TO_NET_RATIO_INPUT, unitSymbol, isProvenanceSnapshot, type ActivityCalculationSnapshot, type Locale } from '@/lib/types';
+import { GROSS_KWH_PER_SM3_INPUT, GROSS_TO_NET_RATIO_INPUT, unitSymbol, isProvenanceSnapshot, type ActivityCalculationSnapshot, type Locale } from '@/lib/types';
 import { formatNumber } from '@/lib/i18n/number';
 import { formatSealDate, sealDateFor, type SealDates } from '@/lib/release-seal-view';
 import en from '@/messages/en/dataEntry.json';
 
 type ConversionKey = 'conversionNote.detail' | 'conversionNote.ncvDetail' | 'conversionNote.volumeCorrection'
   | 'conversionNote.unknownConditions'
+  | 'conversionNote.billedGcv'
   | 'conversionNote.sealedOn'
   | `conversionNote.basis.${keyof typeof en.conversionNote.basis}`
   | `conversionNote.ncvOrigin.${keyof typeof en.conversionNote.ncvOrigin}`;
@@ -20,6 +21,12 @@ const DIGITS = { maximumSignificantDigits: 15 } as const;
 export function grossToNetRatioOf(snapshot: ActivityCalculationSnapshot | null): number | null {
   if (!isProvenanceSnapshot(snapshot) || !('parameters' in snapshot)) return null;
   return snapshot.parameters.find((p) => p.name === GROSS_TO_NET_RATIO_INPUT && p.origin === 'derived')?.value ?? null;
+}
+
+/** The invoice constant a gross bill was divided by (specification v3.1), or null under the former rule. */
+export function grossKwhPerSm3Of(snapshot: ActivityCalculationSnapshot | null): number | null {
+  if (!isProvenanceSnapshot(snapshot) || !('parameters' in snapshot)) return null;
+  return snapshot.parameters.find((p) => p.name === GROSS_KWH_PER_SM3_INPUT)?.value ?? null;
 }
 
 /** Describe the sourced step actually returned by the current preview. */
@@ -45,13 +52,23 @@ export function conversionNote(snapshot: ActivityCalculationSnapshot | null,
   // (that origin is the network gas composition's, calc-engine-v2-1-conformance).
   if (ncv && ncv.origin !== 'company_profile' && snapshot.conversionFactor !== undefined) {
     const volume = inputs.find((p) => p.name === 'volumeCorrectionFactor');
+    // Under v3.1 the billed value scales the volume and the NCV stays the
+    // reference, so the multiplier only adds up with both named. Under the
+    // former rule the NCV is `derived` from it and already says so.
+    const gcv = ncv.origin === 'default' ? inputs.find((p) => p.name === 'billedGcvKcalPerSm3') : undefined;
+    const billed = gcv
+      ? translate('conversionNote.billedGcv', {
+          gcv: formatNumber(gcv.value, locale, DIGITS),
+          origin: translate(`conversionNote.ncvOrigin.${gcv.origin === 'default' ? 'default' : 'user'}`),
+        })
+      : '';
     return translate('conversionNote.ncvDetail', {
       fromUnit: unitSymbol(snapshot.inputUnit),
       toUnit: unitSymbol(snapshot.normalizedUnit),
       multiplier: formatNumber(snapshot.conversionFactor, locale, DIGITS),
       ncv: formatNumber(ncv.value, locale, { maximumFractionDigits: 2 }),
       origin: translate(`conversionNote.ncvOrigin.${ncv.origin}`),
-      volume: volume ? translate('conversionNote.volumeCorrection', { factor: formatNumber(volume.value, locale, DIGITS) }) : '',
+      volume: volume ? translate('conversionNote.volumeCorrection', { factor: formatNumber(volume.value, locale, DIGITS) }) + billed : billed,
       ...release,
     }) + sealed;
   }

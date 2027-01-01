@@ -239,6 +239,24 @@ class ContractTests(unittest.TestCase):
                 self.live_release({**self.bound_candidate(), field: value})
             self.assertIn('Candidate provenance differs', str(caught.exception))
 
+    def test_a_deploy_of_a_source_without_the_marker_is_refused_while_the_capability_is_live(self):
+        app = live_app('api')
+        app['properties']['template']['containers'][0]['env'].append({'name': 'ENABLED_CAPABILITIES', 'value': 'natural_gas_v31'})
+        marker = 'infra/config/release-capabilities/natural-gas-v31'
+        for tree, refused in ({}, True), ({marker: b'reads'}, False):
+            with self.subTest(refused=refused), patch.object(qa, 'git_bytes', git_objects({SHA: tree})):
+                if refused:
+                    with self.assertRaisesRegex(SafeFailure, 'release to deploy .* cannot read what natural_gas_v31'):
+                        self.live_release(self.bound_candidate(), app)
+                else:
+                    self.live_release(self.bound_candidate(), app)
+
+    def test_a_live_setting_given_twice_is_refused(self):
+        app = live_app('api')
+        app['properties']['template']['containers'][0]['env'] += [{'name': 'ENABLED_CAPABILITIES', 'value': value} for value in ('natural_gas_v31', '')]
+        with self.assertRaisesRegex(SafeFailure, 'a setting twice'):
+            self.live_release(self.bound_candidate(), app)
+
     def test_live_release_refuses_foreign_vault_or_missing_storage_settings(self):
         foreign = live_app('api')
         # Same length as the real prefix: only the vault-name check refuses it.
@@ -548,6 +566,13 @@ class RolloutTests(unittest.TestCase):
             self.assertEqual(body['tags'], {'application': 'TonyAI', 'release': 'ci42-1', 'source': SHA})
             self.assertNotIn('secrets', json.dumps(body))
         self.assertEqual([r['name'] for r in azure.api_revisions if r['properties']['active']], [STEM + '-api--ci42-1'])
+
+    def test_a_deploy_keeps_the_live_capabilities(self):
+        azure = FakeAzure()
+        item = {'name': 'ENABLED_CAPABILITIES', 'value': 'natural_gas_v31'}
+        azure.apps['api']['properties']['template']['containers'][0]['env'].append(dict(item))
+        self.rollout(azure)
+        self.assertEqual([e for e in azure.apps['api']['properties']['template']['containers'][0]['env'] if e['name'] == item['name']], [item])
 
     def test_a_release_crossing_a_forward_only_migration_is_never_rolled_back(self):
         # inc26-roles-approval-chain: the previous API image misreads the renamed role enum,
@@ -1143,6 +1168,20 @@ class InputsExportTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.export()['release']['review_ancestor_routing'], value == 'true')
 
+    def test_enabled_capabilities_are_carried_or_refused(self):
+        self.assertNotIn('enabled_capabilities', self.export()['release'])
+        for item, message in (({'value': 'natural_gas_v31'}, None), ({'value': 'natural_gas_v31,natural_gas_v31'}, 'malformed or unknown'),
+                              ({'value': 'scope3'}, 'malformed or unknown'), ({'secretRef': 'database-url'}, 'plain value')):
+            with self.subTest(item=item):
+                self.setUp()
+                self.azure.apps['api']['properties']['template']['containers'][0]['env'].append({'name': 'ENABLED_CAPABILITIES', **item})
+                if message:
+                    self.assert_refused_without_file(message)
+                else:
+                    written = self.export()
+                    self.assertEqual(written['release']['enabled_capabilities'], ['natural_gas_v31'])
+                    qa.validate_release(written)
+
     def test_live_evidence_assistant_switch_is_carried_so_an_exported_binding_stays_off(self):
         from evidence_assistant_settings import verify_evidence_assistant_environment
         for switch, tolerance, expected in (('off', '1', {'enabled': False, 'tolerance_percent': 1}),
@@ -1258,6 +1297,24 @@ class RollbackTests(unittest.TestCase):
             self.run_rollback(self.target(), trees={OLD: capable, TARGET: TREE, SHA: capable})
         self.assertEqual(self.azure.patches, [])
         self.assertEqual(self.run_rollback(self.target(capable), trees={OLD: capable, TARGET: capable}), TARGET)
+
+    def test_a_target_without_the_marker_of_an_enabled_capability_is_refused_by_name(self):
+        marker = {**TREE, 'infra/config/release-capabilities/natural-gas-v31': b'reads'}
+        def azure(value):
+            fake = FakeAzure()
+            fake.apps['api']['properties']['template']['containers'][0]['env'].append({'name': 'ENABLED_CAPABILITIES', 'value': value})
+            return fake
+        with self.assertRaisesRegex(SafeFailure, 'enabled capabilities: natural_gas_v31; nothing was changed'):
+            self.run_rollback(self.target(), trees={OLD: marker, TARGET: TREE, SHA: marker}, azure=azure('natural_gas_v31'))
+        self.assert_untouched()
+        self.assertEqual(self.run_rollback(self.target(marker), trees={OLD: marker, TARGET: marker}, azure=azure('natural_gas_v31')), TARGET)
+        env = self.azure.apps['api']['properties']['template']['containers'][0]['env']
+        self.assertIn({'name': 'ENABLED_CAPABILITIES', 'value': 'natural_gas_v31'}, env)
+        # Off, an older release has nothing it could not read.
+        self.assertEqual(self.run_rollback(self.target(), trees={OLD: marker, TARGET: TREE}), TARGET)
+        with self.assertRaisesRegex(SafeFailure, 'malformed or unknown'):
+            self.run_rollback(self.target(marker), trees={OLD: marker, TARGET: marker}, azure=azure('scope3'))
+        self.assert_untouched()
 
     def assert_smoked_after(self, patch_count):
         """Every smoke URL was fetched after the first `patch_count` PATCHes."""

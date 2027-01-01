@@ -93,7 +93,9 @@ describe('network leakage composition changes between pricing and commit', () =>
     const before = await stored(record.id);
     await put({ densityKgPerSm3: 0.75, methaneShare: 0.96 });
     // Limit the operator scan to this fixture. Pricing and writes still use PostgreSQL.
-    const scoped = db.$extends({ query: { activityRecord: {
+    // On a connection of its own: it prices inside a transaction, and the change comes meanwhile.
+    const own = connect();
+    const scoped = own.$extends({ query: { activityRecord: {
       findMany({ args, query }) {
         return query({ ...args, where: { AND: [args.where ?? {}, { id: record.id }] } });
       },
@@ -101,7 +103,7 @@ describe('network leakage composition changes between pricing and commit', () =>
     const operator = new DraftRepriceService(scoped, new CalculationsService(scoped, INT_FACTOR_POLICY), new AuditService(scoped));
     changeAfterPricing(record.id, () => put({ densityKgPerSm3: 0.75, methaneShare: 0.95 }));
 
-    const report = await operator.run(true);
+    const report = await operator.run(true).finally(() => own.$disconnect());
     expect(report.records).toEqual([expect.objectContaining({ id: record.id, outcome: 'skipped', reason: 'composition_changed' })]);
     expect(await stored(record.id)).toEqual(before);
     expect(await db.auditLog.count({ where: { entityId: record.id, action: 'reprice' } })).toBe(0);

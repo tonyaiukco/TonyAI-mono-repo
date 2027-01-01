@@ -48,7 +48,11 @@
     "self_approved": "Kendi paketini onayladı"
   },
   "actions": {
-    "reprice": "Rakam yeniden hesaplandı"
+    "reprice": "Rakam yeniden hesaplandı",
+    "recalculate": "Onaylı rakam düzeltildi"
+  },
+  "reasons": {
+    "natural_gas_v31": "Doğal gaz formülü düzeltildi. Onay ve girilen değerler değişmedi."
   },
   "fields": {
     "activityValue": "Faaliyet değeri",
@@ -73,6 +77,10 @@
       "billedGcvKcalPerSm3": "Faturadaki üst ısıl değer (kcal/Sm³)",
       "volumeCorrectionFactor": "Hacim düzeltme katsayısı",
       "cvBasis": "Isıl değer esası",
+      "meterIndexFirst": "İlk endeks (m³)",
+      "meterIndexLast": "Son endeks (m³)",
+      "readingDateFirst": "İlk okuma tarihi",
+      "readingDateLast": "Son okuma tarihi",
       "generationTopology": "Öz üretim düzeni",
       "selfGenerationSource": "Öz üretim kaynağı",
       "selfGeneratedKwh": "Tesiste üretilen (kWh)",

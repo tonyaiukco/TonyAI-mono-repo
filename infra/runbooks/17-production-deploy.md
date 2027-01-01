@@ -66,6 +66,7 @@ the Azure portal or with `az`: the next run stops on it.
 | `mail` | mail server, sender and the version of its password |
 | `review_ancestor_routing` | optional switch: reviews go to the next company up; leave out for the default |
 | `evidence_assistant` | optional block for the evidence assistant (`infra/scripts/evidence_assistant_settings.py`); leave out to keep it off |
+| `enabled_capabilities` | optional list of release capabilities to switch on (`infra/scripts/release_capabilities.py`); leave out for none. Enable one only once the release that knows it is live: `check` refuses a run whose release, or the one it would restore, has no marker for it |
 | `database_secret_version`, `backend_secret_version` | exact Key Vault versions |
 
 **Not in the record.** A run leaves these as they are and does not compare them: the

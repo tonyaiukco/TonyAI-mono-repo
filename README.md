@@ -208,6 +208,8 @@ does not use it. Limits and tuning keys are documented in `apps/api/.env.example
 
 The API setting `REVIEW_ANCESTOR_ROUTING` defaults to `false`. Set it to `true` only after all active readers honor stored destinations. It applies to new submissions. Existing attempts keep their assigned receiver. In QA and production it is on, through the setting `review_ancestor_routing` ([QA](infra/runbooks/11-qa-hosted.md), [production](infra/runbooks/17-production-deploy.md)).
 
+The API setting `ENABLED_CAPABILITIES` names the release capabilities an environment has switched on, separated by commas. Unset, all are off. An unknown or repeated name stops the API from starting. The only name today is `natural_gas_v31`, Türkiye natural gas under specification v3.1. Hosted environments set it through the release field `enabled_capabilities`.
+
 ### Testing
 
 | Layer | Command |

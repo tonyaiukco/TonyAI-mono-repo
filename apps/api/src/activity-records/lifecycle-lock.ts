@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@tonyai/db';
+import { triggerRaise } from '../common/trigger-raise';
 import { PeriodLockedError, RecordChangedError } from './errors';
 
 /**
@@ -92,6 +93,44 @@ export function periodLockKey(p: PeriodKey): number {
 }
 
 type RawClient = Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>;
+
+/**
+ * For an operator command's transaction, as its first statement: every lock it
+ * asks for later, advisory, row, table or a trigger's, is given up after `ms`
+ * (55P03). Prisma's own timeout cannot do this: it is only looked at between
+ * statements, so a statement waiting for a lock outlives it by as long as the
+ * other writer holds on.
+ */
+export async function boundLockWaits(tx: RawClient, ms: number): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${String(ms)}, true)`;
+}
+
+/**
+ * Whether the database itself gave the transaction up: a lock not granted in
+ * time, a deadlock or a write conflict (P2034). It is rolled back for certain,
+ * unlike one Prisma ran out of time for (P2028).
+ */
+export function lockGivenUp(error: unknown): boolean {
+  return triggerRaise(error, ['40P01', '55P03']) !== null ||
+    (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034');
+}
+
+const NO_ANSWER_CODES: ReadonlySet<unknown> = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2028', 'P2037']);
+
+/** A FATAL ends or refuses a session; met by the driver's own BEGIN or COMMIT, or as it reconnects, it comes without its code. */
+const SESSION_ENDED = /Error in connector: Error querying the database: FATAL: /;
+
+/**
+ * Whether the database did not answer: out of time, a connection that was lost,
+ * ended by the server or never had. Of a transaction this says nothing about its
+ * COMMIT, which may stand. Every other error is an answer, or a defect.
+ */
+export function unanswered(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientInitializationError) return NO_ANSWER_CODES.has(error.errorCode);
+  return (error instanceof Prisma.PrismaClientKnownRequestError && NO_ANSWER_CODES.has(error.code)) ||
+    (error instanceof Prisma.PrismaClientUnknownRequestError && SESSION_ENDED.test(error.message)) ||
+    triggerRaise(error, ['08000', '08003', '08006', '57P01', '57P02', '57P03']) !== null;
+}
 
 /** Step 2 for a record or evidence writer: share the periods it touches. */
 export async function lockPeriodsShared(tx: RawClient, periods: readonly PeriodKey[]): Promise<void> {

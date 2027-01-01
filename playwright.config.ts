@@ -78,6 +78,9 @@ const PLACEHOLDER_POLICY = {
   // As QA and production run: a record of a company with no reviewer goes to
   // the nearest company above it that has one.
   REVIEW_ANCESTOR_ROUTING: 'true',
+  // The suite runs the rule every environment moves to; unit and integration
+  // tests hold the former one while it can still be in force.
+  ENABLED_CAPABILITIES: 'natural_gas_v31',
 };
 function runtimeApi(): { command: string; env?: Record<string, string> } {
   const owner = process.env.DIRECT_URL || process.env.DATABASE_URL;

@@ -149,6 +149,7 @@ describe('actorLabel in Turkish', () => {
 describe('auditActionLabel — the actions the page words itself', () => {
   const labels = {
     reprice: 'Figure recalculated',
+    recalculate: 'Approved figure corrected',
     reject: 'Returned',
     self_approve: 'Self-approved',
     role_model_change: 'Role model changed',
@@ -157,6 +158,7 @@ describe('auditActionLabel — the actions the page words itself', () => {
   it('words a reject as a return (WP5) and a reprice by its label', () => {
     expect(auditActionLabel('reject', labels)).toBe('Returned');
     expect(auditActionLabel('reprice', labels)).toBe('Figure recalculated');
+    expect(auditActionLabel('recalculate', labels)).toBe('Approved figure corrected');
   });
   it('words a self-approval and the role-model carry-over by their labels (inc26-roles-approval-chain)', () => {
     expect(auditActionLabel('self_approve', labels, 'self approve')).toBe('Self-approved');

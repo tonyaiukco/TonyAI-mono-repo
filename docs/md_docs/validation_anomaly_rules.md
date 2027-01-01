@@ -89,7 +89,7 @@ revise any of them.
 | Category | Ceiling |
 |---|---|
 | Electricity | 1,000,000 kWh |
-| Natural Gas | 250,000 Sm³, or 2,500,000 kWh |
+| Natural Gas | 250,000 Sm³ or std m³, or 2,500,000 kWh |
 | Mobile Combustion | 100,000 L, or 100,000 kg |
 | Mobile Combustion, marine gas oil | 1,000 t (checked instead of the kg row) |
 | Fugitive Gas | 200,000 Sm³ |
@@ -101,7 +101,8 @@ revise any of them.
   equivalences only (owner, 2026-11-13): MWh, GJ and therms to kWh, UK and US
   gallons to litres, tonnes to kg. A **metered m³** of natural gas that carries
   its own volume correction factor (the TR rules) is held to the Sm³ ceiling as
-  m³ × factor, the figure the engine prices (owner, 2026-11-13); without a
+  m³ × factor, the corrected volume (owner, 2026-11-13); a billed gross
+  calorific value, which v3.1 then prices, does not move this check; without a
   factor it is held to the Sm³ number, as a guard.
 - **Refrigerants** are checked line by line; the record's totals are never
   compared. A line is above its ceiling when its capacity is over 500 kg or its
@@ -210,7 +211,7 @@ If a user changes the selected unit, the calculation preview refreshes and never
 
 ## 6. Checks at Approval
 
-Approval rechecks the same [evidence rule](data_entry_page.md#validation-rule) as submission. A proven true zero is exempt. Otherwise, a missing required file blocks approval (`approval_evidence_missing`). The API also recomputes the figure from the current library and refuses a mismatch (`calculation_stale`).
+Approval rechecks the same [evidence rule](data_entry_page.md#validation-rule) as submission. A proven true zero is exempt. Otherwise, a missing required file blocks approval (`approval_evidence_missing`). The API also recomputes the figure from the current library and refuses a mismatch (`calculation_stale`). Türkiye natural gas inputs that can be read in two ways under specification v3.1 are refused at both steps with `gas_input_confirmation_required` instead: saving again would not settle them, so the author checks the invoice and chooses the unit, and a reviewer returns the record. See [natural gas in Türkiye](calculation_logic.md).
 
 ---
 
