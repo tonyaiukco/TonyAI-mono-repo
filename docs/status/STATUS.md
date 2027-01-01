@@ -4,16 +4,16 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Release
 
-- Latest read-back releases ([releases](releases.md)): production `p4-1` on `app.tonyai.io` (#491; LP2-04 accepted), released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)); hosted QA serves `main` at #499 as `ci232-1` (routing switch on).
+- Latest read-back releases ([releases](releases.md)): production `p4-1` on `app.tonyai.io` (#491; LP2-04 accepted), released by hand ([runbook 17](../../infra/runbooks/17-production-deploy.md)); hosted QA serves `main` at #503 as `ci236-1` (routing switch on).
 - Production's app settings change through a reviewed file and an approved run ([D-20261225-04](../decisions/log/2026-12.md#d-20261225-04)). One copy of the web app now stays running.
 - Factor library on QA: the TR erratum (IPCC ordinal 4) and the fire-suppression erratum (IPCC ordinal 5) are live and sealed beside ETKB ordinal 1 and IPCC ordinal 2 (MGO); IPCC ordinals 1 and 3 are withdrawn. Loaded on `ci110-1` (#374).
 - Twelve records in review are `calculation_stale` after the errata: refused at approval until saved again; waits for the new specification.
 
 ## In flight
 
-- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved and revised ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01) to -09). Scope before G6: 01–09 and 15. 10–12 and 14 wait for documents, 13 for provider and privacy decisions.
-- LP4-10 change 01 (company selection, #499) is merged and live on QA, with no migration; its [follow-ups](../plan/open-questions/2026-12-30-company-selection.md) are filed.
-- LP4-10 change 02 (natural gas v3.1) is built and in review ([follow-ups](../plan/open-questions/2026-12-31-natural-gas-v31.md)). Its rule stays off until the owner enables it, and QA keeps specification v2.1 (#374) until then.
+- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved and revised ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01) to -10). Scope before G6: 01–09 and 15. 10–12 and 14 wait for documents, 13 for provider and privacy decisions.
+- LP4-10 change 01 (company selection, #499) is live on QA ([follow-ups](../plan/open-questions/2026-12-30-company-selection.md)).
+- LP4-10 change 02 (natural gas v3.1, #502) is live on QA with its rule off ([follow-ups](../plan/open-questions/2026-12-31-natural-gas-v31.md)). QA keeps specification v2.1 (#374) until the owner enables it.
 - **Open exception:** change 02's migration lets one operator command rewrite approved 2026 gas figures past TA001 ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01)). Change 03 removes it after the runs in QA and production ([D-20261231-06](../decisions/log/2026-12.md#d-20261231-06)).
 - QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.
@@ -24,6 +24,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Owed
 
+- **Owner:** change 02's first list on QA (runbook 18, step 1).
 - **Owner/QA:** try company selection on QA (change 01): a super admin opens a company below the assigned one.
 - **Product manager and reviewer:** the open answers and documents in the plan's [register](../plan/product-package-plan.md#pending-decision-register).
 - **Owner:** QA's real-file round (T1–T11) is finished, but whether it passed is not recorded; the two removals of [D-20261202-02](../decisions/log/2026-12.md#d-20261202-02) wait for that word.
