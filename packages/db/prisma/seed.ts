@@ -747,13 +747,24 @@ async function main() {
   });
 
   console.log('Seeding operational locations...');
+  // The invoice grid only includes sites that existed in the reporting year.
+  // The demo sites already have activity in January, even on a later install.
+  const activityStart = new Date(Date.UTC(ACTIVITY_YEAR, 0, 1));
   for (const l of LOCATIONS) {
     await prisma.location.upsert({
       where: { id: l.id },
       update: { geographyCode: l.geographyCode },
-      create: l,
+      create: { ...l, createdAt: activityStart },
     });
   }
+  // Repair older seeds without moving any site's earlier creation date forward.
+  await prisma.location.updateMany({
+    where: {
+      id: { in: LOCATIONS.map((l) => l.id) },
+      createdAt: { gte: new Date(Date.UTC(ACTIVITY_YEAR + 1, 0, 1)) },
+    },
+    data: { createdAt: activityStart },
+  });
 
   // AFTER the locations exist, never before. `location` granularity is only
   // legal for a subsidiary that owns at least one location — the API refuses

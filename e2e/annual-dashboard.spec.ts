@@ -28,7 +28,7 @@ import {
   setTestCategory,
 } from './helpers';
 import { checkDeletionOnly, checkLocationCopy } from './location-copy';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 
 import {
   treeActionsFor,
@@ -274,15 +274,13 @@ test('live W01 include and exclude Water through the declaration editor', async 
   const { headers, id, name, guard } = await disposableDashboardCompany(request, 'TR');
   try {
     await guard();
-    await setTestCategory(request, headers, id, 2026, 'Electricity');
+    await setTestCategory(request, headers, id, E2E_YEAR, 'Electricity');
     await login(page, ADMIN_EMAIL);
-    await page.goto('/inventory-boundary?year=2026');
+    await page.goto(`/inventory-boundary?year=${E2E_YEAR}`);
     const water = page.getByRole('combobox', { name: name + ' · Water' });
     await expect(water).toHaveValue('');
-    const initial = await request.get(
-      API_BASE + '/emissions/context/dashboard-completeness?year=2026&category=Water&subsidiaryId=' + id,
-      { headers },
-    );
+    const waterSummary = `${API_BASE}/emissions/context/dashboard-completeness?year=${E2E_YEAR}&category=Water&subsidiaryId=${id}`;
+    const initial = await request.get(waterSummary, { headers });
     expect((await initial.json()).data.totals.expectedYear).toBe(0);
     const checkbox = page.getByRole('row').filter({ hasText: name }).getByRole('checkbox').first();
     await checkbox.click();
@@ -295,7 +293,7 @@ test('live W01 include and exclude Water through the declaration editor', async 
         headers,
         data: {
           subsidiaryId: id,
-          reportingYear: 2026,
+          reportingYear: E2E_YEAR,
           reportingPeriod: 'monthly',
           periodValue,
           category: 'Water',
@@ -333,10 +331,7 @@ test('live W01 include and exclude Water through the declaration editor', async 
         }
       }
       await expect(water).toHaveValue(String(selected));
-      const response = await request.get(
-        API_BASE + '/emissions/context/dashboard-completeness?year=2026&category=Water&subsidiaryId=' + id,
-        { headers },
-      );
+      const response = await request.get(waterSummary, { headers });
       expect((await response.json()).data.totals.expectedYear).toBe(selected ? 12 : 0);
     }
     for (const n of [1, 2]) {
@@ -348,14 +343,15 @@ test('live W01 include and exclude Water through the declaration editor', async 
       expect(site.status()).toBe(201);
     }
     await page.goto('/subsidiaries/' + id);
+    // The company card opens on the browser's current year, independently of the editor.
+    const card = page.getByTestId('company-boundary-card');
+    await card.getByRole('combobox', { name: /Inventory boundary/ }).click();
+    await page.getByRole('option', { name: String(E2E_YEAR), exact: true }).click();
     await expect(water).toHaveValue('false');
     await guard();
     await water.selectOption('true');
     await expect(water).toHaveValue('true');
-    const result = await request.get(
-      API_BASE + '/emissions/context/dashboard-completeness?year=2026&category=Water&subsidiaryId=' + id,
-      { headers },
-    );
+    const result = await request.get(waterSummary, { headers });
     expect((await result.json()).data.totals.expectedYear).toBe(24);
   } finally {
     await cleanupE2ESubsidiaries(request, id);
@@ -1173,6 +1169,17 @@ test('live annual results keep the chosen year on refresh and reject invalid sel
   await expect(card).toContainText('2024');
 });
 
+// The shared account must be back in English for the next test. A long UI
+// flow can leave a stale connection. Only retry this idempotent reset on ECONNRESET.
+async function restoreEnglish(request: APIRequestContext, headers: Record<string, string>) {
+  const response = await request.patch(API_BASE + '/me/preferences', {
+    headers,
+    data: { language: 'en' },
+    maxRetries: 1,
+  });
+  expect(response.status()).toBe(200);
+}
+
 test.describe('Location actions on touch screens', () => {
   test.use({ hasTouch: true });
   test('live §2 restricts the lifecycle menu to Companies and labels closed sites in both languages', async ({
@@ -1280,7 +1287,7 @@ test.describe('Location actions on touch screens', () => {
       }
     } finally {
       try {
-        await request.patch(API_BASE + '/me/preferences', { headers, data: { language: 'en' } });
+        await restoreEnglish(request, headers);
       } finally {
         await cleanupE2ESubsidiaries(request, id);
       }
@@ -1371,7 +1378,7 @@ test('live §2 location wording follows a saved site draft across screens in bot
     }
   } finally {
     try {
-      await request.patch(API_BASE + '/me/preferences', { headers, data: { language: 'en' } });
+      await restoreEnglish(request, headers);
     } finally {
       await cleanupE2ESubsidiaries(request, id);
     }
@@ -1517,6 +1524,6 @@ test('render only annual cell contrast in both catalogues', async ({ page, reque
       await page.evaluate(() => (document.documentElement.style.zoom = '1'));
     }
   } finally {
-    await request.patch(API_BASE + '/me/preferences', { headers, data: { language: 'en' } });
+    await restoreEnglish(request, headers);
   }
 });
