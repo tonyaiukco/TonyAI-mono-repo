@@ -249,6 +249,21 @@ describe('LP4-02 (D3) — a record\'s parameters', () => {
     ['a basis as an object', () => gas({ cvBasis: { value: 'net' } })],
     ['a basis as a list', () => gas({ cvBasis: ['net'] })],
     ['a basis on another category', () => refrigerant({ equipment: [line()], cvBasis: 'net' })],
+    // Natural gas v3.1: the meter's indexes and the reading dates.
+    ['a negative meter index', () => gas({ meterIndexFirst: -1 })],
+    ['a meter index as text', () => gas({ meterIndexLast: '2000' })],
+    ['a meter index as a list', () => gas({ meterIndexLast: [2000] })],
+    ['a reading date that is no calendar day', () => gas({ readingDateFirst: '2026-02-30' })],
+    ['the 29th of February of a common year', () => gas({ readingDateLast: '2025-02-29' })],
+    ['a month that does not exist', () => gas({ readingDateFirst: '2026-13-01' })],
+    ['a reading date in another form', () => gas({ readingDateFirst: '31.01.2026' })],
+    ['a reading date with a time', () => gas({ readingDateFirst: '2026-01-31T00:00:00Z' })],
+    ['a reading date with a line after it', () => gas({ readingDateFirst: '2026-01-31\n' })],
+    ['a reading date outside 1900 to 2099', () => gas({ readingDateFirst: '0999-01-01' })],
+    ['a reading date as a number', () => gas({ readingDateLast: 20260131 })],
+    ['reading dates in the wrong order', () => gas({ readingDateFirst: '2026-02-28', readingDateLast: '2026-01-31' })],
+    ['a gas key the block does not define', () => gas({ meterIndexMiddle: 1 })],
+    ['a meter index on another category', () => electricity({ meterIndexFirst: 1 })],
     // self-gen-model: the Electricity branch holds only what the engine accepts.
     ['topology B, which waits for LP7-09', () => electricity(block({ generationTopology: 'B' }))],
     ['topology C, which waits for LP7-09', () => electricity(block({ generationTopology: 'C' }))],
@@ -343,6 +358,18 @@ describe('LP4-02 (D3) — a record\'s parameters', () => {
       });
     });
     expect(accepted).toBe(16);
+  });
+
+  it.each([
+    ['both indexes and both dates', { volumeCorrectionFactor: 1.2, meterIndexFirst: 1000, meterIndexLast: 2000, readingDateFirst: '2026-01-31', readingDateLast: '2026-02-28' }],
+    ['a last index below the first: a replaced meter', { meterIndexFirst: 99990, meterIndexLast: 12 }],
+    ['an index of 0, alone', { meterIndexFirst: 0 }],
+    ['one date alone', { readingDateLast: '2024-02-29' }],
+    ['the same day twice', { readingDateFirst: '2026-01-31', readingDateLast: '2026-01-31' }],
+    ['explicit nulls', { meterIndexFirst: null, meterIndexLast: null, readingDateFirst: null, readingDateLast: null }],
+  ])('accepts %s (natural gas v3.1)', async (_what, parameters) => {
+    const stored = await withRollback(owner, async (tx) => (await tx.activityRecord.create({ data: gas(parameters, 'August') })).parameters);
+    expect(stored).toEqual(parameters);
   });
 
   it('freezes them with the other inputs once a record is committed (TA001), the owner included', async () => {

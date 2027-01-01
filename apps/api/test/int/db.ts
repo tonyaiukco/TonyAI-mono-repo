@@ -1,3 +1,4 @@
+import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { ActivityRecordStatus, Prisma, UserRole } from '@tonyai/db';
 import { CATEGORIES, CATEGORY_SCOPE_MAP, type Category } from '@tonyai/shared-types';
@@ -40,6 +41,62 @@ export const INT_FACTOR_POLICY: FactorPolicy = Object.freeze({ allowPlaceholders
  */
 export function connect(connections = 1): PrismaService {
   return clientFor(process.env.INT_RUNTIME_DATABASE_URL, connections);
+}
+
+/** The name its session has on the server. */
+export const SLOWED_LINE = 'int-slowed-line';
+
+/**
+ * The runtime's connection through a relay whose database answers can be slowed:
+ * what another session commits between two messages of one statement.
+ */
+export async function connectSlowed(): Promise<{ client: PrismaService; slow: (ms: number) => void; cut: () => void; atNext: (work: () => Promise<unknown>) => void; close: () => Promise<void> }> {
+  const url = new URL(process.env.INT_RUNTIME_DATABASE_URL!);
+  const [host, port] = [url.hostname, Number(url.port || 5432)];
+  let delay = 0;
+  let first: (() => Promise<unknown>) | null = null;
+  const open = new Set<Socket>();
+  const relay = createServer((near) => {
+    const far = connectSocket(port, host);
+    open.add(near.on('close', () => open.delete(near)));
+    let asked = Promise.resolve();
+    near.on('data', (chunk) => {
+      asked = asked.then(async () => {
+        const work = first;
+        first = null;
+        await work?.();
+        far.write(chunk);
+      });
+    });
+    // Chained, so a slowed answer never overtakes the one before it.
+    let sent = Promise.resolve();
+    far.on('data', (chunk) => {
+      const wait = delay;
+      sent = sent.then(async () => {
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        near.write(chunk);
+      });
+    });
+    for (const [one, other] of [[near, far], [far, near]]) one.on('error', () => other.destroy()).on('close', () => other.destroy());
+  });
+  await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+  url.hostname = '127.0.0.1';
+  url.searchParams.set('application_name', SLOWED_LINE);
+  url.port = String((relay.address() as AddressInfo).port);
+  const client = clientFor(url.href, 1);
+  return {
+    client,
+    slow: (ms) => (delay = ms),
+    // The line drops, as it stands: what was sent has arrived, what is due never comes.
+    cut: () => open.forEach((near) => near.destroy()),
+    // Runs once the client has sent its next message, and before the server has it.
+    atNext: (work) => (first = work),
+    close: async () => {
+      delay = 0;
+      await client.$disconnect();
+      relay.close();
+    },
+  };
 }
 
 /**

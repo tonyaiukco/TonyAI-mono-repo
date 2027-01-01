@@ -4,6 +4,7 @@ import enDataEntry from '../apps/web/messages/en/dataEntry.json';
 import enPeriods from '../apps/web/messages/en/periods.json';
 import enReview from '../apps/web/messages/en/review.json';
 import enUnits from '../apps/web/messages/en/units.json';
+import { GROSS_KWH_PER_SM3, KWH_PER_KCAL } from '@tonyai/shared-types';
 import {
   ADMIN_EMAIL,
   API_BASE,
@@ -44,9 +45,11 @@ import {
  * so a bill nobody clicked on is saved as gross; net comes only from the
  * record or from the author's click.
  *
+ * Under specification v3.1 (`natural_gas_v31`, on in this suite) a gross figure is
+ * divided by 10.64 kWh/Sm³ and priced at the release's reference NCV.
  * Priced by the TR inputs fixture (`seedTrInputsFixture`: reference NCV 9,000,
  * GCV 10,000, gas factor 0.2), never the TR package: 1,000 kWh gross is
- * 1,000 × 0.9 × 0.2 = 180 kg here. The package's 182.17 kg is asserted against
+ * 1,000 / 10.64 × 9,000 × 4.184 / 3,600 × 0.2 = 196.617 kg here. The package's figure is asserted against
  * the real release in `tr-factor-package.int.spec.ts`.
  *
  * Lane: `SUB.logistics` (TR), Natural Gas, quarterly Q1 of `E2E_TR_INPUTS_YEAR`,
@@ -100,7 +103,10 @@ const lane = (token: string) => bearerFor(token, SUB.logistics);
 /** `entry@` signs in to the lane under its central reporter membership. */
 const LANE_LOGIN = { membership: CENTRAL_REPORTER_MEMBERSHIP, destination: '/data-entry' } as const;
 const LOGISTICS = 'TonyAI Logistics';
-const EXPECTED_KG = 1000 * (E2E_TR_INPUTS.referenceNcv / E2E_TR_INPUTS.referenceGcv) * E2E_TR_INPUTS.gasFactor;
+/** Net per gross kWh: 0.98308 on the fixture's 9,000 kcal/Sm³. */
+const NET_PER_GROSS = (E2E_TR_INPUTS.referenceNcv * KWH_PER_KCAL) / GROSS_KWH_PER_SM3;
+const EXPECTED_KG = 1000 * NET_PER_GROSS * E2E_TR_INPUTS.gasFactor;
+const volumes = enDataEntry.inputs.gas.units;
 
 const csv = (cvBasis: string, periodValue = 'Q1', locationId = '', year = E2E_TR_INPUTS_YEAR) =>
   Buffer.from(
@@ -181,9 +187,9 @@ test('an imported gross kWh bill keeps its basis through an edit on Data Entry, 
   await expect(basis(page, 'net')).not.toBeChecked();
   await expect(page.getByTestId('gas-inputs')).toHaveCount(0);
   // The preview prices the bill on its stored basis, not as a missing one.
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
-  // It names the reduction to net (the fixture's 9,000 / 10,000), never "kWh to kWh".
-  await expect(page.getByTestId('gross-to-net-note')).toContainText('× 0.9');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
+  // It names the reduction to net (10.64, then the fixture's 9,000), never "kWh to kWh".
+  await expect(page.getByTestId('gross-to-net-note')).toContainText('× 0.983');
   await expect(page.getByText('Unit converted from kWh to kWh', { exact: false })).toHaveCount(0);
 
   // An unrelated edit: a note in Additional context.
@@ -297,7 +303,7 @@ test('switching an imported net kWh bill to Sm³ clears its figure and basis; ba
   // 1,000 kWh is not 1,000 Sm³: the figure and the basis go, never priced as a volume.
   const unit = page.getByRole('combobox', { name: enDataEntry.unit, exact: true });
   await unit.click();
-  await page.getByRole('option', { name: enUnits.label.standard_cubic_metres, exact: true }).click();
+  await page.getByRole('option', { name: volumes.standard_cubic_metres, exact: true }).click();
   await expect(page.getByText(enDataEntry.inputs.unitChangeReset)).toBeVisible();
   await expect(value).toHaveValue('');
   await expect(page.getByTestId('preview-tco2e')).toHaveCount(0);
@@ -317,7 +323,7 @@ test('switching an imported net kWh bill to Sm³ clears its figure and basis; ba
   // The same detour onto the other energy unit: the form holds no basis there, so it shows
   // gross, never the record's net carried to a unit it was not stored in.
   await unit.click();
-  await page.getByRole('option', { name: enUnits.label.standard_cubic_metres, exact: true }).click();
+  await page.getByRole('option', { name: volumes.standard_cubic_metres, exact: true }).click();
   await unit.click();
   await page.getByRole('option', { name: 'MWh', exact: true }).click();
   await expect(unit).toHaveText('MWh');
@@ -373,11 +379,12 @@ test('a TR gas bill entered on the form in kWh comes with gross selected, shows 
   // A new TR gas record still starts on m³, though the form opened on kWh (Decision 1), and
   // offers a bill's units after the volumes.
   const unit = page.getByRole('combobox', { name: enDataEntry.unit, exact: true });
-  await expect(unit).toHaveText(enUnits.label.cubic_metres);
+  await expect(unit).toHaveText(volumes.cubic_metres);
   await unit.click();
   await expect(page.getByRole('option')).toHaveText([
-    enUnits.label.cubic_metres,
-    enUnits.label.standard_cubic_metres,
+    volumes.cubic_metres,
+    volumes.corrected_cubic_metres,
+    volumes.standard_cubic_metres,
     enUnits.label.kWh,
     enUnits.label.MWh,
   ]);
@@ -397,7 +404,7 @@ test('a TR gas bill entered on the form in kWh comes with gross selected, shows 
 
   // A detour through a volume unit and back lands on gross again, never net.
   await unit.click();
-  await page.getByRole('option', { name: enUnits.label.standard_cubic_metres, exact: true }).click();
+  await page.getByRole('option', { name: volumes.standard_cubic_metres, exact: true }).click();
   await expect(page.getByTestId('gas-energy-basis')).toHaveCount(0);
   await unit.click();
   await page.getByRole('option', { name: enUnits.label.kWh, exact: true }).click();
@@ -411,13 +418,13 @@ test('a TR gas bill entered on the form in kWh comes with gross selected, shows 
   });
   const value = page.getByPlaceholder(enDataEntry.activityValuePlaceholder);
   await value.fill('1000');
-  // No volume field; the net figure and the release's ratio are shown before save
-  // (fixture 9,000 / 10,000), with nothing clicked.
+  // No volume field; the net figure and the way to it are shown before save
+  // (10.64, then the fixture's 9,000), with nothing clicked.
   await expect(page.getByTestId('gas-inputs')).toHaveCount(0);
   const derived = page.getByTestId('gas-energy-derived-net');
-  await expect(derived).toContainText('900 kWh');
-  await expect(derived).toContainText('× 0.9 (9,000 / 10,000');
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
+  await expect(derived).toContainText('983.08 kWh');
+  await expect(derived).toContainText('÷ 10.64 kWh/Sm³, then at 9,000 kcal/Sm³');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
   expect(previews.length).toBeGreaterThan(0);
   expect(previews.every((body) => body.includes('"cvBasis":"gross"'))).toBe(true);
   await expect(page.getByRole('button', { name: enDataEntry.saveDraft, exact: true })).toBeEnabled();
@@ -436,7 +443,7 @@ test('the basis is corrected, not the bill: net is priced as net, gross as gross
   const value = page.getByPlaceholder(enDataEntry.activityValuePlaceholder);
   await value.fill('1000');
   const derived = page.getByTestId('gas-energy-derived-net');
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
   await basis(page, 'net').click();
   await expect(value).toHaveValue('1000');
   await expect(derived).toHaveCount(0);
@@ -444,7 +451,7 @@ test('the basis is corrected, not the bill: net is priced as net, gross as gross
   await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2');
   await basis(page, 'gross').click();
   await expect(value).toHaveValue('1000');
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
   const saved = await saveDraft(page, request);
   expect(saved).toMatchObject({ activityUnit: 'kWh', activityValue: 1000, parameters: { cvBasis: 'gross' } });
 });
@@ -458,9 +465,9 @@ test('a gross MWh bill comes selected in its own unit\'s words, shows its net fi
   ]);
   // Nothing clicked: gross is the bill's own figure.
   await expect(basis(page, 'gross', 'MWh')).toBeChecked();
-  await expect(page.getByTestId('gas-energy-derived-net')).toContainText('0.9 MWh');
-  // 1 MWh gross × 0.9 × 0.2 = 180 kg.
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
+  await expect(page.getByTestId('gas-energy-derived-net')).toContainText('0.9831 MWh');
+  // 1 MWh gross / 10.64 at 9,000 kcal/Sm³ × 0.2 = 196.617 kg.
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
   const saved = await saveDraft(page, request);
   expect(saved).toMatchObject({ activityUnit: 'MWh', activityValue: 1, parameters: { cvBasis: 'gross' } });
   expect(saved.calculation.kgCo2e).toBeCloseTo(EXPECTED_KG, 9);
@@ -505,7 +512,7 @@ test('an imported net bill\'s basis is corrected to gross on Data Entry, the fig
   await expect(page.getByTestId('preview-tco2e')).toHaveText('0.2');
   await basis(page, 'gross').click();
   await expect(page.getByPlaceholder(enDataEntry.activityValuePlaceholder)).toHaveValue('1000');
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.18');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1966');
   await page.getByRole('button', { name: enDataEntry.saveDraft, exact: true }).click();
   await expect(page.getByText('Changes saved to the record.')).toBeVisible();
   const saved = await (await request.get(`${API_BASE}/activity-records/${id}`, { headers: lane(token) })).json();

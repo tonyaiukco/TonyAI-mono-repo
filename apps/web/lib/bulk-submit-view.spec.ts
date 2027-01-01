@@ -570,5 +570,7 @@ it.each([['en', en], ['tr', tr]] as const)('%s localises every submit issue and 
   for (const code of BULK_SUBMIT_ISSUE_CODES) expect(submitIssueLabel(code, t)).toBe(messages.bulkIssues[code]);
   expect(submitIssueMessage({ recordId: 'draft', code: 'calculation_stale', message: 'server English' }, t))
     .toBe(messages.codes.calculation_stale);
+  expect(submitIssueMessage({ recordId: 'draft', code: 'gas_input_confirmation_required', message: 'server English' }, t))
+    .toBe(messages.codes.gas_input_confirmation_required);
   expect(submitIssueMessage({ recordId: 'draft', code: 'not_processed_deadline', message: 'server English' }, t)).toBeNull();
 });

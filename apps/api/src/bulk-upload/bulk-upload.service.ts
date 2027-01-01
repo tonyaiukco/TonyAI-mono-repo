@@ -439,7 +439,7 @@ export class BulkUploadService {
       truncated:
         subsidiaries.length === TEMPLATE_ENTITY_LIMIT ||
         locations.length === TEMPLATE_ENTITY_LIMIT,
-    });
+    }, this.records.gasRule);
   }
 
   // -- one row ---------------------------------------------------------------

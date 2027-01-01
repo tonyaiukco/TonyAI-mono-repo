@@ -76,6 +76,33 @@ export class CaptureSnapshot {
     return CaptureSnapshot.open(tx);
   }
 
+  /**
+   * A snapshot that knows its own time (`openedAt`), for what is retained with
+   * one. The driver sends a query's text a round trip before it runs it, and
+   * PostgreSQL takes the snapshot of a REPEATABLE READ transaction with the
+   * text: a time read by the first SELECT, or by a later one, can follow a
+   * commit the snapshot does not hold. A DO statement takes it as it runs, just
+   * after its own time, so this one comes first and keeps that time.
+   */
+  static async openStamped(tx: Prisma.TransactionClient): Promise<CaptureSnapshot> {
+    if ('$transaction' in tx) {
+      throw new CaptureSnapshotError('A capture reads in a caller snapshot only inside an interactive transaction.');
+    }
+    await tx.$executeRaw`DO $stamp$ BEGIN
+      PERFORM pg_catalog.set_config('tonyai.capture_opened_at',
+        pg_catalog.to_char(pg_catalog.statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), true);
+    END $stamp$`;
+    return CaptureSnapshot.open(tx);
+  }
+
+  /** The time of a stamped snapshot, ISO, UTC, to the millisecond. */
+  static async openedAt(snapshot: CaptureSnapshot): Promise<string> {
+    const [clock] = await CaptureSnapshot.txOf(snapshot).$queryRaw<Array<{ at: string | null }>>`
+      SELECT pg_catalog.current_setting('tonyai.capture_opened_at', true) AS at`;
+    if (!clock?.at) throw new CaptureSnapshotError('Only a snapshot opened by CaptureSnapshot.openStamped knows its time.');
+    return clock.at;
+  }
+
   static async open(tx: Prisma.TransactionClient): Promise<CaptureSnapshot> {
     // The root client has `$transaction`; an interactive transaction's does
     // not. A root client's statements are each a transaction of their own.

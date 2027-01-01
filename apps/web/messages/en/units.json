@@ -3,6 +3,7 @@
     "kWh": "kWh",
     "MWh": "MWh",
     "cubic_metres": "Cubic metres — m³",
+    "corrected_cubic_metres": "Corrected volume — std m³ (natural gas)",
     "standard_cubic_metres": "Standard cubic metres — Sm³ (natural gas)",
     "therms": "Therms (natural gas)",
     "gj": "GJ (natural gas)",

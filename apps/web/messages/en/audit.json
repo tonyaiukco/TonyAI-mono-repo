@@ -11,6 +11,7 @@
   "allActions": "All actions",
   "actions": {
     "reprice": "Figure recalculated",
+    "recalculate": "Approved figure corrected",
     "reject": "Returned",
     "self_approve": "Self-approved",
     "role_model_change": "Role model changed",

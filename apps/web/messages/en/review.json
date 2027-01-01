@@ -36,6 +36,19 @@
       "net": "Net",
       "gross": "Gross"
     },
+    "gas": {
+      "indexFirst": "First index",
+      "indexLast": "Last index",
+      "volumeCorrectionFactor": "Volume correction factor",
+      "billedGcv": "Gross calorific value",
+      "ncv": "Net calorific value entered",
+      "readingDateFirst": "First reading date",
+      "readingDateLast": "Last reading date",
+      "source": {
+        "invoice": "{value}, from the invoice",
+        "default": "{value}, default"
+      }
+    },
     "invoiceNo": "Invoice number",
     "supplier": "Supplier",
     "selfGeneration": {

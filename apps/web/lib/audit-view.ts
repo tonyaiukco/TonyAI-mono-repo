@@ -53,6 +53,8 @@ export function actorLabel(
 /** The actions the audit page words itself; every other one keeps the caller's display. */
 export interface AuditActionLabels {
   reprice: string;
+  /** An approved figure corrected by the operator command (no actor). */
+  recalculate: string;
   /** The stored action stays `reject`; screens call it a return (WP5). */
   reject: string;
   /** A masterkey's approval of their own record (inc26-roles-approval-chain):
@@ -64,7 +66,7 @@ export interface AuditActionLabels {
   read: string;
 }
 
-const WORDED_ACTIONS = ['reprice', 'reject', 'self_approve', 'role_model_change', 'read'] as const;
+const WORDED_ACTIONS = ['reprice', 'recalculate', 'reject', 'self_approve', 'role_model_change', 'read'] as const;
 
 /** Use the localized label of an action the page words, and keep the caller's display of other actions. */
 export function auditActionLabel(action: string, labels: AuditActionLabels, fallbackLabel = action): string {

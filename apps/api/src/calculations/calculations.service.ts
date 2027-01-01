@@ -21,7 +21,11 @@ import {
   normalizeRecordParameters,
   recordActivityTypesFor,
   recordParameterShape,
-  TR_NATURAL_GAS_UNITS,
+  gasConfirmationShape,
+  GROSS_KWH_PER_SM3,
+  METER_INDEX_INPUTS,
+  READING_DATE_INPUTS,
+  trNaturalGasUnits,
   usesTrCalculationRules,
   yearPolicyOf,
   type NetworkGasDefaultDTO,
@@ -41,7 +45,9 @@ import type {
   FactorCoverageEntry,
   FactorGasCoverage,
   LiveFactorStatus,
+  GasConfirmationShape,
   NaturalGasRecordParameters,
+  NaturalGasRule,
   RefrigerantRecordParameters,
   ReleaseParametersDTO,
   SealedFactorReleaseDTO,
@@ -70,12 +76,15 @@ import {
   carriesGasComposition,
   leakageComposition,
   type CompanyGasComposition,
+  grossEnergyChainV31,
   naturalGasChain,
   naturalGasEnergyChain,
   snapshotParameterRow,
   type NaturalGasChain,
+  volumeChainV31,
 } from './tr-rules';
 import { assertSelfGeneration, selfGenerationInputs } from './self-generation';
+import { ENABLED_CAPABILITIES, NO_CAPABILITIES, type EnabledCapabilities } from '../common/release-capabilities';
 import { FACTOR_POLICY, type FactorPolicy } from './factor-policy';
 import {
   blockedUnitReason,
@@ -111,12 +120,30 @@ function conversionSnapshot(conversion: ConversionRow): UnitConversionSnapshot {
 /** The natural gas inputs of a volume reading, refused on an energy bill (ng-kwh-engine). */
 const VOLUME_GAS_INPUTS = ['ncvKcalPerSm3', 'billedGcvKcalPerSm3', 'volumeCorrectionFactor'] as const;
 
+/** Why each ambiguous shape needs its invoice (specification v3.1); the catalogues word the same. */
+const GAS_CONFIRMATION_SENTENCE: Readonly<Record<GasConfirmationShape, string>> = {
+  sm3_billed_gcv:
+    'A quantity in Sm³ (9,155 kcal) takes no billed gross calorific value. Check the invoice: enter the gas as m³ or std m³ with its billed value, or leave the value out if the quantity is already Sm³ (9,155 kcal).',
+  sm3_ncv:
+    'A quantity in Sm³ (9,155 kcal) is priced at a net calorific value of 8,250 only. Check the invoice and enter the gas as m³ or std m³ with its billed gross calorific value.',
+  m3_ncv:
+    'A reading in m³ takes the billed gross calorific value, not a net one. Check the invoice and enter the gross value in kcal/Sm³, or leave it blank.',
+};
+
 @Injectable()
 export class CalculationsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(FACTOR_POLICY) private readonly policy: FactorPolicy,
+    // Never @Optional: a module that does not provide it must fail to start, not
+    // price under the old rule. The default serves a caller that builds it by hand.
+    @Inject(ENABLED_CAPABILITIES) private readonly capabilities: EnabledCapabilities = NO_CAPABILITIES,
   ) {}
+
+  /** The same engine, policy and rule over another client: an operator command's bounded reads. */
+  readingThrough(prisma: PrismaService): CalculationsService {
+    return new CalculationsService(prisma, this.policy, this.capabilities);
+  }
 
   private toFactorDTO(f: EmissionFactor): EmissionFactorDTO {
     return {
@@ -257,9 +284,15 @@ export class CalculationsService {
    * rules do not apply or no path resolves; the preview names that refusal.
    */
   async releaseParameters(query: ReleaseParametersQuery): Promise<ReleaseParametersDTO> {
-    const none: ReleaseParametersDTO = { release: null, parameters: [] };
-    if (!usesTrCalculationRules(query.geographyCode)) return none;
     const gas = query.category === 'Natural Gas';
+    // The form draws its units and fields from the rule, so it is answered even
+    // where no release resolves.
+    const entry =
+      gas && usesTrCalculationRules(query.geographyCode) && this.gasRule === 'v3.1'
+        ? { naturalGas: { rule: 'v3.1' as const, grossKwhPerSm3: GROSS_KWH_PER_SM3 } }
+        : {};
+    const none: ReleaseParametersDTO = { release: null, parameters: [], ...entry };
+    if (!usesTrCalculationRules(query.geographyCode)) return none;
     if (!gas && !isCapacityMethodCategory(query.category)) return none;
     const recordType = query.activityType ?? null;
     if (!isRecordActivityTypeAllowed(query.category, recordType)) return none;
@@ -267,7 +300,7 @@ export class CalculationsService {
     // directly, no conversion, its ratio from the FACTOR's release (ng-kwh-form).
     const energyBill = gas && (query.unit === 'kWh' || query.unit === 'MWh');
     // Therms and GJ are refused by the TR engine, so nothing would read a release.
-    if (gas && !energyBill && query.unit !== undefined && !TR_NATURAL_GAS_UNITS.some((u) => u === query.unit)) return none;
+    if (gas && !energyBill && query.unit !== undefined && !trNaturalGasUnits(this.gasRule).includes(query.unit)) return none;
     const path = await this.lookupFactorPath(
       {
         category: query.category,
@@ -299,6 +332,7 @@ export class CalculationsService {
           a.key.localeCompare(b.key) ||
           (a.equipmentType ?? '').localeCompare(b.equipmentType ?? '') ||
           Number(b.isDefault) - Number(a.isDefault)),
+      ...entry,
     };
   }
 
@@ -344,6 +378,11 @@ export class CalculationsService {
     }
   }
 
+  /** The Türkiye natural gas rule this environment prices with: the capability's, never a client's choice. */
+  get gasRule(): NaturalGasRule {
+    return this.capabilities.has('natural_gas_v31') ? 'v3.1' : 'v2.1';
+  }
+
   /**
    * Compute emissions for a single activity input.
    * kgCo2e = normalizedValue × factorValue ; tCo2e = kgCo2e / 1000.
@@ -369,6 +408,9 @@ export class CalculationsService {
        * reads nothing of another organisation. Without it none is read.
        */
       organisationId?: string | null;
+      /** The Türkiye natural gas rule to price with; the environment's own when
+       *  absent. Only the operator list names one, to compare the two. */
+      gasRule?: NaturalGasRule;
     } = {},
   ): Promise<ActivityCalculationSnapshot> {
     if (!Number.isFinite(input.value)) {
@@ -386,10 +428,16 @@ export class CalculationsService {
     // Category/unit agreement. Path resolution only refuses a unit whose
     // family no factor reaches; within the kWh family `therms` on Electricity
     // or `MWh` on Natural Gas would otherwise produce a plausible number.
+    const gasRule = options.gasRule ?? this.gasRule;
+    const categoryUnits = CATEGORY_UNITS[input.category as Category];
     const allowedUnits =
       options.enforceCategoryUnit === false
         ? undefined
-        : CATEGORY_UNITS[input.category as Category];
+        : // The corrected volume is Türkiye's alone, so the map that holds in
+          // every geography does not carry it.
+          categoryUnits && gasRule === 'v3.1' && input.category === 'Natural Gas' && usesTrCalculationRules(input.geographyCode)
+          ? [...categoryUnits, 'corrected_cubic_metres']
+          : categoryUnits;
     // Compare canonical to canonical: the shared list carries display tokens
     // (`kWh`, `MWh`) while the engine keys on resolved aliases (`kwh`, `mwh`),
     // so a raw `includes` rejected the very units it was meant to allow.
@@ -463,7 +511,7 @@ export class CalculationsService {
     const gasInputs = trRule === 'natural_gas' ? (parameters as NaturalGasRecordParameters | null) : null;
     const volumeCorrection = gasInputs?.volumeCorrectionFactor ?? null;
     // A TR gas bill in kWh or MWh states its basis (ng-kwh-engine); null for a volume reading.
-    const energyBasis = trRule === 'natural_gas' ? this.assertTrGasUnit(unit, gasInputs, coverage) : null;
+    const energyBasis = trRule === 'natural_gas' ? this.assertTrGasUnit(unit, gasInputs, coverage, gasRule) : null;
     if (trRule === 'refrigerant') this.assertRefrigerantInputs(input, parameters as RefrigerantRecordParameters | null);
     // An energy bill is priced against the net factor directly: no conversion
     // is looked up, read or priced (ng-kwh-engine; D2, D3).
@@ -565,10 +613,11 @@ export class CalculationsService {
         });
       }
       // The ratio is read from the FACTOR's release, never a conversion's.
-      const chain = naturalGasEnergyChain(
-        energyBasis,
-        energyBasis === 'gross' ? await readReleaseParameters(this.prisma, factor.release.id) : [],
-      );
+      const rows = energyBasis === 'gross' ? await readReleaseParameters(this.prisma, factor.release.id) : [];
+      const chain =
+        energyBasis === 'gross' && gasRule === 'v3.1'
+          ? grossEnergyChainV31(unit === 'MWh' ? input.value * 1000 : input.value, rows)
+          : naturalGasEnergyChain(energyBasis, rows);
       inputs = chain.inputs;
       parameterRows = chain.rowsUsed.map(snapshotParameterRow);
       priced = this.pricedNetEnergy(input.value, unit, input.category, chain);
@@ -586,21 +635,24 @@ export class CalculationsService {
           coverage,
         });
       }
-      const chain = naturalGasChain(
-        gasInputs,
-        conversion.multiplier,
-        await readReleaseParameters(this.prisma, conversion.release.id),
-      );
+      const rows = await readReleaseParameters(this.prisma, conversion.release.id);
+      // Under v3.1 a billed value scales the volume, and the row prices the Sm³ as
+      // it stands. A blank m³ and every Sm³ keep the chain, and the snapshot, they had.
+      const normalised =
+        gasRule === 'v3.1' && (unit === 'corrected_cubic_metres' || (unit === 'cubic_metres' && (gasInputs?.billedGcvKcalPerSm3 ?? null) !== null))
+          ? volumeChainV31({ value: input.value, unit, parameters: gasInputs }, conversion.multiplier, rows)
+          : null;
+      const chain = normalised ?? naturalGasChain(gasInputs, conversion.multiplier, rows);
       inputs = chain.inputs;
       parameterRows = chain.rowsUsed.map(snapshotParameterRow);
       const steps = normalize(
-        input.value * (volumeCorrection ?? 1),
+        normalised ? normalised.normalisedSm3 : input.value * (volumeCorrection ?? 1),
         'standard_cubic_metres',
         input.category,
-        { ...conversion, multiplier: chain.multiplier },
+        { ...conversion, multiplier: normalised ? conversion.multiplier : chain.multiplier },
       );
       // The whole multiplier from input to normalised unit (`conversionFactor`).
-      const wholeMultiplier = chain.multiplier * (volumeCorrection ?? 1);
+      const wholeMultiplier = normalised ? chain.multiplier : chain.multiplier * (volumeCorrection ?? 1);
       // Each input is in bounds, but a product of them can leave a double: as
       // Infinity it is stored as JSON null and the record reads as stale forever,
       // and as 0 it prices a positive reading at nothing.
@@ -750,15 +802,43 @@ export class CalculationsService {
    * or MWh answers its stated basis. Inputs that do not apply to the unit are
    * named before an input it lacks, so a record with both mistakes hears of the
    * wrong one first. Therms and GJ stay refused.
+   *
+   * Under specification v3.1 each unit takes only its own inputs: m³ its factor,
+   * billed value and meter indexes; std m³ the billed value; Sm³ (9,155) no value
+   * but an NCV of exactly 8,250. Three shapes the former rule accepted can be
+   * read in two ways, and only the invoice says which: they are refused with a
+   * code of their own, before anything else, for every caller. The former rule
+   * knows neither std m³ nor the indexes and dates.
    */
-  private assertTrGasUnit(unit: string, gasInputs: NaturalGasRecordParameters | null, coverage: CoverageKey): CvBasis | null {
+  private assertTrGasUnit(
+    unit: string,
+    gasInputs: NaturalGasRecordParameters | null,
+    coverage: CoverageKey,
+    rule: NaturalGasRule,
+  ): CvBasis | null {
+    const stated = (names: readonly (keyof NaturalGasRecordParameters)[]) => names.filter((name) => (gasInputs?.[name] ?? null) !== null);
+    if (rule === 'v3.1') {
+      const shape = gasConfirmationShape(unit, gasInputs);
+      if (shape !== null) {
+        throw new CalculationInputError('gas_input_confirmation_required', GAS_CONFIRMATION_SENTENCE[shape], { shape });
+      }
+    }
+    const foreign = stated(rule === 'v2.1' ? [...METER_INDEX_INPUTS, ...READING_DATE_INPUTS] : unit === 'cubic_metres' ? [] : METER_INDEX_INPUTS);
+    if (foreign.length > 0) {
+      throw new CalculationInputError(
+        'parameters_not_applicable',
+        rule === 'v2.1'
+          ? `This environment does not take ${foreign.join(' or ')} yet.`
+          : `Only a natural gas reading in m³ takes ${foreign.join(' or ')}.`,
+      );
+    }
     const rawBasis = gasInputs?.cvBasis ?? null;
     if (rawBasis !== null && !isCvBasis(rawBasis)) {
       throw new CalculationInputError('record_parameters_invalid', 'A calorific basis is net or gross.');
     }
     const volumeCorrection = gasInputs?.volumeCorrectionFactor ?? null;
     if (unit === 'kWh' || unit === 'MWh') {
-      const volumeInputs = VOLUME_GAS_INPUTS.filter((name) => (gasInputs?.[name] ?? null) !== null);
+      const volumeInputs = stated(VOLUME_GAS_INPUTS);
       if (volumeInputs.length > 0) {
         throw new CalculationInputError(
           'parameters_not_applicable',
@@ -774,11 +854,25 @@ export class CalculationsService {
       }
       return rawBasis;
     }
-    if (rawBasis !== null && (unit === 'standard_cubic_metres' || unit === 'cubic_metres')) {
+    const corrected = rule === 'v3.1' && unit === 'corrected_cubic_metres';
+    if (rawBasis !== null && (corrected || unit === 'standard_cubic_metres' || unit === 'cubic_metres')) {
       throw new CalculationInputError(
         'parameters_not_applicable',
         'A natural gas reading in Sm³ or m³ takes no calorific basis: its NCV, or its billed GCV, states it.',
       );
+    }
+    if (corrected) {
+      const others = stated(['volumeCorrectionFactor', 'ncvKcalPerSm3']);
+      if (others.length > 0) {
+        throw new CalculationInputError(
+          'parameters_not_applicable',
+          `A corrected volume in std m³ takes no ${others.join(' or ')}: it takes the billed gross calorific value alone.`,
+        );
+      }
+      return null;
+    }
+    if (unit === 'corrected_cubic_metres') {
+      throw new CalculationInputError('unit_not_for_category', 'This environment does not take natural gas in std m³ yet.');
     }
     if (unit === 'standard_cubic_metres') {
       if (volumeCorrection !== null) {
@@ -811,7 +905,9 @@ export class CalculationsService {
     const steps = normalize(value, unit, category, null);
     const bases = [
       ...(steps.conversionBasis ? [steps.conversionBasis] : []),
-      ...(chain.multiplier !== 1
+      ...(chain.basis !== undefined
+        ? [chain.basis]
+        : chain.multiplier !== 1
         ? [
             'gross to net calorific basis × reference_ncv / reference_gcv of the factor\'s release ' +
               `(${chain.rowsUsed.map((r) => r.value).join(' / ')})`,

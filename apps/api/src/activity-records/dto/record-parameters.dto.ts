@@ -4,6 +4,7 @@ import {
   IsOptional,
   Max,
   Min,
+  ValidateBy,
   ValidatorConstraint,
   ValidatorConstraintInterface,
   ValidationArguments,
@@ -21,6 +22,7 @@ import {
   GENERATION_TOPOLOGIES,
   LEAK_RATE_CHOICES,
   SELF_GENERATION_SOURCES,
+  isReadingDate,
   recordParameterShape,
   acceptedEquipmentTypes,
   allowsAlternativeLeakRate,
@@ -35,6 +37,17 @@ import {
 /** The bounds of the shape CHECK, so a figure it refuses is a 400, never a 500. */
 const CALORIFIC_MIN = 1e-300;
 const CALORIFIC_MAX = 1e300;
+
+/** A real date, `YYYY-MM-DD`: `2026-02-30` is refused here as the CHECK refuses it. */
+function IsReadingDate() {
+  return ValidateBy({
+    name: 'isReadingDate',
+    validator: {
+      validate: isReadingDate,
+      defaultMessage: (args) => `${args?.property} must be a calendar date, YYYY-MM-DD`,
+    },
+  });
+}
 
 /**
  * Natural Gas parameters (D3). A calorific value or a correction factor of
@@ -69,6 +82,27 @@ class NaturalGasParametersDto {
   @IsOptional()
   @IsIn(CV_BASES)
   cvBasis?: CvBasis | null;
+
+  /** A meter index may be zero, never negative. That they belong to m³ alone is the engine's rule, as `cvBasis`'s unit is. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(CALORIFIC_MAX)
+  meterIndexFirst?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(CALORIFIC_MAX)
+  meterIndexLast?: number | null;
+
+  @IsOptional()
+  @IsReadingDate()
+  readingDateFirst?: string | null;
+
+  @IsOptional()
+  @IsReadingDate()
+  readingDateLast?: string | null;
 }
 
 /**
@@ -235,6 +269,11 @@ export function recordParametersIssues(category: string, value: unknown): string
       const { dto, issues } = fieldIssues(NaturalGasParametersDto, value);
       if (dto.ncvKcalPerSm3 != null && dto.billedGcvKcalPerSm3 != null) {
         issues.push('ncvKcalPerSm3 and billedGcvKcalPerSm3 are mutually exclusive: provide at most one');
+      }
+      // Two well-formed dates compare as text. The indexes are not ordered: a
+      // last one below the first is a replaced meter.
+      if (isReadingDate(dto.readingDateFirst) && isReadingDate(dto.readingDateLast) && dto.readingDateLast < dto.readingDateFirst) {
+        issues.push('readingDateLast must not be before readingDateFirst');
       }
       return issues;
     }

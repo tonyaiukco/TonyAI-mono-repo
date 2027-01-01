@@ -758,6 +758,35 @@ export async function createLegacySubmittedRecord(
 }
 
 /**
+ * Turns an editable gas record into a shape stored before specification v3.1,
+ * which the API no longer takes: Sm³ with a billed gross value or another net
+ * value, or m³ with a net value.
+ */
+export async function storeFormerGasShape(
+  id: string,
+  unit: 'cubic_metres' | 'standard_cubic_metres',
+  parameters: Record<string, number>,
+): Promise<void> {
+  const changed = await withOwner((owner) =>
+    owner.$executeRawUnsafe(
+      `UPDATE activity_records SET activity_unit = $2, parameters = $3::jsonb
+        WHERE id = $1::uuid AND status IN ('draft', 'rejected') AND category = 'Natural Gas'`,
+      id, unit, JSON.stringify(parameters),
+    ),
+  );
+  if (changed !== 1) throw new Error(`former gas shape ${id}: ${changed} rows changed`);
+}
+
+/** Closes an E2E site: no screen or endpoint closes a single location. */
+export async function closeE2ELocation(id: string): Promise<void> {
+  const changed = await withOwner((owner) =>
+    owner.$executeRawUnsafe(`UPDATE locations l SET retired_at = now(), retired_by = p.id FROM profiles p
+        WHERE l.id = $1::uuid AND l.name LIKE 'E2E %' AND p.email = $2`, id, ADMIN_EMAIL),
+  );
+  if (changed !== 1) throw new Error(`close ${id}: ${changed} rows changed`);
+}
+
+/**
  * Find one activity record by its full reporting-entity tuple (for the API
  * approve step). Includes `locationId` (default `null` = subsidiary-level) so a
  * location-level twin with the same category/period can't be picked by mistake.

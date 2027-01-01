@@ -340,7 +340,7 @@ describe('natural gas inputs (D5)', () => {
   it('reads the default from the release, and opens a stored record as it was saved', () => {
     expect(referenceValue(ROWS, 'reference_ncv')).toBe(8250);
     expect(referenceValue([], 'reference_ncv')).toBeNull();
-    expect(gasInputsFromRecord('Natural Gas', { billedGcvKcalPerSm3: 9300 })).toEqual({ ncv: null, billedGcv: 9300, volumeCorrectionFactor: null, cvBasis: null });
+    expect(gasInputsFromRecord('Natural Gas', { billedGcvKcalPerSm3: 9300 })).toEqual({ ...NO_GAS_INPUTS, billedGcv: 9300 });
     expect(gasInputsFromRecord('Natural Gas', null)).toEqual(NO_GAS_INPUTS);
   });
 
@@ -758,7 +758,7 @@ describe('the input fields as rendered', () => {
       locale, timeZone: 'UTC', messages: MESSAGES[locale], children: createElement(element as never, props as never),
     }));
   const gas = (over: object = {}) => ({
-    unit: 'standard_cubic_metres', inputs: NO_GAS_INPUTS, reference: READY, issue: null, epoch: 0, onChange: () => {}, ...over,
+    unit: 'standard_cubic_metres', inputs: NO_GAS_INPUTS, refused: new Map(), reference: READY, issue: null, epoch: 0, onChange: () => {}, ...over,
   });
   const valueOf = (html: string, id: string) => html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`))?.[1]
     ?? html.match(new RegExp(`value="([^"]*)"[^>]*id="${id}"`))?.[1];

@@ -127,6 +127,19 @@ it('protects a numeric repricing result after the original record disappears', a
   }
 });
 
+it('protects a corrected approved figure (`gas-recalculation`) after the original record disappears', async () => {
+  const image = (tCo2e: number) => ({ subsidiaryId: randomUUID(), calculation: { factorId: 'fixture-factor', tCo2e } });
+  const result = await owner.auditLog.create({ data: {
+    organisationId: target, entity: 'activity_record', entityId: randomUUID(), action: 'recalculate',
+    diff: { reason: 'natural_gas_v31', operator: 'operator', before: image(2.3), after: image(2.4) },
+  } });
+  try {
+    await expect(runtime.$executeRaw`SELECT public.delete_setup_organisation(${actor}::uuid, ${target}::uuid)`).rejects.toThrow(/deletion_has_inventory/);
+  } finally {
+    await owner.auditLog.delete({ where: { id: result.id } });
+  }
+});
+
 it.each(['approved', 'rejected'])('preserves a legacy %s decision after its record disappeared', async status => {
   const decision = await owner.auditLog.create({
     data: { organisationId: target, userId: actor, entity: 'activity_record', entityId: randomUUID(),

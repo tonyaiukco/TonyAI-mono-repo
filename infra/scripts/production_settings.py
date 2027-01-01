@@ -31,6 +31,7 @@ from mail_settings import mail_environment  # noqa: E402
 from pooler import SafeFailure  # noqa: E402
 from production_terraform import HOSTS, check_mail  # noqa: E402
 from public_hosts import web_origins  # noqa: E402
+from release_capabilities import capabilities_environment  # noqa: E402
 from runtime_limits import expected_env, validate_limits  # noqa: E402
 from terraform_run import _validate_application  # noqa: E402
 
@@ -38,7 +39,7 @@ RECORD = Path(__file__).resolve().parents[1] / 'config/production-settings.json'
 REQUIRED = {'database_secret_version', 'backend_secret_version', 'storage_cleanup_hold',
             'storage_sweep_interval_seconds', 'mail', 'runtime_limits', 'web_replicas'}
 # Absent means what it means in a release: the API's own default, and no setting reaches it.
-OPTIONAL = {'review_ancestor_routing', 'evidence_assistant'}
+OPTIONAL = {'review_ancestor_routing', 'evidence_assistant', 'enabled_capabilities'}
 KINDS = ('api', 'web')
 LABELS = {'api': 'API', 'web': 'web'}
 # Process-local quotas need exactly one API process. The web range is the one QA already runs.
@@ -140,6 +141,7 @@ def render(record, foundation, project):
                     'WEB_ORIGIN': ','.join(web_origins(foundation))}),
            'DATABASE_URL': {'secretRef': 'database-url'}, 'SUPABASE_SERVICE_ROLE_KEY': {'secretRef': 'supabase-service-role-key'},
            **mail_environment(foundation, release), **evidence_assistant_environment(release), **plain(routing),
+           **capabilities_environment(release),
            **plain({name: str(limits[name]) for name in sorted(limits)})}
     return {'api': {'env': api, 'grace': (limits['SHUTDOWN_GRACE_MS'] + 999) // 1000, 'replicas': API_REPLICAS, 'size': SIZE['api'],
                     'secrets': {'database-url': release['database_secret_version'],

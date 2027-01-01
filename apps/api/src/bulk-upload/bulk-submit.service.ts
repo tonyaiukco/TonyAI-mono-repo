@@ -34,7 +34,7 @@ import {
   SubmitRoleRefusedError,
   VarianceReasonRequiredError,
 } from '../activity-records/errors';
-import { FactorLibraryConflictError, NoEmissionFactorError } from '../calculations/errors';
+import { CalculationInputError, FactorLibraryConflictError, NoEmissionFactorError } from '../calculations/errors';
 import { AuditService } from '../audit/audit.service';
 import { BatchFailureLog } from '../common/batch-failure-log';
 import type { RequestUser } from '../auth/auth.types';
@@ -422,6 +422,11 @@ export class BulkSubmitService {
         code: 'calculation_stale',
         message: this.messageOf(error),
       };
+    }
+    // Before the plain BadRequestException below, which would read as
+    // `not_submittable`: the author has to check the invoice.
+    if (error instanceof CalculationInputError && error.code === 'gas_input_confirmation_required') {
+      return { recordId, code: 'gas_input_confirmation_required', message: this.messageOf(error) };
     }
     if (error instanceof VarianceReasonRequiredError) {
       return {

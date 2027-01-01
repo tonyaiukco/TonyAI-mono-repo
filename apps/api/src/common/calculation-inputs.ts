@@ -1,7 +1,10 @@
 import {
+  CORRECTED_VOLUME_INPUT,
+  GROSS_KWH_PER_SM3_INPUT,
   GROSS_TO_NET_RATIO_INPUT,
   NETWORK_GAS_DENSITY_INPUT,
   NETWORK_GAS_METHANE_SHARE_INPUT,
+  NORMALISED_VOLUME_INPUT,
   isProvenanceSnapshot,
   refrigerantTermMassKg,
   type ActivityCalculationSnapshot,
@@ -29,6 +32,10 @@ export type CalculationInputsKey =
   | 'inputsOriginCompany'
   | 'inputsGasComposition'
   | 'inputsBilledGcv'
+  | 'inputsBilledGcvDefault'
+  | 'inputsCorrectedVolume'
+  | 'inputsNormalisedVolume'
+  | 'inputsGrossToNetInvoice'
   | 'inputsVolume'
   | 'inputsGrossToNet'
   | 'inputsLine'
@@ -64,13 +71,31 @@ export function calculationInputs(calculation: unknown, words: CalculationInputs
       const value = input.origin === 'derived' ? derived(input.value) : entered(input.value);
       parts.push(words.text('inputsNcv', { value, origin: words.text(ORIGIN_KEY[input.origin]) }));
     } else if (input.name === 'billedGcvKcalPerSm3') {
-      parts.push(words.text('inputsBilledGcv', { value: entered(input.value) }));
+      // A blank billed value on a corrected volume is the reference (specification
+      // v3.1), so the report must not say the bill stated it.
+      const value = entered(input.value);
+      parts.push(
+        input.origin === 'default'
+          ? words.text('inputsBilledGcvDefault', { value, origin: words.text(ORIGIN_KEY.default) })
+          : words.text('inputsBilledGcv', { value }),
+      );
     } else if (input.name === 'volumeCorrectionFactor') {
       parts.push(words.text('inputsVolume', { value: entered(input.value) }));
     } else if (input.name === GROSS_TO_NET_RATIO_INPUT) {
       // A gross energy bill's reduction to net (ng-kwh-engine), by the factor
       // release's own reference values: a methodology step the reader must see.
-      parts.push(words.text('inputsGrossToNet', { value: derived(input.value) }));
+      // Under specification v3.1 the invoice constant takes the place of the
+      // release's gross value, and the snapshot names it.
+      const constant = snapshot.parameters.find((p) => p.name === GROSS_KWH_PER_SM3_INPUT);
+      parts.push(
+        constant
+          ? words.text('inputsGrossToNetInvoice', { value: derived(input.value), constant: entered(constant.value) })
+          : words.text('inputsGrossToNet', { value: derived(input.value) }),
+      );
+    } else if (input.name === CORRECTED_VOLUME_INPUT) {
+      parts.push(words.text('inputsCorrectedVolume', { value: derived(input.value) }));
+    } else if (input.name === NORMALISED_VOLUME_INPUT) {
+      parts.push(words.text('inputsNormalisedVolume', { value: derived(input.value) }));
     } else if (input.name === NETWORK_GAS_DENSITY_INPUT) {
       // Gas-network leakage (calc-engine-v2-1-conformance, specification v2.1
       // §2.4): the density and methane share it was priced with, the

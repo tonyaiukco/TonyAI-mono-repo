@@ -61,6 +61,15 @@ export function trailKindLabel(
 }
 
 /**
+ * An event's reason: what a person wrote, as written. An operator's correction
+ * stores a code instead, worded here; an unknown code is shown as stored.
+ */
+export function trailReason(event: { action: string; reason: string }, t: TrailTranslator): string {
+  const key = `reasons.${event.reason}`;
+  return event.action === "recalculate" && t.has(key) ? t(key) : event.reason;
+}
+
+/**
  * A changed field's label. A structured input's leaf is named by its part
  * (`parameters.equipment.1.refillKg` → "Equipment line 2: refilled (kg)"); a
  * path the catalogue has no label for is shown as stored.

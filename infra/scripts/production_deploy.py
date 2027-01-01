@@ -48,6 +48,7 @@ from production_build import verify_assets  # noqa: E402
 from production_candidate import QA_REGISTRY  # noqa: E402
 from production_terraform import HOSTS  # noqa: E402
 from public_hosts import public_origins  # noqa: E402
+from release_capabilities import ENABLED_CAPABILITIES_ENV, live_capabilities, refuse_unreadable  # noqa: E402
 from terraform_run import _validate_application  # noqa: E402
 
 DIGEST = r'sha256:[a-f0-9]{64}'
@@ -476,6 +477,15 @@ def check_settings(foundation, project, described, read, run_git=qa.git, render=
                       + '. The apps were not changed (runbook 17).')
 
 
+def check_capabilities(candidate, served, live, wanted, read_git=qa.git_bytes):
+    """A release reads what every capability enabled over it has written: the one to deploy all of them, live
+    or added by this run, and the one now served those this run adds, since a failed deploy brings it back."""
+    before, after = (set(live_capabilities({ENABLED_CAPABILITIES_ENV: state[ENABLED_CAPABILITIES_ENV]}
+                                           if ENABLED_CAPABILITIES_ENV in state else {}) or []) for state in (live, wanted))
+    for sha, names, what in ((candidate, before | after, 'The release to deploy'), (served, after - before, 'The release production serves')):
+        refuse_unreadable(sha, names, what, read_git)
+
+
 # ---------------------------------------------------------------- images
 
 def import_api(foundation, candidate, call=qa.run_az):
@@ -603,7 +613,8 @@ def main(argv=None, env=os.environ):
     direct = env.get('DIRECT_URL_SECRET_VERSION', '')
     if args.operation == 'check':
         live = check_live(foundation, tested, project, direct, rid, arm, env.get('DESCRIBED_SOURCE', ''))
-        check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
+        accepted = check_settings(foundation, project, env.get('DESCRIBED_SETTINGS', ''), arm)
+        check_capabilities(sha, live, accepted['api'], settings.flat(settings_at('HEAD', foundation, project)['api']))
         print('PASS: production serves ' + live + '; it would serve ' + sha + ' as revision suffix ' + rid + '.')
         print('PASS: production\'s live settings are reviewed ones.')
         return

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Info, Plus, Trash2 } from "lucide-react";
 import { useLocale, useTranslations } from "use-intl";
 import { DecimalNote } from "@/components/i18n/decimal-note";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { checkDecimal, formatComputedAmount, formatNumber, parseLocaleDecimal, typedValue, type DecimalRule } from "@/lib/i18n/number";
+import { checkDecimal, formatComputedAmount, formatNumber, parseLocaleDecimal, typedText, typedValue, type DecimalRule, type TypedDecimal } from "@/lib/i18n/number";
 import { useDecimalInput } from "@/lib/i18n/use-decimal-input";
 import {
   derivedNetQuantity,
@@ -33,11 +33,13 @@ import {
   type EquipmentIssue,
   type EquipmentLineDraft,
   type GasInputs,
+  type GasInputsChange,
   type GasInputsIssue,
   type NetSource,
   type SelfGenerationField,
   type SelfGenerationForm,
   type SelfGenerationFormIssue,
+  type RefusedGasInputs,
 } from "@/lib/record-inputs-view";
 import {
   ACTIVITY_VALUE_MAX,
@@ -71,21 +73,27 @@ const GAS_INPUT_MAX = 1e300;
  * Mounted per value (the caller keys it), so `stored` is read once, at mount,
  * and reported then as the field's value.
  */
-function ParameterNumberField({
+export function ParameterNumberField({
   id,
   label,
   stored,
+  refusedText,
   rule,
   max,
   disabled,
   help,
   info,
   invalid = false,
+  placeholder,
+  problem = null,
+  note = null,
   onChange,
 }: {
   id: string;
   label: string;
   stored: number | null;
+  /** A text typed here before that is no number: shown again, and refused again, in place of `stored`. */
+  refusedText?: TypedDecimal | null;
   rule: DecimalRule;
   max: number;
   disabled?: boolean;
@@ -95,16 +103,30 @@ function ParameterNumberField({
   info?: { label: string; content: ReactNode };
   /** A rule across fields this one breaks (exports above the generation): marked as its own refusal is. */
   invalid?: boolean;
-  onChange: (value: number | null, refused: boolean) => void;
+  placeholder?: string;
+  /** One line under the field that says what to do about it; it marks the field. */
+  problem?: string | null;
+  /** The same line for something worth knowing that the field is not wrong about; held back while it is typed in. */
+  note?: string | null;
+  /**
+   * `typed` is the text behind it, so a refused one can be handed back as `refusedText`. `entered`
+   * is true for an entry by the user and false for what the field says by itself (`GasInputsChange`).
+   */
+  onChange: (value: number | null, refused: boolean, typed: TypedDecimal, entered: boolean) => void;
 }) {
   const locale = useLocale();
-  const input = useDecimalInput(stored === null ? undefined : typedValue(stored, locale));
+  const input = useDecimalInput(refusedText ?? (stored === null ? undefined : typedValue(stored, locale)));
+  const [focused, setFocused] = useState(false);
   const check = checkDecimal(input.parsed, rule, max);
+  const report = (next: typeof check, typed: TypedDecimal, entered = false) =>
+    onChange(next.ok ? next.value : null, !next.ok && next.reason !== "empty", typed, entered);
+  const shown = { text: input.text, locale: input.locale };
   // A field (re)mounts showing `stored`, a valid number or nothing: say so,
   // so a refusal of the text it replaced (a billed GCV taking over, a default
   // arriving) cannot keep the save refused with nothing on screen to explain it.
   useEffect(() => {
-    onChange(stored, false);
+    if (refusedText) report(check, shown);
+    else onChange(stored, false, shown, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // A language switch re-reads the text (`useDecimalInput`, during render): the
@@ -114,7 +136,7 @@ function ParameterNumberField({
   useEffect(() => {
     if (reportedLocale.current === input.locale) return;
     reportedLocale.current = input.locale;
-    onChange(check.ok ? check.value : null, !check.ok && check.reason !== "empty");
+    report(check, shown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input.locale]);
   return (
@@ -142,17 +164,24 @@ function ParameterNumberField({
         inputMode="decimal"
         autoComplete="off"
         value={input.text}
+        placeholder={placeholder}
         disabled={disabled}
-        aria-invalid={invalid || (input.text.trim() !== "" && !check.ok && !input.typing)}
-        aria-describedby={`${id}-note`}
-        onBlur={input.blur}
-        onChange={(e) => {
-          input.setText(e.target.value);
-          const next = checkDecimal(parseLocaleDecimal(e.target.value, locale), rule, max);
-          onChange(next.ok ? next.value : null, !next.ok && next.reason !== "empty");
+        aria-invalid={invalid || problem !== null || (input.text.trim() !== "" && !check.ok && !input.typing)}
+        aria-describedby={`${id}-note ${id}-problem`}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          input.blur();
+        }}
+        // Not `onChange`: React keeps that one back when the text pasted in is the one already there.
+        onInput={({ currentTarget: { value } }) => {
+          input.setText(value);
+          report(checkDecimal(parseLocaleDecimal(value, locale), rule, max), typedText(value, locale), true);
         }}
       />
       <DecimalNote id={`${id}-note`} check={check} otherReading={input.otherReading} locale={input.locale} typing={input.typing} />
+      {/* Mounted while empty, so a screen reader announces the line when it arrives. */}
+      <p id={`${id}-problem`} role="status" className="text-xs text-amber-700">{problem ?? (focused ? null : note)}</p>
       {help && <p className="text-xs text-muted-foreground">{help}</p>}
     </div>
   );
@@ -255,8 +284,12 @@ export function CalorificBasisChoice({
     (reference.status === "ready" && reference.data.release
       ? { release: reference.data.release, parameters: reference.data.parameters }
       : null);
+  // Specification v3.1 reads the invoice constant in place of the release's gross value.
+  const constant = reference.status === "ready" ? (reference.data.naturalGas?.grossKwhPerSm3 ?? null) : null;
   const derived =
-    basis === "gross" && quantity !== null && source && !priceRefused ? derivedNetQuantity(quantity, source.parameters) : null;
+    basis === "gross" && quantity !== null && source && !priceRefused
+      ? derivedNetQuantity(quantity, source.parameters, constant)
+      : null;
   const release = source?.release ?? null;
   return (
     <div className="space-y-3 rounded-lg border p-4" data-testid="gas-energy-basis">
@@ -291,15 +324,19 @@ export function CalorificBasisChoice({
       {issue && <p className="text-xs text-amber-700" role="status" data-testid="gas-energy-basis-missing">{t("cvBasis.missing")}</p>}
       {derived && release && (
         <p className="text-xs text-muted-foreground" data-testid="gas-energy-derived-net">
-          {t("cvBasis.derivedNet", {
-            net: formatNumber(derived.net, locale, { maximumFractionDigits: unit === "MWh" ? 4 : 2 }),
-            unit: tUnits(`label.${unit}` as "label.kWh"),
-            ratio: formatNumber(derived.ratio, locale, { maximumFractionDigits: 6 }),
-            ncv: formatNumber(derived.ncv, locale),
-            gcv: formatNumber(derived.gcv, locale),
-            publisher: release.publisher,
-            edition: release.edition,
-          })}
+          {(() => {
+            const shared = {
+              net: formatNumber(derived.net, locale, { maximumFractionDigits: unit === "MWh" ? 4 : 2 }),
+              unit: tUnits(`label.${unit}` as "label.kWh"),
+              ratio: formatNumber(derived.ratio, locale, { maximumFractionDigits: 6 }),
+              ncv: formatNumber(derived.ncv, locale),
+              publisher: release.publisher,
+              edition: release.edition,
+            };
+            return derived.gcv !== null
+              ? t("cvBasis.derivedNet", { ...shared, gcv: formatNumber(derived.gcv, locale) })
+              : t("cvBasis.derivedNetInvoice", { ...shared, constant: formatNumber(constant ?? 0, locale) });
+          })()}
         </p>
       )}
     </div>
@@ -315,6 +352,7 @@ export function CalorificBasisChoice({
 export function NaturalGasInputs({
   unit,
   inputs,
+  refused,
   reference,
   issue,
   epoch,
@@ -322,10 +360,11 @@ export function NaturalGasInputs({
 }: {
   unit: string;
   inputs: GasInputs;
+  refused: RefusedGasInputs;
   reference: ReferenceState;
   issue: GasInputsIssue | null;
   epoch: number;
-  onChange: (next: Partial<GasInputs>, field: keyof GasInputs, refused: boolean) => void;
+  onChange: GasInputsChange;
 }) {
   const t = useTranslations("dataEntry.inputs");
   const rows = reference.status === "ready" ? reference.data.parameters : [];
@@ -344,12 +383,13 @@ export function NaturalGasInputs({
             id="input-ncv"
             label={t("ncv")}
             stored={billed ? defaultNcv : (inputs.ncv ?? defaultNcv)}
+            refusedText={billed ? null : refused.get("ncv")}
             rule="positive"
             max={GAS_INPUT_MAX}
             disabled={billed}
             // The default itself is held as "not edited", so a later default
             // (another year's release) is never mistaken for the user's value.
-            onChange={(value, refused) => onChange({ ncv: value === defaultNcv ? null : value }, "ncv", refused)}
+            onChange={(value, refused, typed, entered) => onChange({ ncv: value === defaultNcv ? null : value }, "ncv", refused, typed, entered)}
           />
           {billed ? <p className="text-xs text-muted-foreground">{t("ncvDerived")}</p> : <ReferenceNote reference={reference} value={defaultNcv} />}
         </div>
@@ -358,11 +398,12 @@ export function NaturalGasInputs({
           id="input-gcv"
           label={t("gcv")}
           stored={inputs.billedGcv}
+          refusedText={refused.get("billedGcv")}
           rule="positive"
           max={GAS_INPUT_MAX}
           disabled={ncvEdited && !billed}
           help={ncvEdited && !billed ? t("gcvBlocked") : t("gcvHelp")}
-          onChange={(value, refused) => onChange({ billedGcv: value }, "billedGcv", refused)}
+          onChange={(value, refused, typed, entered) => onChange({ billedGcv: value }, "billedGcv", refused, typed, entered)}
         />
       </div>
       {unit === "cubic_metres" && (
@@ -371,11 +412,12 @@ export function NaturalGasInputs({
           id="input-volume-correction"
           label={t("volumeCorrectionFactor")}
           stored={inputs.volumeCorrectionFactor}
+          refusedText={refused.get("volumeCorrectionFactor")}
           rule="positive"
           max={GAS_INPUT_MAX}
           help={t("volumeCorrectionHelp")}
           info={{ label: t("volumeCorrectionInfo.aria"), content: <VolumeCorrectionInfo /> }}
-          onChange={(value, refused) => onChange({ volumeCorrectionFactor: value }, "volumeCorrectionFactor", refused)}
+          onChange={(value, refused, typed, entered) => onChange({ volumeCorrectionFactor: value }, "volumeCorrectionFactor", refused, typed, entered)}
         />
       )}
       {issue && <p className="text-xs text-amber-700" role="status">{t(`gasIssues.${issue}`)}</p>}

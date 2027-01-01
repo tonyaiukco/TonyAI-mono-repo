@@ -36,6 +36,19 @@
       "net": "Net",
       "gross": "Brüt"
     },
+    "gas": {
+      "indexFirst": "İlk endeks",
+      "indexLast": "Son endeks",
+      "volumeCorrectionFactor": "Hacim düzeltme katsayısı",
+      "billedGcv": "Üst ısıl değer",
+      "ncv": "Girilen alt ısıl değer",
+      "readingDateFirst": "İlk okuma tarihi",
+      "readingDateLast": "Son okuma tarihi",
+      "source": {
+        "invoice": "{value}, faturadan",
+        "default": "{value}, varsayılan"
+      }
+    },
     "invoiceNo": "Fatura no",
     "supplier": "Tedarikçi",
     "selfGeneration": {

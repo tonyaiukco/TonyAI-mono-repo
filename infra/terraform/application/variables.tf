@@ -99,6 +99,9 @@ variable "release" {
     # and its tolerance, plain values. Absent: the API's defaults (on, 1%), and no
     # setting reaches it.
     review_ancestor_routing = optional(bool)
+    # Release capabilities switched on, by name from one closed list. Absent: none,
+    # and no setting reaches the API.
+    enabled_capabilities = optional(list(string))
     evidence_assistant = optional(object({
       enabled = bool, tolerance_percent = number
     }))
@@ -151,6 +154,15 @@ variable "release" {
     )
     error_message = "The evidence assistant needs its switch and a tolerance from 0 to 100 with at most two decimals."
   }
+  # The API's own closed list (release-capabilities.ts): a name it would refuse at boot is refused at plan.
+  validation {
+    condition = var.release.enabled_capabilities == null ? true : (
+      length(var.release.enabled_capabilities) > 0 &&
+      length(distinct(var.release.enabled_capabilities)) == length(var.release.enabled_capabilities) &&
+      alltrue([for name in var.release.enabled_capabilities : contains(["natural_gas_v31"], name)])
+    )
+    error_message = "Enabled capabilities are known names, each once; leave the field out to enable none."
+  }
 }
 # Operational settings are plain values, never Key Vault secrets.
 locals {
@@ -192,6 +204,9 @@ locals {
   review_routing_env = var.release.review_ancestor_routing == null ? [] : [
     { name = "REVIEW_ANCESTOR_ROUTING", value = tostring(var.release.review_ancestor_routing) }
   ]
+  enabled_capabilities_env = var.release.enabled_capabilities == null ? [] : [
+    { name = "ENABLED_CAPABILITIES", value = join(",", var.release.enabled_capabilities) }
+  ]
   evidence_assistant_env = var.release.evidence_assistant == null ? [] : [
     { name = "EVIDENCE_ASSISTANT", value = var.release.evidence_assistant.enabled ? "on" : "off" },
     { name = "EVIDENCE_ASSISTANT_TOLERANCE_PERCENT", value = tostring(var.release.evidence_assistant.tolerance_percent) }
@@ -206,7 +221,7 @@ locals {
     { name = "SUPABASE_JWT_SCHEME", value = "jwks" }, { name = "WEB_ORIGIN", value = local.cors_origins },
     { name = "DATABASE_URL", secretRef = "database-url" },
     { name = "SUPABASE_SERVICE_ROLE_KEY", secretRef = "supabase-service-role-key" }
-  ], local.mail_env, local.registration_env, local.evidence_assistant_env, local.review_routing_env, [for k, v in local.runtime_limits : { name = k, value = tostring(v) }])
+  ], local.mail_env, local.registration_env, local.evidence_assistant_env, local.review_routing_env, local.enabled_capabilities_env, [for k, v in local.runtime_limits : { name = k, value = tostring(v) }])
   web_env = [
     { name = "NODE_ENV", value = "production" }, { name = "PORT", value = "3000" },
     { name = "HOSTNAME", value = "0.0.0.0" }, { name = "SUPABASE_URL_INTERNAL", value = local.supabase_url }

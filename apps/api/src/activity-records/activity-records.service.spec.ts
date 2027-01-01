@@ -5803,6 +5803,19 @@ describe('ActivityRecordsService — K11: submit and approve recompute the figur
     expect(onApprove.prisma.activityRecord.update).not.toHaveBeenCalled();
   });
 
+  it('gas inputs with two meanings pass their own refusal on, on submit and on approval, and write nothing', async () => {
+    const refusal = () => new CalculationInputError('gas_input_confirmation_required', 'Check the invoice', { shape: 'sm3_billed_gcv' });
+    const body = { response: { code: 'gas_input_confirmation_required', params: { shape: 'sm3_billed_gcv' } }, status: 400 };
+    const onSubmit = arrange(draft());
+    onSubmit.calc.compute.mockRejectedValue(refusal());
+    await expect(onSubmit.service.submit(standardUser(), 'rec-k')).rejects.toMatchObject(body);
+    expect(onSubmit.prisma.activityRecord.update).not.toHaveBeenCalled();
+    const onApprove = arrange(submitted());
+    onApprove.calc.compute.mockRejectedValue(refusal());
+    await expect(onApprove.service.approve(superAdmin(), 'rec-k')).rejects.toMatchObject(body);
+    expect(onApprove.prisma.activityRecord.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a plain Error', () => new Error('Engine defect: kWh normalised to m3')],
     // `qa-auditor` A1/A2: a 5xx is the server's fault, never the record's.

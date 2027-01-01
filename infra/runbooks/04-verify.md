@@ -150,7 +150,8 @@ secure secret recovery/rotation procedures. Use this order for backup/restore; t
    makes coverage incomplete, even on exit 0; do not claim a complete restore.
 4. Read both reports, reconcile every missing/hash-mismatched file and record owner
    sign-off. Only then deploy a new manifest with `storage_cleanup_hold=false`
-   using owner-run `deploy-apps.sh --ack-clear-storage-hold` (plus backend/inputs),
+   using owner-run `deploy-apps.sh --ack-clear-storage-hold` (plus backend/inputs, and `--candidate`
+   while a release capability is on),
    verify all processes, clear the shell hold, and resume writes. Never reclaim
    orphans as part of the restore procedure.
 

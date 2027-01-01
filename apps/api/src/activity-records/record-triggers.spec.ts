@@ -38,6 +38,19 @@ function functionBody(name: string): string {
   return body;
 }
 
+/**
+ * K5's body in two: the one-time gas recalculation block (natural gas v3.1,
+ * D-20261231-01), which a later migration removes, and everything else, which
+ * must stay what it was. When the block is gone, `gasException` is ''.
+ */
+function snapshotGuard(): { gasException: string; rest: string } {
+  const body = functionBody('activity_records_snapshot_immutable');
+  const start = body.indexOf('  -- The one-time recalculation of approved 2026 natural gas records');
+  if (start < 0) return { gasException: '', rest: body };
+  const end = body.indexOf('  IF OLD."status" NOT IN (', start);
+  return { gasException: body.slice(start, end), rest: body.slice(0, start) + body.slice(end) };
+}
+
 describe('the activity_records integrity triggers', () => {
   it('K5 lets exactly EDITABLE_STATUSES change a snapshot', () => {
     const body = functionBody('activity_records_snapshot_immutable');
@@ -47,7 +60,7 @@ describe('the activity_records integrity triggers', () => {
   });
 
   it('K5 tests OLD, and guards the snapshot and every input it was computed from — its site included, for every writer', () => {
-    const body = functionBody('activity_records_snapshot_immutable');
+    const { rest: body } = snapshotGuard();
     expect(body).toContain('CREATE OR REPLACE FUNCTION'); // LP4-01's, not LP3-03's
     for (const column of [
       'calculation', 'activity_type', 'category', 'activity_value', 'activity_unit', 'parameters', 'scope',
@@ -67,7 +80,7 @@ describe('the activity_records integrity triggers', () => {
       sql.indexOf('CREATE FUNCTION "public"."activity_records_snapshot_immutable"()'),
       sql.indexOf('$fn$;', sql.indexOf('CREATE FUNCTION "public"."activity_records_snapshot_immutable"()')),
     );
-    const current = functionBody('activity_records_snapshot_immutable');
+    const { rest: current } = snapshotGuard();
     const lines = (text: string) => text.split('\n').slice(1); // past the CREATE line
     const removed = lines(original).filter((l) => !lines(current).includes(l));
     const added = lines(current).filter((l) => !lines(original).includes(l));
@@ -76,13 +89,42 @@ describe('the activity_records integrity triggers', () => {
       '    OR (NEW."location_id" IS DISTINCT FROM OLD."location_id"',
       `        AND (NEW."location_id" IS NOT NULL OR current_user <> ${OWNER}))`,
     ]);
-    // Since then: the pinned search path (LP3-04), LP4-02's parameters (D3)
-    // and the author's recall (BUG-R2-03).
+    // Since then: the pinned search path (LP3-04), LP4-02's parameters (D3),
+    // the author's recall (BUG-R2-03) and the variable of the natural gas exception.
     expect(added).toEqual([
       'SET search_path = pg_catalog, pg_temp',
+      'DECLARE',
+      '  others "public"."activity_records"%ROWTYPE;',
       '    OR NEW."parameters" IS DISTINCT FROM OLD."parameters"',
       '    OR NEW."location_id" IS DISTINCT FROM OLD."location_id"',
       "       'submitted>draft',",
+    ]);
+  });
+
+  it("K5's one exception names every condition, and falls through to the refusal when one fails (natural gas v3.1, D-20261231-01)", () => {
+    const { gasException: block } = snapshotGuard();
+    const conditions = block
+      .split('\n')
+      .map((line) => line.trim().replace(/^(IF|AND) /, '').replace(/ THEN$/, ''))
+      .filter((line) => line !== '' && !line.startsWith('--'));
+    expect(conditions).toEqual([
+      `OLD."status" = 'approved' AND NEW."calculation" IS DISTINCT FROM OLD."calculation"`,
+      "pg_catalog.current_setting('tonyai.gas_recalculation', true) = pg_catalog.pg_current_xact_id()::text",
+      // The new row with the old calculation is the old row, byte for byte: nothing else is freed.
+      'others := NEW;',
+      'others."calculation" := OLD."calculation";',
+      `session_user = ${OWNER}`,
+      'current_user = session_user',
+      `OLD."category" = 'Natural Gas'`,
+      'OLD."reporting_year" = 2026',
+      `jsonb_typeof(OLD."calculation") = 'object'`,
+      `jsonb_typeof(NEW."calculation") = 'object'`,
+      `OLD."calculation"->>'geographyCode' = 'TR'`,
+      `NEW."calculation"->>'geographyCode' = 'TR'`,
+      'others *= OLD',
+      'RETURN NEW;',
+      'END IF;',
+      'END IF;',
     ]);
   });
 

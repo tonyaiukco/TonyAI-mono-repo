@@ -80,6 +80,7 @@ const ACTION_COLORS: Record<AuditAction, string> = {
   // already renders, since a deleted profile produces the same shape.
   rescore: "bg-slate-500/15 text-slate-700 border-slate-500/30",
   reprice: "bg-slate-500/15 text-slate-700 border-slate-500/30",
+  recalculate: "bg-slate-500/15 text-slate-700 border-slate-500/30",
   generate: "bg-violet-500/15 text-violet-700 border-violet-500/30",
   // Violet, with `generate`: a batch act whose row summarises a file, not a
   // figure — the figures are the per-record `create` rows beside it.
@@ -199,6 +200,7 @@ export default function AuditPage() {
   const tCommon = useTranslations("common");
   const actionLabels = {
     reprice: t("actions.reprice"),
+    recalculate: t("actions.recalculate"),
     reject: t("actions.reject"),
     self_approve: t("actions.self_approve"),
     role_model_change: t("actions.role_model_change"),

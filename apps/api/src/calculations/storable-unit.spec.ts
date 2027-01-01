@@ -23,6 +23,11 @@ describe('storedUnit — the spelling the column stores', () => {
       [`cubic${' '.repeat(40)}metres`, 'cubic_metres'],
       ['Sm³', 'standard_cubic_metres'],
       ['standard cubic metres', 'standard_cubic_metres'],
+      ['scm', 'standard_cubic_metres'],
+      ['std m3', 'corrected_cubic_metres'],
+      ['Std m³', 'corrected_cubic_metres'],
+      ['STD  M3', 'corrected_cubic_metres'],
+      ['corrected cubic metres', 'corrected_cubic_metres'],
       ['therm', 'therms'],
       ['GJ', 'gj'],
       ['L', 'litres'],
@@ -135,11 +140,14 @@ describe('the data migration mirrors storedUnit', () => {
   // it. `kg` (LP3-03): the engine did not know it, so every write naming it
   // was refused by `IsActivityUnit` — and Refrigerants, the one category that
   // takes it, had no factor, so no Refrigerants row was ever stored at all.
-  const ADDED_AFTER_CANONICALISATION = ['kg'];
+  // `corrected_cubic_metres` (natural gas v3.1): likewise unknown to the engine
+  // until then, under every one of its spellings.
+  const ADDED_AFTER_CANONICALISATION = ['kg', 'corrected_cubic_metres'];
 
   it('every alias the engine knows, and every vocabulary value, is in the SQL', () => {
     const keys = new Set(pairs.map((p) => p.key));
     for (const spelling of Object.keys(UNIT_ALIAS_SPELLINGS)) {
+      if (ADDED_AFTER_CANONICALISATION.includes(storedUnit(spelling))) continue;
       expect(keys.has(cleanUnitToken(spelling))).toBe(true);
     }
     for (const { value } of ACTIVITY_UNITS) {

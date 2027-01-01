@@ -103,6 +103,12 @@ import {
   TRACKING_GRANULARITIES,
   unitSymbol,
   unitsForCategory,
+  unitsForRecord,
+  trNaturalGasUnits,
+  isReadingDate,
+  gasConfirmationShape,
+  naturalGasQuantities,
+  GROSS_KWH_PER_SM3,
   type CalculationResult,
   type UncalculatedSnapshot,
   BULK_EQUIPMENT_COLUMNS,
@@ -307,6 +313,69 @@ describe('unitsForCategory', () => {
     const units = unitsForCategory('Business Travel');
     expect(units.length).toBeGreaterThan(1);
     expect(units.every((u) => !u.blocked)).toBe(true);
+  });
+});
+
+describe('Türkiye natural gas units (specification v3.1)', () => {
+  const offered = (...args: Parameters<typeof unitsForRecord>) => unitsForRecord(...args).map((u) => u.value);
+
+  it('offers the invoice order under v3.1 and the four former units under v2.1', () => {
+    expect(offered('Natural Gas', 'TR', null, 'v3.1')).toEqual(['cubic_metres', 'corrected_cubic_metres', 'standard_cubic_metres', 'kWh', 'MWh']);
+    expect(offered('Natural Gas', 'TR', null, 'v2.1')).toEqual(['cubic_metres', 'standard_cubic_metres', 'kWh', 'MWh']);
+    expect(offered('Natural Gas', 'TR')).toEqual(offered('Natural Gas', 'TR', null, 'v2.1'));
+  });
+
+  it('offers std m³ to nothing else: no other category, geography or unmapped Scope 3 category', () => {
+    for (const category of CATEGORIES) {
+      expect(unitsForCategory(category).map((u) => u.value), category).not.toContain('corrected_cubic_metres');
+      for (const geography of ['UK', 'TR', null]) {
+        if (category === 'Natural Gas' && geography === 'TR') continue;
+        expect(offered(category, geography, null, 'v3.1'), `${category} ${geography}`).not.toContain('corrected_cubic_metres');
+      }
+    }
+  });
+
+  it('evaluates a ceiling for every unit it offers', () => {
+    for (const unit of trNaturalGasUnits('v3.1')) {
+      expect(firstPeriodCeiling({ category: 'Natural Gas', activityType: null, activityValue: 1, activityUnit: unit }), unit).not.toBeNull();
+    }
+  });
+
+  it('names the three inputs that can be read in two ways, and nothing else', () => {
+    expect(gasConfirmationShape('standard_cubic_metres', { billedGcvKcalPerSm3: 9400 })).toBe('sm3_billed_gcv');
+    expect(gasConfirmationShape('standard_cubic_metres', { billedGcvKcalPerSm3: 9155 })).toBe('sm3_billed_gcv');
+    expect(gasConfirmationShape('standard_cubic_metres', { ncvKcalPerSm3: 8250.5 })).toBe('sm3_ncv');
+    expect(gasConfirmationShape('cubic_metres', { volumeCorrectionFactor: 1.2, ncvKcalPerSm3: 8250 })).toBe('m3_ncv');
+    for (const [unit, parameters] of [
+      ['standard_cubic_metres', null], ['standard_cubic_metres', { ncvKcalPerSm3: 8250 }], ['standard_cubic_metres', { ncvKcalPerSm3: null }],
+      ['cubic_metres', { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 }], ['corrected_cubic_metres', { billedGcvKcalPerSm3: 9400 }],
+      ['kWh', { cvBasis: 'gross' }],
+    ] as const) expect(gasConfirmationShape(unit, parameters), unit).toBeNull();
+  });
+
+  it('works out corrected volume, Sm³ (9,155) and invoice energy from the invoice example', () => {
+    const reference = { gcvKcalPerSm3: 9155, grossKwhPerSm3: GROSS_KWH_PER_SM3 };
+    const of = (value: number, unit: string, parameters?: Parameters<typeof naturalGasQuantities>[0]['parameters']) =>
+      naturalGasQuantities({ value, unit, parameters }, reference);
+    const billed = of(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 });
+    expect(billed?.correctedStdM3).toBe(1200);
+    expect(billed?.normalisedSm3?.toFixed(6)).toBe('1232.113599');
+    expect(billed?.invoiceKwh?.toFixed(2)).toBe('13109.69');
+    expect(of(1200, 'corrected_cubic_metres', { billedGcvKcalPerSm3: 9400 })).toEqual(billed);
+    expect(of(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2 })?.invoiceKwh?.toFixed(2)).toBe('12768.00');
+    expect(of(12, 'MWh', { cvBasis: 'gross' })?.normalisedSm3?.toFixed(6)).toBe('1127.819549');
+    expect(of(12, 'MWh', { cvBasis: 'net' })).toEqual({ correctedStdM3: null, normalisedSm3: null, invoiceKwh: null });
+    // Never a factor of 1 in place of a missing one, nor a basis of its own.
+    expect(of(1000, 'cubic_metres', { billedGcvKcalPerSm3: 9400 })).toBeNull();
+    expect(of(12000, 'kWh')).toBeNull();
+    expect(of(100, 'therms')).toBeNull();
+  });
+
+  it('reads a reading date as a real calendar date', () => {
+    for (const date of ['2026-01-31', '2024-02-29', '1900-01-01', '2099-12-31']) expect(isReadingDate(date), date).toBe(true);
+    for (const date of ['2026-02-30', '2025-02-29', '2026-13-01', '1899-12-31', '2100-01-01', '31.01.2026', '2026-1-1', '', null, 20260131]) {
+      expect(isReadingDate(date), String(date)).toBe(false);
+    }
   });
 });
 
@@ -834,7 +903,7 @@ describe('first-period typo ceilings (BUG-R2-07 tier 3, Decisions 2026-11-12)', 
     // period in the product; the values are the team's and the owner's.
     expect(FIRST_PERIOD_CEILINGS).toEqual({
       Electricity: { kWh: 1_000_000 },
-      'Natural Gas': { kWh: 2_500_000, standard_cubic_metres: 250_000, cubic_metres: 250_000 },
+      'Natural Gas': { kWh: 2_500_000, standard_cubic_metres: 250_000, cubic_metres: 250_000, corrected_cubic_metres: 250_000 },
       'Mobile Combustion': { litres: 100_000, kg: 100_000 },
       'Fugitive Gas': { standard_cubic_metres: 200_000 },
       Fuel: { litres: 100_000, kg: 150_000 },
@@ -850,6 +919,9 @@ describe('first-period typo ceilings (BUG-R2-07 tier 3, Decisions 2026-11-12)', 
     ['electricity in MWh', rec('Electricity', 1_200, 'MWh'), true],
     ['natural gas by volume', rec('Natural Gas', 300_000, 'standard_cubic_metres'), true],
     ['natural gas in metered m³ (the Sm³ number)', rec('Natural Gas', 260_000, 'cubic_metres'), true],
+    ['natural gas in std m³ above', rec('Natural Gas', 250_001, 'corrected_cubic_metres'), true],
+    ['natural gas in std m³ exactly at the ceiling', rec('Natural Gas', 250_000, 'corrected_cubic_metres'), false],
+    ['natural gas in std m³ with a billed value', rec('Natural Gas', 250_000, 'corrected_cubic_metres', null, { billedGcvKcalPerSm3: 10_000 }), false],
     ['natural gas in kWh below', rec('Natural Gas', 2_400_000, 'kWh'), false],
     ['natural gas in GJ above (9,000 GJ = 2,500,000 kWh)', rec('Natural Gas', 9_001, 'gj'), true],
     ['natural gas in therms below', rec('Natural Gas', 85_000, 'therms'), false],
@@ -1117,6 +1189,11 @@ describe('first-period typo ceilings (BUG-R2-07 tier 3, Decisions 2026-11-12)', 
     expect(API_ERROR_PARAMS.variance_reason_required).toEqual(['basis']);
   });
 
+  it('registers shape as the gas confirmation refusal\'s sentence selector (natural gas v3.1)', () => {
+    expect(API_ERROR_PARAMS.gas_input_confirmation_required).toEqual(['shape']);
+    expect(API_ERROR_SENTENCE_SELECTORS.gas_input_confirmation_required).toBe('shape');
+  });
+
   it('registers input as the parameters_required refusal\'s sentence selector (ng-kwh-engine)', () => {
     expect(API_ERROR_PARAMS.parameters_required).toEqual(['input']);
     expect(API_ERROR_SENTENCE_SELECTORS.parameters_required).toBe('input');
@@ -1245,6 +1322,7 @@ describe('bulk submit — the code list', () => {
       'category_outside_boundary',
       'evidence_required',
       'calculation_stale',
+      'gas_input_confirmation_required',
       'variance_reason_required',
       // inc28-fuel-bulk D9: a fuel batch's record, submitted with its batch.
       'record_in_batch',

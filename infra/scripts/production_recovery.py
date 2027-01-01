@@ -112,7 +112,7 @@ def check_app(row, kind, policy, permit, *, live=False):
         len(values) == len(env) and refs == (expected if kind == 'api' else {})
         and not any(values[k] for k in refs)
         and values.get(project) == 'https://' + permit['project_ref'] + '.supabase.co'
-        and not any(k.startswith(('SMTP_', 'REGISTRATION_')) for k in values)
+        and not any(k.startswith(('SMTP_', 'REGISTRATION_', 'ENABLED_CAPABILITIES')) for k in values)
         and (kind == 'web' or (
             values.get('STORAGE_CLEANUP_HOLD') == '1'
             and values.get('REVIEW_ANCESTOR_ROUTING') == 'true'
@@ -470,6 +470,7 @@ class Recovery:
             and permit['allowed_ips'] == [owner.review['operator_cidr']]
             and release['release_id'] == 'r001' and release['storage_cleanup_hold'] is True
             and release['review_ancestor_routing'] is True and release['storage_sweep_interval_seconds'] == 300
+            and 'enabled_capabilities' not in release
             and digest(candidate) == owner.review['candidate_sha256'],
             'Wrong recovery scope.',
         )

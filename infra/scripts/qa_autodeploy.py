@@ -56,6 +56,7 @@ from migration_binding import ENGINE_COMMIT, ENGINE_SHA256, copy_engine, prepare
 from migration_runner import inspect_image, run  # noqa: E402
 from public_hosts import hosts_from_env, public_origins  # noqa: E402
 from pooler import SafeFailure, validate_pooler  # noqa: E402
+from release_capabilities import holds_marker, live_capabilities, refuse_unreadable, settings_by_name, unreadable_capabilities  # noqa: E402
 from terraform_run import validate_release  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -336,8 +337,10 @@ def plan(sha, force, read, run_git=git, env=os.environ):
 
 # ---------------------------------------------------------------- release binding
 
-def live_release(foundation, api, candidate, sha, rid, project):
+def live_release(foundation, api, candidate, sha, rid, project, read_git=None):
     """Release fields for candidate/migration binding, read from the live API app."""
+    # Before anything is migrated or served: a source merged without the marker (a revert) is refused here.
+    refuse_unreadable(sha, live_capabilities(live_env(api)) or [], 'The release to deploy', read_git or git_bytes)
     inputs = {'foundation': foundation, 'release': live_release_fields(foundation, api, candidate, sha, rid, project)}
     validate_release(inputs)
     # Candidate must be this exact commit, its migrations/lockfile and the QA origins.
@@ -478,7 +481,7 @@ def candidate_images(foundation, candidate):
 
 
 def live_env(api):
-    return {item.get('name'): item for item in api['properties']['template']['containers'][0].get('env') or []}
+    return settings_by_name(api['properties']['template']['containers'][0].get('env'))
 
 
 def live_mail(foundation, api):
@@ -578,6 +581,9 @@ def export_inputs(foundation, candidate, project, out, read, verifier=None, read
         if switch.get('secretRef') or switch.get('value') not in ('true', 'false'):
             raise SafeFailure('Live review ancestor routing setting is invalid.')
         release['review_ancestor_routing'] = switch['value'] == 'true'
+    capabilities = live_capabilities(live_env(apps['api']))
+    if capabilities is not None:
+        release['enabled_capabilities'] = capabilities
     release['runtime_limits'] = live_runtime_limits(apps['api'])
     inputs = {'foundation': foundation, 'release': release}
     bind_at(candidate, inputs, sha, read_git)
@@ -630,8 +636,7 @@ REVIEW_RECEIVER_CAPABILITY = 'infra/config/release-capabilities/review-assignmen
 
 
 def reads_review_receiver(sha, read_git):
-    paths = read_git('ls-tree', '-r', '-z', '--name-only', sha, '--', REVIEW_RECEIVER_CAPABILITY)
-    return REVIEW_RECEIVER_CAPABILITY.encode() in paths.split(b'\0')
+    return holds_marker(sha, REVIEW_RECEIVER_CAPABILITY, read_git)
 
 
 def rollback(foundation, candidate, mode, rid, project, read, patch, owns, run_git=git,
@@ -658,6 +663,10 @@ def rollback(foundation, candidate, mode, rid, project, read, patch, owns, run_g
     # and the forward return must not skip one either.
     if sha != live_sha and reads_review_receiver(live_sha, read_git) and not reads_review_receiver(sha, read_git):
         raise SafeFailure('Rollback target cannot read stored review receivers; nothing was changed.')
+    unreadable = unreadable_capabilities(live_env(apps['api']), sha, read_git)
+    if unreadable:
+        raise SafeFailure('Rollback target cannot read the data of enabled capabilities: ' + ', '.join(unreadable)
+                          + '; nothing was changed.')
     if fingerprint_at(live_sha, read_git)['migrations'] != candidate['migrations']:
         raise SafeFailure('Rollback would cross a migration; nothing was changed.')
     # The live tag says what the apps run, not what the database holds (owner's review):

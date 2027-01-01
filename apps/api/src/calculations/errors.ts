@@ -30,6 +30,7 @@ export type InputRefusalCode = Extract<
   | 'billed_gcv_out_of_range'
   | 'ncv_out_of_range'
   | 'volume_correction_out_of_range'
+  | 'gas_input_confirmation_required'
 >;
 export type CoverageRefusalCode = Extract<
   CalculationRefusalCode,
@@ -51,6 +52,7 @@ export const INPUT_REFUSAL_CODES: readonly InputRefusalCode[] = [
   'billed_gcv_out_of_range',
   'ncv_out_of_range',
   'volume_correction_out_of_range',
+  'gas_input_confirmation_required',
 ];
 export const COVERAGE_REFUSAL_CODES: readonly CoverageRefusalCode[] = [
   'no_factor',

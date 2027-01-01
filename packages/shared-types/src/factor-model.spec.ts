@@ -1327,6 +1327,11 @@ describe('validateFactorReleaseImport — review round 1', () => {
     );
   });
 
+  it('takes no factor and no conversion per corrected cubic metre: its energy depends on the bill', () => {
+    expect(issuesAt(release({ factors: [factorRow({ normalizedUnit: 'corrected_cubic_metres', factorUnit: 'kgCO2e/std m³', calorificBasis: 'not_applicable' })] }))).toContain('factors[0].normalizedUnit');
+    expect(issuesAt(release({ conversions: [conversionRow({ fromUnit: 'corrected_cubic_metres' })] }))).toContain('conversions[0].fromUnit');
+  });
+
   it('reads a combustion factor per cubic metre as per STANDARD cubic metre', () => {
     expect(
       issuesAt(
@@ -1497,6 +1502,7 @@ describe('review round 1 — pinned tables (qa-auditor)', () => {
       billed_gcv_out_of_range: 400,
       ncv_out_of_range: 400,
       volume_correction_out_of_range: 400,
+      gas_input_confirmation_required: 400,
       no_factor: 422,
       placeholder_refused: 422,
       ambiguous_factor: 409,
@@ -1518,6 +1524,7 @@ describe('review round 1 — pinned tables (qa-auditor)', () => {
       MWh: 'energy',
       cubic_metres: 'metered_volume',
       standard_cubic_metres: 'standard_volume',
+      corrected_cubic_metres: 'corrected_volume',
       therms: 'energy',
       gj: 'energy',
       litres: 'fuel_volume',

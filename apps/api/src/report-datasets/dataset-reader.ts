@@ -188,28 +188,29 @@ export interface CapturedFactsRead {
   cardFuelAttribution: boolean;
 }
 
-/** The capture's clock and the caller's access, read first. */
+/** The snapshot's own time and the caller's access in it. */
 export async function readCaptureContext(
   snapshot: CaptureSnapshot,
   organisationId: string,
   accessibleSubsidiaryIds: readonly string[],
 ): Promise<{ capturedAt: string; organisationName: string; currentAccess: string[] } | null> {
   const db = CaptureSnapshot.txOf(snapshot);
-  // The transaction's start, to the millisecond — the guard compares this
-  // spelling with the stored column.
-  const [clock] = await db.$queryRaw<Array<{ at: string }>>`
-    SELECT pg_catalog.to_char(pg_catalog.transaction_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at`;
+  // To the millisecond, the spelling the guard compares with the stored column.
+  // Neither the transaction's start (the capture may have waited for its lock
+  // since) nor this read's own time (a release may have been withdrawn since):
+  // every fact below stands as of the snapshot.
+  const capturedAt = await CaptureSnapshot.openedAt(snapshot);
   const organisation = await db.organisation.findUnique({
     where: { id: organisationId },
     select: { legalName: true, tradingName: true },
   });
-  if (clock === undefined || organisation === null) return null;
+  if (organisation === null) return null;
   const access = await db.subsidiary.findMany({
     where: { organisationId, id: { in: [...accessibleSubsidiaryIds] } },
     select: { id: true },
   });
   return {
-    capturedAt: clock.at,
+    capturedAt,
     organisationName: reportedNameOf(organisation),
     currentAccess: access.map((s) => s.id).sort(byCodeUnits),
   };

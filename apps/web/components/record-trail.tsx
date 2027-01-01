@@ -30,6 +30,7 @@ import {
   formatTrailChange,
   trailFieldLabel,
   trailKindLabel,
+  trailReason,
   TRAIL_KIND_STYLE,
   type TrailTranslator,
 } from "@/lib/record-trail-view";
@@ -293,7 +294,7 @@ function TrailDialog({
                     {marked && <p className="text-xs font-medium text-primary">{t("marked")}</p>}
                     {event.reason && (
                       <p className="mt-1 text-sm" data-testid="record-trail-reason">
-                        {t("reason", { reason: event.reason })}
+                        {t("reason", { reason: trailReason({ action: event.action, reason: event.reason }, tt) })}
                       </p>
                     )}
                     {event.kind === "edited" && event.changes.length === 0 && (

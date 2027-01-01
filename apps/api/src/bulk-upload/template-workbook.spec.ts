@@ -412,6 +412,23 @@ describe('buildTemplateWorkbook — calculation inputs (LP4-02 PR4)', () => {
     expect(text).not.toMatch(/8[,.]?250|9[,.]?155/);
   });
 
+  it('explains the gas columns as this environment reads them, with no value under either rule', async () => {
+    const reference = async (rule?: 'v2.1' | 'v3.1') => {
+      const lines: string[] = [];
+      (await load(await buildTemplateWorkbook(ENTITIES, rule))).worksheets[1].eachRow((row) => lines.push((row.values as unknown[]).slice(1).map(String).join(' | ')));
+      return lines.join('\n');
+    };
+    const former = await reference();
+    expect(await reference('v2.1')).toBe(former);
+    expect(former).not.toContain('corrected_cubic_metres');
+    const current = await reference('v3.1');
+    expect(current).toMatch(/Natural Gas in Türkiye \| cubic_metres, corrected_cubic_metres, standard_cubic_metres, kWh, MWh/);
+    expect(current).toMatch(/ncvKcalPerSm3 \| Natural Gas: leave blank/);
+    expect(current).toMatch(/billedGcvKcalPerSm3 \| .*Refused for standard_cubic_metres/);
+    expect(current).toMatch(/cvBasis \| Natural Gas in kWh or MWh.*net or gross.*Required for kWh and MWh/);
+    expect(current).not.toMatch(/8[,.]?250|9[,.]?155/);
+  });
+
   it('offers no self-generation column: the pilot imports Electricity as plain grid records (self-gen-model)', async () => {
     const workbook = await load(await buildTemplateWorkbook(ENTITIES));
     const header = (workbook.worksheets[0].getRow(1).values as unknown[]).slice(1).map(String);

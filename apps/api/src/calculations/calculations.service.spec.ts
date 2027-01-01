@@ -2880,7 +2880,9 @@ describe('CalculationsService.compute — the reference vectors of specification
   it.each([
     ['GV-1 grid electricity 2025', { category: 'Electricity', value: 4180.559066, unit: 'kWh' }, '1.814363'],
     ['GV-2 grid electricity 2024', { category: 'Electricity', value: 4180.559066, unit: 'kWh', reportingYear: 2024 }, '1.847807'],
-    ['GV-3 natural gas with a billed GCV of 9,349.174', {
+    // Specification v2.1's formula. v3.1 refuses this shape (D-20261230-05), so it
+    // holds for the former rule alone, which this engine runs with no capability.
+    ['GV-3 natural gas with a billed GCV of 9,349.174, under the former rule', {
       category: 'Natural Gas', value: 73.95310345, unit: 'standard_cubic_metres', parameters: { billedGcvKcalPerSm3: 9349.174 },
     }, '0.140369'],
     ['GV-4 natural gas at the default NCV', { category: 'Natural Gas', value: 100, unit: 'standard_cubic_metres' }, '0.193833'],
@@ -2907,5 +2909,245 @@ describe('CalculationsService.compute — the reference vectors of specification
     expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' })).not.toBe('36.864620');
     expect(await tonnes({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' })).not.toBe('10.090242');
     expect((15973.75 * 2.307825 / 1000).toFixed(6)).toBe('36.864620');
+  });
+});
+
+// feat-natural-gas-v31, tasks 3.1 and 3.2: Türkiye natural gas under both rules.
+describe('CalculationsService.compute — Türkiye natural gas by rule version', () => {
+  const release = makeRelease({ id: 'release-tr-gas', status: 'authoritative', edition: 'TR GAS FIXTURE', ordinal: 202611, publisher: 'SPEC FIXTURE' });
+  const ukRelease = makeRelease({ id: 'release-uk-gas', status: 'authoritative', edition: 'UK GAS FIXTURE', ordinal: 202506, publisher: 'SPEC FIXTURE' });
+  const parameter = (key: string, value: number) => ({
+    id: `${key}-tr-gas`, releaseId: release.id, key, subject: null, value, unit: 'kcal/Sm3', isDefault: true,
+    source: 'SPEC FIXTURE', methodology: null, release: { edition: release.edition },
+  });
+  let prisma: FactorPrismaMock;
+  let engine: CalculationsService;
+
+  beforeEach(() => {
+    prisma = createFactorPrismaMock();
+    const row = { category: 'Natural Gas', activityType: 'natural_gas', scope: 1, normalizedUnit: 'kWh' } as const;
+    useFactor(
+      prisma,
+      makeFactor({ ...row, id: 'factor-tr-gas', release, geographyCode: 'TR', reportingYear: 2026, dataYear: 2026, calorificBasis: 'net', factorValue: 0.20215548 }),
+      makeFactor({ ...row, id: 'factor-uk-gas', release: ukRelease, geographyCode: 'UK', reportingYear: 2026, dataYear: 2026, calorificBasis: 'gross', factorValue: 0.18 }),
+    );
+    prisma.library.conversions = [
+      makeConversion({ id: 'conversion-tr-gas', release, geographyCode: 'TR', reportingYear: 2026, dataYear: 2026, fromUnit: 'standard_cubic_metres', multiplier: 9.588333, calorificBasis: 'net' }),
+      makeConversion({ id: 'conversion-uk-gas', release: ukRelease, geographyCode: 'UK', reportingYear: 2026, dataYear: 2026, fromUnit: 'cubic_metres', multiplier: 11.36, calorificBasis: 'gross' }),
+    ];
+    prisma.library.parameters = [
+      parameter('reference_ncv', 8250), parameter('reference_gcv', 9155), parameter('billed_gcv_min', 8100), parameter('billed_gcv_max', 10427),
+    ];
+    engine = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS);
+  });
+
+  const gas = (value: number, unit: string, parameters?: Record<string, unknown>, geographyCode = 'TR') =>
+    ({ category: 'Natural Gas', geographyCode, reportingYear: 2026, value, unit, parameters }) as never;
+
+  // The engine's whole output before the v3.1 chains were written. The v2.1 rule
+  // must keep all of them; v3.1 changes gross energy alone.
+  const RECORDED = {
+    'm3-blank': gas(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2 }),
+    'sm3-plain': gas(100, 'standard_cubic_metres'),
+    'sm3-at-8250': gas(100, 'standard_cubic_metres', { ncvKcalPerSm3: 8250 }),
+    'net-kwh': gas(12000, 'kWh', { cvBasis: 'net' }),
+    'net-mwh': gas(12, 'MWh', { cvBasis: 'net' }),
+    'gross-kwh': gas(12000, 'kWh', { cvBasis: 'gross' }),
+    'uk-m3': gas(1000, 'cubic_metres', undefined, 'UK'),
+    'uk-kwh': gas(1000, 'kWh', undefined, 'UK'),
+  } as const;
+
+  const recorded = JSON.parse(readFileSync(resolve(__dirname, 'gas-before-v31.snapshot.json'), 'utf8')) as Record<string, unknown>;
+
+  it.each(Object.entries(RECORDED))('v2.1 keeps the recorded calculation of %s', async (name, input) => {
+    expect(JSON.stringify(await engine.compute(input))).toBe(JSON.stringify(recorded[name]));
+  });
+
+  it.each(Object.entries(RECORDED).filter(([name]) => name !== 'gross-kwh'))('v3.1 keeps the recorded calculation of %s, field by field', async (name, input) => {
+    expect(JSON.stringify(await engine.compute(input, { gasRule: 'v3.1' }))).toBe(JSON.stringify(recorded[name]));
+  });
+
+  const v31 = async (input: never) => (await engine.compute(input, { gasRule: 'v3.1' })) as CalculationResultV3;
+  const inputsOf = (result: CalculationResultV3) => Object.fromEntries(result.parameters.map((p) => [p.name, [p.value, p.origin]]));
+  const refusal = (input: never, gasRule: 'v2.1' | 'v3.1' = 'v3.1') =>
+    engine.compute(input, { gasRule }).then(
+      () => null,
+      (e: { code?: string; getResponse?: () => { params?: unknown } }) => ({ code: e.code, params: e.getResponse?.().params }),
+    );
+
+  it('takes the rule from the environment, and from no other place', async () => {
+    const input = gas(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 });
+    const enabled = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS, new Set(['natural_gas_v31'] as const));
+    expect([engine.gasRule, enabled.gasRule]).toEqual(['v2.1', 'v3.1']);
+    expect(((await enabled.compute(input)) as CalculationResultV3).tCo2e.toFixed(6)).toBe('2.388248');
+    expect(((await engine.compute(input)) as CalculationResultV3).tCo2e).toBeLessThan(2.326);
+  });
+
+  it('normalises a billed m³: 1,232.113599 Sm³ and 2.388248 t, every value named', async () => {
+    const result = await v31(gas(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 }));
+    expect(result.tCo2e.toFixed(6)).toBe('2.388248');
+    const inputs = inputsOf(result);
+    expect(inputs).toEqual({
+      billedGcvKcalPerSm3: [9400, 'user'],
+      ncvKcalPerSm3: [8250, 'default'],
+      volumeCorrectionFactor: [1.2, 'user'],
+      correctedVolumeStdM3: [1200, 'derived'],
+      normalisedVolumeSm3: [expect.closeTo(1232.113599, 6), 'derived'],
+    });
+    // The named values reproduce the figure, and the row prices the Sm³ unchanged.
+    expect((inputs.normalisedVolumeSm3[0] as number) * 9.588333 * 0.20215548 / 1000).toBeCloseTo(result.tCo2e, 12);
+    expect(result.conversion?.multiplier).toBe(9.588333);
+    expect(result.conversionFactor! * 1000).toBeCloseTo(result.normalizedValue, 8);
+    expect(result.parameterRows.map((r) => r.key)).toEqual(['reference_ncv', 'reference_gcv', 'billed_gcv_min', 'billed_gcv_max']);
+    // Reports group factors by this text, so it holds no value a person typed.
+    expect(result.conversionBasis).toBe(((await v31(gas(100, 'standard_cubic_metres')))).conversionBasis);
+  });
+
+  it('prices std m³ as the same metered volume, and names no corrected volume it did not derive', async () => {
+    const metered = await v31(gas(1000, 'cubic_metres', { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 }));
+    const corrected = await v31(gas(1200, 'corrected_cubic_metres', { billedGcvKcalPerSm3: 9400 }));
+    expect(corrected.kgCo2e).toBe(metered.kgCo2e);
+    expect(Object.keys(inputsOf(corrected))).toEqual(['billedGcvKcalPerSm3', 'ncvKcalPerSm3', 'normalisedVolumeSm3']);
+    expect(corrected.inputUnit).toBe('corrected_cubic_metres');
+  });
+
+  it('reads a blank billed value as the reference, and says so on std m³', async () => {
+    for (const [unit, own] of [['cubic_metres', { volumeCorrectionFactor: 1.2 }], ['corrected_cubic_metres', {}]] as const) {
+      const blank = await v31(gas(1000, unit, own));
+      const stated = await v31(gas(1000, unit, { ...own, billedGcvKcalPerSm3: 9155 }));
+      expect(blank.kgCo2e, unit).toBe(stated.kgCo2e);
+    }
+    expect(inputsOf(await v31(gas(1000, 'corrected_cubic_metres'))).billedGcvKcalPerSm3).toEqual([9155, 'default']);
+  });
+
+  it('gives more energy for a richer gas, at every step of the accepted range', async () => {
+    for (const [unit, own] of [['cubic_metres', { volumeCorrectionFactor: 1.2 }], ['corrected_cubic_metres', {}]] as const) {
+      const figures: number[] = [];
+      for (const billedGcvKcalPerSm3 of [8100, 8250, 9155, 9400, 10427]) figures.push((await v31(gas(1000, unit, { ...own, billedGcvKcalPerSm3 }))).kgCo2e);
+      expect(figures, unit).toEqual([...figures].sort((a, b) => a - b));
+      expect(new Set(figures).size, unit).toBe(figures.length);
+    }
+  });
+
+  it('converts gross energy through the invoice constant: 1,127.819549 Sm³ and 2.186091 t', async () => {
+    const kwh = await v31(gas(12000, 'kWh', { cvBasis: 'gross' }));
+    expect(kwh.tCo2e.toFixed(6)).toBe('2.186091');
+    expect(inputsOf(kwh)).toEqual({
+      grossKwhPerSm3: [10.64, 'default'],
+      normalisedVolumeSm3: [expect.closeTo(1127.819549, 6), 'derived'],
+      grossToNetRatio: [expect.closeTo((8250 * 4.184) / 3600 / 10.64, 12), 'derived'],
+    });
+    expect(kwh.conversion).toBeNull();
+    expect(kwh.parameterRows.map((r) => r.key)).toEqual(['reference_ncv']);
+    expect(kwh.conversionBasis).toMatch(/10\.64 kWh per Sm³.*specification v3\.1 §1 \(D-20261230-05\)/);
+    expect(kwh.conversionBasis).not.toMatch(/12000|1127/);
+    const mwh = await v31(gas(12, 'MWh', { cvBasis: 'gross' }));
+    expect(mwh.kgCo2e).toBeCloseTo(kwh.kgCo2e, 9);
+    expect(inputsOf(mwh).normalisedVolumeSm3).toEqual([expect.closeTo(1127.819549, 6), 'derived']);
+  });
+
+  it('applies the correction factor once, and never assumes one', async () => {
+    const at = async (volumeCorrectionFactor: number) => (await v31(gas(1000, 'cubic_metres', { volumeCorrectionFactor, billedGcvKcalPerSm3: 9400 }))).kgCo2e;
+    expect(await at(2)).toBeCloseTo(2 * (await at(1)), 8);
+    expect((await refusal(gas(1000, 'cubic_metres', { billedGcvKcalPerSm3: 9400 })))?.code).toBe('no_conversion');
+    for (const volumeCorrectionFactor of [0.74, 30.01]) {
+      for (const billedGcvKcalPerSm3 of [undefined, 9400]) {
+        expect((await refusal(gas(1000, 'cubic_metres', { volumeCorrectionFactor, billedGcvKcalPerSm3 })))?.code).toBe('volume_correction_out_of_range');
+      }
+    }
+  });
+
+  it('keeps the release\'s range for a billed value on both volumes', async () => {
+    for (const billedGcvKcalPerSm3 of [8099.9, 10427.1]) {
+      expect((await refusal(gas(1, 'cubic_metres', { volumeCorrectionFactor: 1, billedGcvKcalPerSm3 })))?.code).toBe('billed_gcv_out_of_range');
+      expect((await refusal(gas(1, 'corrected_cubic_metres', { billedGcvKcalPerSm3 })))?.code).toBe('billed_gcv_out_of_range');
+    }
+  });
+
+  it('stores no figure that is not finite, and none from a value too large', async () => {
+    expect(await refusal(gas(1e308, 'cubic_metres', { volumeCorrectionFactor: 30, billedGcvKcalPerSm3: 9400 }))).not.toBeNull();
+    expect(await refusal(gas(1e308, 'MWh', { cvBasis: 'gross' }))).not.toBeNull();
+    const zero = await v31(gas(0, 'corrected_cubic_metres', { billedGcvKcalPerSm3: 9400 }));
+    expect([zero.kgCo2e, inputsOf(zero).normalisedVolumeSm3[0]]).toEqual([0, 0]);
+  });
+
+  const AMBIGUOUS = [
+    ['sm3_billed_gcv', 'standard_cubic_metres', { billedGcvKcalPerSm3: 9400 }],
+    ['sm3_ncv', 'standard_cubic_metres', { ncvKcalPerSm3: 8100 }],
+    ['m3_ncv', 'cubic_metres', { volumeCorrectionFactor: 1.2, ncvKcalPerSm3: 8250 }],
+  ] as const;
+
+  it.each(AMBIGUOUS)('refuses the shape %s with its own code, and v2.1 still prices it', async (shape, unit, parameters) => {
+    expect(await refusal(gas(1000, unit, parameters))).toEqual({ code: 'gas_input_confirmation_required', params: { shape } });
+    expect(await refusal(gas(1000, unit, parameters), 'v2.1')).toBeNull();
+    // A stored record's own unit is no exception: an edit of another field asks again.
+    await expect(engine.compute(gas(1000, unit, parameters), { gasRule: 'v3.1', enforceCategoryUnit: false })).rejects.toMatchObject({ code: 'gas_input_confirmation_required' });
+  });
+
+  it('never asks a figure outside Türkiye which unit was meant', async () => {
+    expect((await refusal(gas(1000, 'cubic_metres', { ncvKcalPerSm3: 8250 }, 'UK')))?.code).toBe('parameters_not_applicable');
+  });
+
+  it.each([
+    ['a factor on std m³', 'corrected_cubic_metres', { volumeCorrectionFactor: 1.2 }],
+    ['an NCV on std m³', 'corrected_cubic_metres', { ncvKcalPerSm3: 8250 }],
+    ['a basis on std m³', 'corrected_cubic_metres', { cvBasis: 'gross' }],
+    ['a factor on Sm³', 'standard_cubic_metres', { volumeCorrectionFactor: 1.2 }],
+    ['a basis on m³', 'cubic_metres', { volumeCorrectionFactor: 1.2, cvBasis: 'net' }],
+    ['a billed value on kWh', 'kWh', { cvBasis: 'gross', billedGcvKcalPerSm3: 9400 }],
+    ['an index on std m³', 'corrected_cubic_metres', { meterIndexFirst: 0 }],
+    ['an index on Sm³', 'standard_cubic_metres', { meterIndexLast: 10 }],
+    ['an index on kWh', 'kWh', { cvBasis: 'net', meterIndexLast: 10 }],
+  ] as const)('refuses %s', async (_what, unit, parameters) => {
+    expect((await refusal(gas(1, unit, parameters)))?.code).toBe('parameters_not_applicable');
+  });
+
+  it('takes indexes on m³ and reading dates on any unit, prices neither and echoes neither', async () => {
+    const dates = { readingDateFirst: '2026-01-31', readingDateLast: '2026-02-28' };
+    for (const [unit, own] of [['cubic_metres', { volumeCorrectionFactor: 1.2, meterIndexFirst: 990, meterIndexLast: 12 }], ['corrected_cubic_metres', {}],
+      ['standard_cubic_metres', {}], ['kWh', { cvBasis: 'net' }], ['MWh', { cvBasis: 'gross' }]] as const) {
+      const { meterIndexFirst: _f, meterIndexLast: _l, ...priced } = own as Record<string, unknown>;
+      expect(JSON.stringify(await v31(gas(7, unit, { ...own, ...dates }))), unit).toBe(JSON.stringify(await v31(gas(7, unit, priced))));
+    }
+  });
+
+  it('under v2.1 takes neither std m³ nor the four new inputs, chosen now or stored', async () => {
+    expect((await refusal(gas(1, 'corrected_cubic_metres'), 'v2.1'))?.code).toBe('unit_not_for_category');
+    await expect(engine.compute(gas(1, 'corrected_cubic_metres'), { gasRule: 'v2.1', enforceCategoryUnit: false })).rejects.toMatchObject({ code: 'unit_not_for_category' });
+    for (const input of [{ meterIndexFirst: 1 }, { meterIndexLast: 1 }, { readingDateFirst: '2026-01-31' }, { readingDateLast: '2026-01-31' }]) {
+      expect((await refusal(gas(1, 'cubic_metres', { volumeCorrectionFactor: 1.2, ...input }), 'v2.1'))?.code).toBe('parameters_not_applicable');
+      expect((await refusal(gas(1, 'kWh', { cvBasis: 'net', ...input }), 'v2.1'))?.code).toBe('parameters_not_applicable');
+    }
+  });
+
+  it('offers std m³ to Türkiye natural gas alone', async () => {
+    expect((await refusal(gas(1, 'corrected_cubic_metres', undefined, 'UK')))?.code).toBe('unit_not_for_category');
+    for (const category of ['Water', 'Fugitive Gas', 'Electricity']) {
+      expect((await refusal({ category, geographyCode: 'TR', reportingYear: 2026, value: 1, unit: 'corrected_cubic_metres' } as never))?.code, category).toBe('unit_not_for_category');
+    }
+    // An unmapped category has no unit list; no factor reaches the unit either.
+    expect((await refusal({ category: 'Waste', geographyCode: 'TR', reportingYear: 2026, value: 1, unit: 'corrected_cubic_metres' } as never))?.code).not.toBeUndefined();
+  });
+
+  it('tells the form its rule and the invoice constant for Türkiye gas alone, whether or not a release resolves', async () => {
+    const enabled = new CalculationsService(prisma as unknown as PrismaService, ALLOW_PLACEHOLDERS, new Set(['natural_gas_v31'] as const));
+    const query = { category: 'Natural Gas', geographyCode: 'TR', year: 2026 };
+    const naturalGas = { rule: 'v3.1', grossKwhPerSm3: 10.64 };
+    for (const unit of [undefined, 'cubic_metres', 'corrected_cubic_metres', 'standard_cubic_metres', 'kWh']) {
+      const answer = await enabled.releaseParameters({ ...query, ...(unit ? { unit } : {}) });
+      expect(answer.naturalGas, unit).toEqual(naturalGas);
+      expect(answer.parameters.filter((p) => p.key.startsWith('reference')).map((p) => p.value), unit).toEqual([9155, 8250]);
+    }
+    expect(await enabled.releaseParameters({ ...query, unit: 'therms' })).toEqual({ release: null, parameters: [], naturalGas });
+    expect(await enabled.releaseParameters({ ...query, year: 1990 })).toEqual({ release: null, parameters: [], naturalGas });
+    expect(await enabled.releaseParameters({ ...query, geographyCode: 'UK' })).toEqual({ release: null, parameters: [] });
+    expect(await enabled.releaseParameters({ ...query, category: 'Electricity' })).toEqual({ release: null, parameters: [] });
+    // The former rule answers as it did, and knows no std m³.
+    expect(await engine.releaseParameters(query)).not.toHaveProperty('naturalGas');
+    expect(await engine.releaseParameters({ ...query, unit: 'corrected_cubic_metres' })).toEqual({ release: null, parameters: [] });
+  });
+
+  it('still refuses therms and GJ for Türkiye gas', async () => {
+    for (const unit of ['therms', 'gj']) expect((await refusal(gas(1, unit)))?.code).toBe('calorific_basis_mismatch');
   });
 });

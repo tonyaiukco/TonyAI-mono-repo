@@ -50,7 +50,7 @@ def _validate_application(foundation, release):
     from public_hosts import validate_public_hosts
     validate_public_hosts(foundation.get('public_hosts'))
     expected = {'source_sha', 'release_id', 'supabase_project_ref', 'api_digest', 'web_digest', 'database_secret_version', 'backend_secret_version', 'storage_cleanup_hold', 'storage_sweep_interval_seconds'}
-    if set(release) - {'runtime_limits', 'mail', 'registration', 'evidence_assistant', 'review_ancestor_routing'} != expected:
+    if set(release) - {'runtime_limits', 'mail', 'registration', 'evidence_assistant', 'review_ancestor_routing', 'enabled_capabilities'} != expected:
         raise SafeFailure('Release has missing or unknown fields; secret values are prohibited.')
     patterns = {'source_sha': r'[a-f0-9]{40}', 'release_id': r'[a-z][a-z0-9-]{0,29}',
                 'supabase_project_ref': r'[a-z]{20}', 'api_digest': r'sha256:[a-f0-9]{64}',
@@ -73,6 +73,8 @@ def _validate_application(foundation, release):
     validate_registration(foundation, release)
     from evidence_assistant_settings import validate_evidence_assistant
     validate_evidence_assistant(release)
+    from release_capabilities import validate_capabilities
+    validate_capabilities(release)
     return foundation, release
 
 
@@ -196,6 +198,8 @@ if __name__ == '__main__':
     parser.add_argument('--inputs', required=True)
     args = parser.parse_args()
     try:
+        if (args.lane, args.action) == ('application', 'apply'):
+            raise SafeFailure('Apply the application through deploy-apps.sh: it checks what is live and drains the API first.')
         invoke(args.lane, args.backend, args.inputs, args.action)
     except SafeFailure as error:
         sys.exit('FAIL: ' + str(error))

@@ -30,6 +30,7 @@ subscription refusal stay unchanged. Example inputs are placeholders, not live c
 | [17 — Deploy Production](runbooks/17-production-deploy.md) | release to production, change a setting, change the Auth policy |
 | [05 — Rotation](runbooks/05-rotation.md) | rotate a secret, run the owner reconciliation check, use the factor loader's login, recover state or a vault |
 | [06 — Operations](runbooks/06-operations.md) | read readiness and alerts, plan a migration's compatibility |
+| [18 — Gas recalculation](runbooks/18-gas-recalculation.md) | enable the v3.1 natural gas rule in an environment and correct its approved 2026 records, once |
 
 **Building or restoring an environment** (QA was built with these)
 

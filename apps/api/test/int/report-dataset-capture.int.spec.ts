@@ -36,7 +36,7 @@ import { PrismaService } from '../../src/prisma/prisma.service';
 import { reportDatasetFingerprint } from '../../src/report-datasets/dataset-fingerprint';
 import { listDatasetSummaries, readDatasetContent } from '../../src/report-datasets/dataset-store';
 import { ReportDatasetsService } from '../../src/report-datasets/report-datasets.service';
-import { apiTokenIssuer, attachEvidence, backendPid, connect, connectLoader, connectOwner, createRecord, createTenant, holdBefore, settledOrBlocked, withRollback, type Tenant } from './db';
+import { apiTokenIssuer, attachEvidence, backendPid, connect, connectLoader, connectOwner, connectSlowed, createRecord, createTenant, holdBefore, settledOrBlocked, withRollback, type Tenant } from './db';
 import { ABORTED_AFTER_AUDIT, abortAfterAuditClient, failingAuditClient, INJECTED_AUDIT_FAILURE } from './services';
 
 const JWT_SECRET = randomBytes(32).toString('hex');
@@ -585,8 +585,8 @@ describe('a failed capture', () => {
   it('whose evidence passes the cap between its count and its snapshot is refused by the snapshot — frozen, audited once, no dataset (Codex)', async () => {
     const boundaryId = await openVersion();
     const record = await createRecord(owner, t, { locationId: L1, reportingYear: YEAR });
-    const open = CaptureSnapshot.open.bind(CaptureSnapshot);
-    const snapshot = vi.spyOn(CaptureSnapshot, 'open').mockImplementationOnce(async tx => {
+    const open = CaptureSnapshot.openStamped.bind(CaptureSnapshot);
+    const snapshot = vi.spyOn(CaptureSnapshot, 'openStamped').mockImplementationOnce(async tx => {
       await attachEvidence(ownerB, t, [record.id]);
       await attachEvidence(ownerB, t, [record.id]);
       return open(tx);
@@ -677,6 +677,69 @@ describe("a capture's one snapshot", () => {
       // The figures are the records' own, unrecalculated.
       expect(second.records.find((r) => r.id === records[1].id)?.calculation).toEqual(first.records.find((r) => r.id === records[1].id)?.calculation);
     } finally {
+      await dropRelease(release);
+    }
+  });
+});
+
+describe("a capture's time is its snapshot's", () => {
+  const withdraw = (release: string) => ownerB.$executeRaw`UPDATE factor_releases
+    SET status = 'withdrawn', withdrawn_at = clock_timestamp(), withdrawn_by = 'int-test', withdrawal_reason = 'Int-test erratum'
+    WHERE id = ${release}::uuid`;
+  /** The standing the dataset states, and whether its time is the withdrawal's or later. */
+  async function standing(datasetId: string, release: string) {
+    const dataset = JSON.parse((await stored(datasetId)).content) as ReportDataset;
+    const { withdrawnAt } = await owner.factorRelease.findUniqueOrThrow({ where: { id: release }, select: { withdrawnAt: true } });
+    const [named] = dataset.provenance.releases;
+    expect(named.id).toBe(release);
+    return { status: named.status, after: Date.parse(dataset.capturedAt) >= withdrawnAt!.getTime() };
+  }
+
+  it('states an earlier time than a withdrawal it did not see, and a later one than a withdrawal it did', async () => {
+    const release = await fixtureRelease(YEAR + 1);
+    const open = CaptureSnapshot.open.bind(CaptureSnapshot);
+    const opening = vi.spyOn(CaptureSnapshot, 'open').mockImplementationOnce(async (tx) => {
+      const snapshot = await open(tx);
+      await withdraw(release);
+      return snapshot;
+    });
+    try {
+      const boundaryId = await openVersion(YEAR + 1);
+      await yearOfRecords(YEAR + 1);
+      const first = summaryOf(await capture(admin(), { boundaryId }));
+      expect(await standing(first.datasetId, release)).toEqual({ status: 'fixture', after: false });
+      const second = summaryOf(await capture(admin(), { boundaryId }));
+      expect(await standing(second.datasetId, release)).toEqual({ status: 'withdrawn', after: true });
+    } finally {
+      opening.mockRestore();
+      await dropRelease(release);
+    }
+  });
+
+  it('agrees with its snapshot also over a slow line, where a query is sent and run in two trips', async () => {
+    const release = await fixtureRelease(YEAR + 1);
+    const line = await connectSlowed();
+    const open = CaptureSnapshot.openStamped.bind(CaptureSnapshot);
+    let withdrawal: Promise<unknown> = Promise.resolve();
+    const opening = vi.spyOn(CaptureSnapshot, 'openStamped').mockImplementationOnce(async (tx) => {
+      line.slow(400);
+      withdrawal = new Promise((r) => setTimeout(r, 200)).then(() => withdraw(release));
+      const snapshot = await open(tx);
+      line.slow(0);
+      return snapshot;
+    });
+    try {
+      const boundaryId = await openVersion(YEAR + 1);
+      await yearOfRecords(YEAR + 1);
+      const service = new ReportDatasetsService(line.client, new AuditService(line.client));
+      const { datasetId } = await service.capture(await withAccess(admin()), { boundaryId });
+      await withdrawal;
+      const stated = await standing(datasetId, release);
+      expect(stated.after).toBe(stated.status === 'withdrawn');
+    } finally {
+      opening.mockRestore();
+      await withdrawal;
+      await line.close();
       await dropRelease(release);
     }
   });

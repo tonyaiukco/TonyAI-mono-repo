@@ -8,6 +8,8 @@
   "noSubsidiaries": "Hesabınızın erişebildiği bir bağlı şirket yok.",
   "location": "Konum",
   "wholeCompany": "Bağlı şirketin tamamı",
+  "locationClosed": "Önceki girişte kullanılan konum kapatıldı. Bir konum seçin.",
+  "chooseLocation": "Konum seçin",
   "category": "Kategori",
   "fuelOrGas": "Yakıt veya gaz",
   "vehicleMode": "Araç kullanım modu veya gemi yakıtı",
@@ -138,6 +140,7 @@
       "derived": "faturadaki üst ısıl değerden türetildi"
     },
     "volumeCorrection": " Hacim düzeltme katsayısı: {factor}.",
+    "billedGcv": " Üst ısıl değer: {gcv} kcal/Sm³ ({origin}).",
     "sealedOn": "Paketin mühürlenme tarihi: {date}."
   },
   "inputs": {
@@ -202,7 +205,71 @@
       "netOption": "Net {unit} (alt ısıl değer)",
       "help": "Türkiye'de doğal gaz faturaları enerjiyi üst ısıl değer üzerinden belirtir; bu nedenle varsayılan olarak o seçilidir. Net seçeneğini yalnızca faturanız miktarın alt ısıl değer üzerinden olduğunu söylüyorsa seçin.",
       "missing": "Miktarın hesaplanıp kaydedilebilmesi için faturanın ısıl değer esasını seçin: net veya brüt.",
-      "derivedNet": "≈ {net} {unit} net üzerinden fiyatlanır: × {ratio} ({ncv} / {gcv} kcal/Sm³), {publisher} {edition} sürümünün referans oranı."
+      "derivedNet": "≈ {net} {unit} net üzerinden fiyatlanır: × {ratio} ({ncv} / {gcv} kcal/Sm³), {publisher} {edition} sürümünün referans oranı.",
+      "derivedNetInvoice": "≈ {net} {unit} net üzerinden hesaplanır: ÷ {constant} kWh/Sm³, ardından {ncv} kcal/Sm³ (toplamda × {ratio}); referans alt ısıl değer: {publisher} {edition}."
+    },
+    "gas": {
+      "units": {
+        "cubic_metres": "Metreküp — m³",
+        "corrected_cubic_metres": "Düzeltilmiş hacim — std m³",
+        "standard_cubic_metres": "Normalize — Sm³ (9.155 kcal)"
+      },
+      "indexFirst": "İlk endeks",
+      "indexLast": "Son endeks",
+      "indexHelp": "İsteğe bağlı. Faaliyet değeri boşsa farkları yazılır.",
+      "indexReversed": "Son endeks ilk endeksten küçük. Sayaç değiştiyse ya da başa döndüyse hacmi elle girin.",
+      "indexDifference": "Son endeks − İlk endeks = {difference} m³",
+      "indexMismatch": "Endeks farkı {difference} m³; girilen değer {value} m³.",
+      "useDifference": "Endeks farkını kullan",
+      "factorHelp": "Faturada “Basınç düzeltme katsayısı” olarak yazar.",
+      "factorMissing": "Hacim düzeltme katsayısını girin. Faturada “Basınç düzeltme katsayısı” olarak yazar.",
+      "gcvHelp": "İsteğe bağlı: faturadaki ortalama fiili üst ısıl değer. Boşsa {value} kcal/Sm³ kullanılır.",
+      "gcvHelpUnknown": "İsteğe bağlı: faturadaki ortalama fiili üst ısıl değer.",
+      "ncvFixed": "Sabittir: bu birim zaten 9.155 kcal'e göre normalize edilmiş hacimdir.",
+      "info": {
+        "standard": "Sayaçtan m³ olarak okunan hacmi düzeltilmiş hacme (std m³) çevirir: 15 °C ve 1013,25 mbar koşulundaki gaz.",
+        "arithmetic": "Sayaç değeri × katsayı = std m³. Faturadaki üst ısıl değer bunu 9.155 kcal'e göre Sm³'e normalize eder.",
+        "standardUnit": "Faturada yazan düzeltilmiş tüketimi giriyorsanız birim olarak std m³ seçin ve katsayı girmeyin."
+      },
+      "readingDateFirst": "İlk okuma tarihi",
+      "readingDateLast": "Son okuma tarihi",
+      "readingDateIssues": {
+        "incomplete_first": "Bu tarih eksik ya da takvimde yok. Tamamlayın ya da boş bırakmak için silin.",
+        "incomplete_last": "Bu tarih eksik ya da takvimde yok. Tamamlayın ya da boş bırakmak için silin.",
+        "invalid_first": "1900 ile 2099 arasında bir tarih girin ya da boş bırakın.",
+        "invalid_last": "1900 ile 2099 arasında bir tarih girin ya da boş bırakın.",
+        "reversed": "Son okuma tarihi ilk okuma tarihinden önce."
+      },
+      "readingDatesRefused": "Ek bağlamdaki okuma tarihlerini düzeltin.",
+      "previewWaitsFactor": "Canlı tCO₂e değerini görmek için hacim düzeltme katsayısını girin.",
+      "previewWaitsUnit": "Canlı tCO₂e değerini görmek için birimi seçin.",
+      "correctedVolume": "Düzeltilmiş hacim (std m³)",
+      "invoiceEnergy": "Fatura enerjisi (kWh)",
+      "comparison": "Faturayla karşılaştırmak içindir. Bu iki değer hesaba girmez.",
+      "confirm": {
+        "title": "Bu kaydı faturayla karşılaştırın",
+        "sm3_billed_gcv": "Kayıtlı değer: {value} Sm³, faturadaki üst ısıl değer {gcv} kcal/Sm³. Miktar düzeltilmiş hacim (std m³) ya da 9.155 kcal'e göre zaten normalize edilmiş hacim (Sm³) olabilir.",
+        "sm3_ncv": "Kayıtlı değer: {value} Sm³, alt ısıl değer {ncv} kcal/Sm³. Sm³ artık her zaman 9.155 kcal'e göre normalize edilmiş hacimdir; alt ısıl değeri 8.250 kcal/Sm³'tür.",
+        "m3_ncv": "Kayıtlı değer: {value} m³, alt ısıl değer {ncv} kcal/Sm³. m³ olarak girilen hacim artık alt ısıl değer almaz; faturadaki üst ısıl değer girilir ya da boş bırakılır.",
+        "choose": "Birimi faturada yazdığı gibi seçin. Kayıtlı değer kalır; faturada farklıysa düzeltin.",
+        "chosen": "Birim seçildi. Formda artık görünmeyen kayıtlı değer, kaydettiğinizde silinir."
+      },
+      "confirmTyped": {
+        "title": "Bu girişi faturayla karşılaştırın",
+        "sm3_billed_gcv": "Girilen değer: {value} Sm³, faturadaki üst ısıl değer {gcv} kcal/Sm³. Miktar düzeltilmiş hacim (std m³) ya da 9.155 kcal'e göre zaten normalize edilmiş hacim (Sm³) olabilir.",
+        "sm3_ncv": "Girilen değer: {value} Sm³, alt ısıl değer {ncv} kcal/Sm³. Sm³ artık her zaman 9.155 kcal'e göre normalize edilmiş hacimdir; alt ısıl değeri 8.250 kcal/Sm³'tür.",
+        "m3_ncv": "Girilen değer: {value} m³, alt ısıl değer {ncv} kcal/Sm³. m³ olarak girilen hacim artık alt ısıl değer almaz; faturadaki üst ısıl değer girilir ya da boş bırakılır.",
+        "choose": "Birimi faturada yazdığı gibi seçin. Girdiğiniz değer kalır; faturada farklıysa düzeltin.",
+        "chosen": "Birim seçildi. Formda artık görünmeyen değer kaydedilmez."
+      },
+      "chooseUnit": "Birimi seçin",
+      "ruleUnread": "Bu kayıtta, faktör sürümünün referans değerleri olmadan gösterilemeyen girdiler var ve bu değerler yüklenemedi. Kayıt, değerler yüklenince kaydedilebilir.",
+      "ruleFormer": "Bu kayıtta bu ortamın şu anda kabul etmediği girdiler var. Şimdi kaydedilirse silinecekleri için kayıt kaydedilemez.",
+      "ruleFormerLeave": "Başka bir kayıt için önce başka bir kategori seçin.",
+      "moveRefused": "Bu kayıtta yalnızca Türkiye'deki konumlarda tutulan sayaç endeksleri veya okuma tarihleri var. Türkiye'de bir konum seçin ya da kaydı taşımadan önce orada bu alanları temizleyin. Endeksler m³ biriminde görünür.",
+      "moveUnconfirmed": "Miktar iki şekilde okunabilir. Kaydı taşımadan önce Türkiye'de bir konum ve faturada yazan birimi seçin.",
+      "restored": "Doğalgaz girişi bıraktığınız gibi geri geldi.",
+      "ruleRetry": "Yeniden dene"
     },
     "selfGeneration": {
       "title": "Sayaç arkası öz üretim",
@@ -238,6 +305,7 @@
       "removalNotice": "Başka bir kategoride kaydetmek, bu kaydın öz üretim bilgilerini siler."
     },
     "basisReset": "Bu miktar net ısıl değer esasındaydı. Türkiye kuralları dışında enerji faturası brüt olarak fiyatlanır; faturadaki brüt miktarı girin.",
+    "basisAfterSave": "Miktar temizlendi: kaydetme, bu kaydı gösterilenden başka bir ısıl değer esasına geçirdi. Esası kontrol edip miktarı yeniden girin.",
     "recalculatedOnSave": "Siz düzenlerken faktör sürümü değişti. Değerler güncel sürümle yeniden hesaplanıyor.",
     "unitChangeReset": "Miktar temizlendi: bir birim için girilen sayı başka bir birimde aynı sayı değildir. Miktarı yeni birimle girin.",
     "categoryReset": "Kategoriyle birlikte miktar temizlendi: yeni kategori için miktarı girin.",
@@ -469,6 +537,7 @@
     "scopeLine": "Kapsam {scope} · {kg} kgCO₂e",
     "unitConverted": "Faktör uygulanmadan önce birim {from} biriminden {to} birimine dönüştürüldü.",
     "grossToNet": "Brüt enerji miktarı, faktör uygulanmadan önce faktör sürümünün referans oranıyla (× {ratio}) nete indirildi.",
+    "grossToNetInvoice": "Üst ısıl değere göre enerji: ÷ {constant} kWh/Sm³, ardından faktör sürümünün referans alt ısıl değeriyle (toplamda × {ratio}) nete indirilir; faktör bundan sonra uygulanır.",
     "invoiceRequired": "Bu kaydı yine de kaydedip gönderebilirsiniz. Gönderilmeden önce bir fatura gereklidir; emisyon faktörü olmadığından tüketilen miktarın tek kaydı faturadır.",
     "invoiceCompleteness": "Tek bir ay için bir konuma kaydedildiğinde, o konumun fatura tamlığına da sayılır — tamlık hesaplanan değerden değil, faturadan ölçülür."
   },

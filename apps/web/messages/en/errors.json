@@ -11,6 +11,7 @@
     "variance_reason_required": "Needs a variance reason",
     "record_in_batch": "Belongs to a fuel batch — submit the batch",
     "calculation_stale": "Figure out of date",
+    "gas_input_confirmation_required": "Gas inputs need the invoice",
     "unexpected": "Could not be submitted",
     "category_outside_boundary": "Outside the declared inventory boundary",
     "category_not_granted": "Category no longer assigned to you"
@@ -78,6 +79,7 @@
     "parameter_missing": "The factor release is missing a value this calculation needs. Contact your administrator.",
     "ncv_out_of_range": "The net calorific value is outside the range the factor release accepts. Check the value and its unit (kcal/Sm³).",
     "volume_correction_out_of_range": "The volume correction factor is outside the accepted range (0.75–30). Check the factor on the bill.",
+    "gas_input_confirmation_required": "Check the invoice, choose the unit its quantity is printed in, and save the record again. These gas inputs can be read in two ways.",
     "billed_gcv_out_of_range": "The billed gross calorific value is outside the range the factor release accepts. Check the value and its unit (kcal/Sm³) on the bill.",
     "no_factor": "No emission factor covers this category, fuel or gas, geography and year yet.",
     "placeholder_refused": "Only placeholder emission factors cover this entry, and they are not used here.",
@@ -221,6 +223,11 @@
       "generationTopology": "State where the site's own generation sits against the grid meter.",
       "selfGenerationSource": "State what the site's own generation runs on: solar, wind, natural gas CHP or a diesel generator.",
       "selfGeneratedKwh": "State how many kWh the site generated itself in this period."
+    },
+    "gas_input_confirmation_required": {
+      "sm3_billed_gcv": "Sm³ (9,155 kcal) takes no billed gross calorific value, so this quantity can be read in two ways. Check the invoice and choose the unit: m³ or std m³ with the billed value, or Sm³ (9,155 kcal) without it.",
+      "sm3_ncv": "Sm³ (9,155 kcal) is priced at a net calorific value of 8,250 only. Check the invoice and enter this gas as m³ or std m³ with its billed gross calorific value.",
+      "m3_ncv": "A reading in m³ takes the billed gross calorific value, not a net one. Check the invoice and enter the gross value (kcal/Sm³), or leave it blank."
     },
     "not_record_approver": {
       "super_admin": "A Super Admin of its company decides this record, not you.",

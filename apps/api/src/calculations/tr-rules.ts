@@ -1,8 +1,13 @@
 import {
+  CORRECTED_VOLUME_INPUT,
+  GROSS_KWH_PER_SM3,
+  GROSS_KWH_PER_SM3_INPUT,
   GROSS_TO_NET_RATIO_INPUT,
   KWH_PER_KCAL,
   NETWORK_GAS_DENSITY_INPUT,
   NETWORK_GAS_METHANE_SHARE_INPUT,
+  NORMALISED_VOLUME_INPUT,
+  naturalGasQuantities,
   refrigerantTermMassKg,
   type NaturalGasRecordParameters,
   type RefrigerantEquipmentLine,
@@ -41,12 +46,45 @@ function reference(rows: readonly ReleaseParameter[], key: string): ReleaseParam
   return row;
 }
 
+/**
+ * Plausibility limits, provisional until the external review (Decisions
+ * 2026-11-09 (8)): 97 typed for 0.97 would inflate the figure a hundredfold.
+ */
+function assertVolumeCorrection(factor: number | null): void {
+  if (factor !== null && (factor < VOLUME_CORRECTION_FACTOR_MIN || factor > VOLUME_CORRECTION_FACTOR_MAX)) {
+    throw new CalculationInputError(
+      'volume_correction_out_of_range',
+      `A volume correction factor must be between ${VOLUME_CORRECTION_FACTOR_MIN} and ${VOLUME_CORRECTION_FACTOR_MAX}.`,
+    );
+  }
+}
+
+/**
+ * The release's range for a billed GCV, once the value is inside it: one outside
+ * the network's gas quality range (`0.9` typed for `9,000`, a value in kWh or MJ)
+ * is a mistake (D11, task 5.5). A release without the range answers
+ * `parameter_missing`, as for any value it lacks.
+ */
+function billedGcvRange(billedGcv: number, rows: readonly ReleaseParameter[]): [ReleaseParameter, ReleaseParameter] {
+  const min = reference(rows, 'billed_gcv_min');
+  const max = reference(rows, 'billed_gcv_max');
+  if (billedGcv < min.value || billedGcv > max.value) {
+    throw new CalculationInputError(
+      'billed_gcv_out_of_range',
+      `A billed gross calorific value must be between ${min.value} and ${max.value} kcal/Sm³, the range the factor release accepts.`,
+    );
+  }
+  return [min, max];
+}
+
 export interface NaturalGasChain {
   /** kWh per Sm³: the row's own when no input overrides it (D5); for an
    *  energy bill, net kWh per billed kWh (ng-kwh-engine). */
   multiplier: number;
   inputs: SnapshotInput[];
   rowsUsed: ReleaseParameter[];
+  /** How the chain's step is named in `conversionBasis`, where the row's own text does not name it. */
+  basis?: string;
 }
 
 /**
@@ -81,6 +119,74 @@ export function naturalGasEnergyChain(
 }
 
 /**
+ * A Türkiye gross energy bill under specification v3.1 §1 and §2.1: kWh ÷ 10.64 gives
+ * Sm³ (9,155 kcal), priced at the release's `reference_ncv`. `multiplier` is net
+ * kWh per billed kWh, as `naturalGasEnergyChain`'s. The invoice constant is the
+ * specification's, not the release's, so its citation is in `basis`.
+ */
+export function grossEnergyChainV31(billedKwh: number, rows: readonly ReleaseParameter[]): NaturalGasChain {
+  const ncv = reference(rows, 'reference_ncv');
+  const ratio = (ncv.value * KWH_PER_KCAL) / GROSS_KWH_PER_SM3;
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio >= 1) {
+    throw new FactorLibraryConflictError(
+      'parameter_missing',
+      `The factor release's reference_ncv (${ncv.value}) gives no gross-to-net ratio between 0 and 1, which this calculation reads.`,
+    );
+  }
+  return {
+    multiplier: ratio,
+    inputs: [
+      { name: GROSS_KWH_PER_SM3_INPUT, value: GROSS_KWH_PER_SM3, origin: 'default' },
+      { name: NORMALISED_VOLUME_INPUT, value: billedKwh / GROSS_KWH_PER_SM3, origin: 'derived' },
+      { name: GROSS_TO_NET_RATIO_INPUT, value: ratio, origin: 'derived' },
+    ],
+    rowsUsed: [ncv],
+    basis:
+      `gross kWh ÷ ${GROSS_KWH_PER_SM3} kWh per Sm³ (9,155 kcal), specification v3.1 §1 (D-20261230-05), ` +
+      `then × reference_ncv × 4.184 / 3,600 of the factor's release (${ncv.value})`,
+  };
+}
+
+/**
+ * A metered or corrected volume under specification v3.1 §2.1: the corrected
+ * volume × billed GCV ÷ `reference_gcv` is Sm³ (9,155 kcal), which the
+ * conversion row prices. `multiplier` is net kWh per ENTERED unit, `normalisedSm3`
+ * what the row is applied to. A blank billed value on std m³ is the reference
+ * itself, named as the default it is. A blank one on m³, and every Sm³ quantity,
+ * keeps `naturalGasChain`: their figures did not change, so neither do their snapshots.
+ */
+export function volumeChainV31(
+  entry: { value: number; unit: 'cubic_metres' | 'corrected_cubic_metres'; parameters: NaturalGasRecordParameters | null },
+  rowMultiplier: number,
+  rows: readonly ReleaseParameter[],
+): NaturalGasChain & { normalisedSm3: number } {
+  const ncv = reference(rows, 'reference_ncv');
+  const gcv = reference(rows, 'reference_gcv');
+  const metered = entry.unit === 'cubic_metres';
+  const factor = metered ? (entry.parameters?.volumeCorrectionFactor ?? null) : null;
+  assertVolumeCorrection(factor);
+  const typed = entry.parameters?.billedGcvKcalPerSm3 ?? null;
+  const range = typed === null ? [] : billedGcvRange(typed, rows);
+  const quantities = naturalGasQuantities(entry, { gcvKcalPerSm3: gcv.value, grossKwhPerSm3: GROSS_KWH_PER_SM3 });
+  if (quantities === null || quantities.correctedStdM3 === null || quantities.normalisedSm3 === null) {
+    // `assertTrGasUnit` refuses a reading in m³ without its factor first.
+    throw new Error('Engine defect: a metered volume reached the v3.1 chain without its correction factor');
+  }
+  return {
+    multiplier: rowMultiplier * (factor ?? 1) * ((typed ?? gcv.value) / gcv.value),
+    normalisedSm3: quantities.normalisedSm3,
+    inputs: [
+      { name: 'billedGcvKcalPerSm3', value: typed ?? gcv.value, origin: typed === null ? 'default' : 'user' },
+      { name: 'ncvKcalPerSm3', value: ncv.value, origin: 'default' },
+      ...(factor === null ? [] : [{ name: 'volumeCorrectionFactor', value: factor, origin: 'user' as const }]),
+      ...(metered ? [{ name: CORRECTED_VOLUME_INPUT, value: quantities.correctedStdM3, origin: 'derived' as const }] : []),
+      { name: NORMALISED_VOLUME_INPUT, value: quantities.normalisedSm3, origin: 'derived' },
+    ],
+    rowsUsed: [ncv, gcv, ...range],
+  };
+}
+
+/**
  * The natural gas chain's multiplier (D5): the conversion row's for an unedited
  * record, `NCV × 4.184 / 3,600` for an edited one, and for a billed GCV an
  * effective NCV of `reference NCV × reference GCV / billed GCV`, the direction
@@ -93,30 +199,13 @@ export function naturalGasChain(
 ): NaturalGasChain {
   const ncv = reference(rows, 'reference_ncv');
   const volume = parameters?.volumeCorrectionFactor ?? null;
-  // Plausibility limits, provisional until the external review (Decisions
-  // 2026-11-09 (8)): 97 typed for 0.97 would inflate the figure a hundredfold.
-  if (volume !== null && (volume < VOLUME_CORRECTION_FACTOR_MIN || volume > VOLUME_CORRECTION_FACTOR_MAX)) {
-    throw new CalculationInputError(
-      'volume_correction_out_of_range',
-      `A volume correction factor must be between ${VOLUME_CORRECTION_FACTOR_MIN} and ${VOLUME_CORRECTION_FACTOR_MAX}.`,
-    );
-  }
+  assertVolumeCorrection(volume);
   const volumeInput: SnapshotInput[] = volume === null ? [] : [{ name: 'volumeCorrectionFactor', value: volume, origin: 'user' }];
   const billedGcv = parameters?.billedGcvKcalPerSm3 ?? null;
   if (billedGcv !== null) {
     const gcv = reference(rows, 'reference_gcv');
-    // The formula divides by the bill's value, so one outside the network's
-    // gas quality range (`0.9` typed for `9,000`, a value in kWh or MJ) would
-    // inflate the figure many times over (D11, task 5.5). A release without
-    // the range answers `parameter_missing`, as for any value it lacks.
-    const min = reference(rows, 'billed_gcv_min');
-    const max = reference(rows, 'billed_gcv_max');
-    if (billedGcv < min.value || billedGcv > max.value) {
-      throw new CalculationInputError(
-        'billed_gcv_out_of_range',
-        `A billed gross calorific value must be between ${min.value} and ${max.value} kcal/Sm³, the range the factor release accepts.`,
-      );
-    }
+    // The formula divides by the bill's value, so one far off inflates the figure.
+    const [min, max] = billedGcvRange(billedGcv, rows);
     const effective = (ncv.value * gcv.value) / billedGcv;
     return {
       multiplier: effective * KWH_PER_KCAL,

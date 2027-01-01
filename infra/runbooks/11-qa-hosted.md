@@ -348,7 +348,23 @@ by hand; read it from ARM. Run as the owner after `az login`, from a clean check
 of `main`, with the QA variables of the `qa` environment exported. The variable names
 are the same as `deploy-qa.yml`'s job environment: `AZURE_SUBSCRIPTION_ID`,
 `AZURE_TENANT_ID`, `RESOURCE_GROUP`, `PREFIX`, `ACR_NAME`, `VAULT_NAME`,
-`ACA_DEFAULT_DOMAIN`, `SUPABASE_PROJECT_REF`. Then:
+`ACA_DEFAULT_DOMAIN`, `SUPABASE_PROJECT_REF`, and the public hosts `WEB_HOST` and
+`API_HOST`, which the workflow reads from `QA_WEB_HOST` and `QA_API_HOST`. Without the
+last two the candidate's origins do not match and the export is refused. In a new shell:
+
+```bash
+unset HOSTS_BOUND
+az login --tenant '<tenant ID>'; az account set --subscription '<subscription ID>'
+gh auth status
+for name in AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID; do
+  export "$name=$(gh variable get "$name" --env qa -R tonyaiukco/TonyAI-mono-repo)"
+done
+for name in RESOURCE_GROUP PREFIX ACR_NAME VAULT_NAME ACA_DEFAULT_DOMAIN SUPABASE_PROJECT_REF WEB_HOST API_HOST; do
+  export "$name=$(gh variable get "QA_$name" --env qa -R tonyaiukco/TonyAI-mono-repo)"
+done
+```
+
+Each must hold a value. Then:
 
 ```bash
 mkdir -m 700 -p ~/tonyai-evidence-backup/<release>
@@ -637,7 +653,7 @@ Runbook 05's order, with these hosted specifics. Run from a clean checkout at th
    `sslcert` already names the image's path. Mount `infra/scripts/runtime-identity.mjs`,
    `packages/db/scripts/runtime-role.mjs` and `packages/db/prisma/migrations` read-only at the same
    paths under `/app`, and pass `DATABASE_URL` with `-e` by name only.
-6. `bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest>`. The API drains first.
+6. `bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest> --candidate <candidate.json>`. The API drains first.
 7. Copy the last foundation input, changing only `config.monitoring.database_secret_version`.
    Plan and apply it before the job's next 02:00 UTC run, or that run fails and fires the alert.
    Start one execution, then run `monitoring_readback.py --hours 26`.
@@ -730,7 +746,7 @@ QA is `staging`, the only environment where that is accepted.
    the `registration-code` reference and two settings; besides the revision suffix
    and `release` tag, only the cosmetic `transport` casing and startup-probe order
    that auto-deploy's PATCHes leave behind may differ.
-5. `bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest>`, then
+5. `bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest> --candidate <candidate.json>`, then
    `--verify-only` once the outgoing revision has gone.
 6. `curl -s https://api.qa.tonyai.io/api/v1/auth/registration` answers 200 with
    `"consentIsPlaceholder":true`. `gh workflow enable "QA deploy" -R tonyaiukco/TonyAI-mono-repo`.
@@ -758,6 +774,46 @@ The switch is **on** on QA (`REVIEW_ANCESTOR_ROUTING=true`, by the owner's relea
 Automatic deploys keep it. Turning it off, or on in a recreated environment, is an owner release.
 
 Deploy the receiver-aware API and web with the optional release field `review_ancestor_routing` omitted or false. Verify the selected membership's queue, badge and decision on a pending owner assignment. After both images pass QA, the owner can assign a fresh release ID and set the field to true in the hosted release binding and use the normal reviewed application plan, apply and readback procedure. The API revision receives `REVIEW_ANCESTOR_ROUTING=true`. Verify one fresh descendant submission, its receiver's queue and its owner's unchanged totals. Applying a fresh release ID with the field set to false stops new ancestor assignments. Keep both images receiver-aware for every rollback after activation, including after turning the switch off. Existing assignments remain immutable.
+
+### Enabling a release capability on hosted QA
+
+A release that writes a new kind of data is deployed with its capability off. The names are a closed
+list in `infra/scripts/release_capabilities.py`; the API refuses to start on any other.
+
+1. Deploy the release and read it back with the capability off.
+2. In a new shell at the root of a clean checkout of `main` with full history, log in and set the
+   variables as in [live release inputs](#live-release-inputs-and-monitoring-readback). You also need the
+   application root's backend file. Terraform 1.13.3 must be installed.
+3. Disable `QA deploy`, wait until no run of either workflow is unfinished, and only then download the
+   served release's candidate and export the manifest, as in
+   [owner Terraform releases](#automatic-deploy-on-merge): a deploy that is still running
+   would write the older settings back.
+4. With the owner's go-ahead, copy the export to a new file. Change only `release.release_id`, to a fresh
+   one, and `release.enabled_capabilities`, to a list that holds the name. Then:
+
+   ```bash
+   python3 infra/scripts/release_secrets.py verify --inputs <manifest>
+   python3 infra/scripts/terraform_run.py application plan --backend <file> --inputs <manifest>
+   bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest> --candidate <candidate.json>
+   bash infra/scripts/deploy-apps.sh --backend <file> --inputs <manifest> --verify-only
+   ```
+
+   The plan changes `ENABLED_CAPABILITIES`, the revision suffix and the `release` tag, beside the known
+   cosmetic differences. The API's start log prints `enabled_capabilities`. For `natural_gas_v31`, follow
+   [runbook 18](18-gas-recalculation.md) around this step.
+5. Enable `QA deploy` again; for `natural_gas_v31`, only when runbook 18 step 8 is done. Automatic deploys keep the value, and the input export carries it. A
+   manifest exported before this step would drop it, so the manual deploy refuses such a release unless
+   `--ack-disable-capability` is given.
+
+While a capability is live or asked for, every deploy checks that the release can read what it writes,
+by its marker under `infra/config/release-capabilities/`: the automatic deploy before it migrates, the
+rollback tool, and `deploy-apps.sh`. The last one needs `--candidate` for that, the build record that ties
+the images to the source SHA. `--ack-disable-capability` allows a live capability to go off and nothing
+else. Enabling one also needs a release that reads it already live. Leaving the field out again stops new
+writes; it does not change data already written. From then on the live setting no longer names that data,
+so deploy no release without the marker: the remedy is a fix forward. `deploy-apps.sh` refuses one while
+the served release has the marker. `--ack-older-reader` lifts that, and is right only where the capability
+was never on, as for a rollback before it is first enabled.
 
 ### Incident: the wrong password stored at step 5
 

@@ -100,32 +100,38 @@ async function readAndDelete(
   }
 }
 
-test('natural gas: the NCV opens on the release default, and a billed GCV derives the one priced', async ({ page, request }) => {
+test('natural gas: Sm³ shows the fixed net value alone, and a billed value scales a corrected volume', async ({ page, request }) => {
   await openForm(page, 'Natural Gas');
   await pickByFieldLabel(page, en.period, enPeriods.granularity.quarterly);
   await pickByFieldLabel(page, en.periodValue, enPeriods.values.Q3);
-  await page.getByRole('combobox', { name: en.unit, exact: true }).click();
-  await page.getByRole('option', { name: enUnits.label.standard_cubic_metres, exact: true }).click();
+  const unit = page.getByRole('combobox', { name: en.unit, exact: true });
+  await unit.click();
+  await page.getByRole('option', { name: en.inputs.gas.units.standard_cubic_metres, exact: true }).click();
 
-  // The default comes from the release, never the form.
-  await expect(page.locator('#input-ncv')).toHaveValue(String(E2E_TR_INPUTS.referenceNcv));
+  // The value comes from the release and cannot be typed; no other gas field is offered.
+  const ncv = page.locator('#input-ncv');
+  await expect(ncv).toHaveValue(E2E_TR_INPUTS.referenceNcv.toLocaleString('en-US'));
+  await expect(ncv).not.toBeEditable();
+  await expect(page.locator('#input-gcv')).toHaveCount(0);
+  await expect(page.locator('#input-volume-correction')).toHaveCount(0);
+
+  await unit.click();
+  await page.getByRole('option', { name: en.inputs.gas.units.corrected_cubic_metres, exact: true }).click();
+  await expect(ncv).toHaveCount(0);
+  await expect(page.locator('#input-volume-correction')).toHaveCount(0);
   await page.getByPlaceholder(en.activityValuePlaceholder).fill('100');
   await page.locator('#input-gcv').fill('12000');
-  await expect(page.locator('#input-ncv')).toBeDisabled();
 
-  // 9,000 × 10,000 / 12,000 = 7,500 kcal/Sm³; 100 Sm³ × 7,500 × 4.184 / 3,600 × 0.2 = 174.333 kg.
-  const note = page.getByTestId('conversion-note');
-  await expect(note).toContainText('7,500');
-  await expect(note).toContainText(en.conversionNote.ncvOrigin.derived);
-  // Four decimals (specification v2.1 §2.1): 0.174333 t.
-  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.1743');
+  // 100 std m³ × 12,000 / 10,000 = 120 Sm³; × 9,000 × 4.184 / 3,600 × 0.2 = 251.04 kg.
+  await expect(page.getByTestId('conversion-note')).toContainText('12,000');
+  await expect(page.getByTestId('preview-tco2e')).toHaveText('0.251');
 
   await page.getByRole('button', { name: en.saveDraft }).click();
   await expect(page.getByText(en.draftSaved)).toBeVisible();
   await readAndDelete(request, { category: 'Natural Gas', reportingPeriod: 'quarterly', periodValue: 'Q3' }, (record) => {
     expect(record.parameters).toEqual({ billedGcvKcalPerSm3: 12000 });
-    expect(record.activityUnit).toBe('standard_cubic_metres');
-    expect(record.calculation.kgCo2e as number).toBeCloseTo(174.3333333, 5);
+    expect(record.activityUnit).toBe('corrected_cubic_metres');
+    expect(record.calculation.kgCo2e as number).toBeCloseTo(251.04, 5);
   });
 });
 

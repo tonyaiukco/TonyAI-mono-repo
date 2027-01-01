@@ -48,7 +48,11 @@
     "self_approved": "Self-approved"
   },
   "actions": {
-    "reprice": "Figure recalculated"
+    "reprice": "Figure recalculated",
+    "recalculate": "Approved figure corrected"
+  },
+  "reasons": {
+    "natural_gas_v31": "The natural gas formula was corrected. The approval and the entered values did not change."
   },
   "fields": {
     "activityValue": "Activity value",
@@ -73,6 +77,10 @@
       "billedGcvKcalPerSm3": "Billed gross calorific value (kcal/Sm³)",
       "volumeCorrectionFactor": "Volume correction factor",
       "cvBasis": "Calorific basis",
+      "meterIndexFirst": "First index (m³)",
+      "meterIndexLast": "Last index (m³)",
+      "readingDateFirst": "First reading date",
+      "readingDateLast": "Last reading date",
       "generationTopology": "Own generation layout",
       "selfGenerationSource": "Own generation source",
       "selfGeneratedKwh": "Generated on site (kWh)",

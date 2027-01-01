@@ -66,6 +66,7 @@ function mockDb() {
   const isolation = { level: 'read committed' };
   const tx = {
     boundaryDeclaration: { findMany: vi.fn(async () => []) },
+    $executeRaw: vi.fn(async (_strings: TemplateStringsArray) => 0),
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
       const sql = strings.join('?');
       if (sql.includes('transaction_isolation')) return [{ isolation: isolation.level }];
@@ -244,6 +245,21 @@ describe('ReportDatasetsService.capture', () => {
   });
 
   describe('the snapshot', () => {
+    it('takes the insert\'s table lock before the snapshot exists, so a gas correction waits for it', async () => {
+      await service.capture(admin, { boundaryId: BOUNDARY_ID });
+      const locks = db.tx.$executeRaw.mock.calls.map(([sql]) => sql.join('?'));
+      expect(locks[0]).toBe('LOCK TABLE "public"."report_datasets" IN ROW EXCLUSIVE MODE');
+      // Then the statement that takes the snapshot and keeps its time, before any query.
+      expect(locks).toHaveLength(2);
+      expect(locks[1]).toMatch(/^DO [\s\S]*'tonyai\.capture_opened_at'[\s\S]*statement_timestamp\(\)/);
+      // The transaction's first statement: any query before it would fix the snapshot.
+      const opened = db.prisma.$transaction.mock.invocationCallOrder.at(-1)!;
+      const next = Math.min(...[db.tx.$queryRaw, ...Object.values(db.tx).flatMap((m) => (typeof m === 'function' ? [] : Object.values(m)))]
+        .flatMap((m) => m.mock.invocationCallOrder).filter((n) => n > opened));
+      expect(db.tx.$executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(opened);
+      expect(db.tx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(next);
+    });
+
     it("asserts the version frozen in the capture's snapshot (PR B follow-up (1))", async () => {
       db.tx.inventoryBoundary.findFirst.mockResolvedValueOnce({ frozenAt: null } as never);
       const e = await failure(service.capture(admin, { boundaryId: BOUNDARY_ID }));

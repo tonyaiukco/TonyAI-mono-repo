@@ -6,8 +6,35 @@ import { useDashboardDirtyForm } from "@/lib/dashboard-navigation";
 import { EquipmentMassTrace } from "@/components/data-entry/equipment-mass-trace";
 import { AnnualEditor } from "@/components/data-entry/annual-gas-editor";
 import { editableLeakageDeclaration } from "@/lib/network-gas-view";
+import {
+  CORRECTION_FACTOR_FIELD,
+  GasConfirmation,
+  MeterIndexLine,
+  NaturalGasVolumeInputs,
+  READING_DATE_FIELDS,
+  ReadingDates,
+} from "@/components/data-entry/gas-inputs";
+import {
+  correctionFactorMissing,
+  gasInputsAtRisk,
+  holdsMeterReading,
+  gasEntryToConfirm,
+  gasTypedToConfirm,
+  gasFieldsOf,
+  gasPricedParameters,
+  gasRecordParameters,
+  hasReadingDate,
+  isGasUnitWording,
+  isTrNaturalGas,
+  quantityFromIndexes,
+  readingDatesIssue,
+  gasInputsAfterSave,
+  type FormerGasEdit,
+  type GasSetAside,
+  type StoredGasRecord,
+} from "@/lib/natural-gas-view";
 import type { ActivityTypeKey, ContextFieldKey, UnitBlockedKey, UnitLabelKey } from "@/lib/i18n/message-keys";
-import { conversionNote, grossToNetRatioOf } from "@/lib/conversion-view";
+import { conversionNote, grossKwhPerSm3Of, grossToNetRatioOf } from "@/lib/conversion-view";
 import { canSubmitEntry, saveErrorDescription } from "@/lib/record-lifecycle-view";
 import { entryNodes, isRetired } from "@/lib/retired-nodes";
 import { categoryGate, categoryGateMessage, closedCategories, companyAfterGrantChange, entryCompanies, fallbackCategory, grantCompaniesInView, offeredCategories, refusalRefreshesGrant } from "@/lib/entry-categories-view";
@@ -26,6 +53,7 @@ import {
 import type { FuelEntryUsage, ManualFuel } from "@/lib/types";
 
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { SignOutButton } from "@/components/dashboard/sign-out-button";
@@ -72,7 +100,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { api, ApiError } from "@/lib/api";
 import { useDescribeError, useErrorToast, useRecordWords, useStableErrorToast } from "@/lib/i18n/hooks";
 import type { ErrorDescription } from "@/lib/i18n/errors";
-import { checkActivityParse, formatNumber } from "@/lib/i18n/number";
+import { checkActivityParse, formatNumber, type TypedDecimal } from "@/lib/i18n/number";
 import { useDecimalInput } from "@/lib/i18n/use-decimal-input";
 import { DecimalNote } from "@/components/i18n/decimal-note";
 import { ContextNumberField } from "@/components/data-entry/context-number-field";
@@ -91,6 +119,7 @@ import {
   clearsNetEnergyQuantity,
   copyKeepsOwnUnit,
   basisAfterUnitChange,
+  effectiveGasBasis,
   previewedNetSource,
   unitCategoryAfterReset,
   savedCalculationEffect,
@@ -123,6 +152,7 @@ import {
   type EquipmentLineDraft,
   type CopySource,
   type GasInputs,
+  type RefusedGasInputs,
 } from "@/lib/record-inputs-view";
 import {
   anomalyStatement,
@@ -182,6 +212,9 @@ import {
   canonicalPeriodValue,
   isInvoiceTracked,
   MARINE_GAS_OIL_ACTIVITY_TYPE,
+  naturalGasQuantities,
+  type NaturalGasQuantities,
+  type NaturalGasRule,
   mayAuthorRecords,
   MAX_PAGE_LIMIT,
   mayEditRecord,
@@ -391,7 +424,41 @@ function DataEntryPageInner() {
   // whole when a record is opened or the form starts over (the epoch remounts
   // their fields, which read their stored value once).
   const [gasInputs, setGasInputs] = useState<GasInputs>(NO_GAS_INPUTS);
-  const [refusedGasInputs, setRefusedGasInputs] = useState<ReadonlySet<keyof GasInputs>>(() => new Set());
+  const [refusedGasInputs, setRefusedGasInputs] = useState<RefusedGasInputs>(() => new Map());
+  // Specification v3.1. The rule in force here, as the parameters endpoint
+  // answers it; null until the first Türkiye gas answer. Kept through later
+  // reads, so a unit change never blinks the form back to the other rule.
+  const [gasRule, setGasRule] = useState<NaturalGasRule | null>(null);
+  // Raised to read the release's parameters again after a failure.
+  const [referenceAttempt, setReferenceAttempt] = useState(0);
+  // The attempt that read `gasRule`. Opening or copying a record raises the
+  // attempt, so a rule read before it says nothing about that record.
+  const [gasRuleReadIn, setGasRuleReadIn] = useState<number | null>(null);
+  // Whether the quantity on screen was written from the meter indexes: it then
+  // follows them until the user types one.
+  const [quantityFromMeter, setQuantityFromMeter] = useState(false);
+  // A save or submit was tried on an m³ record without its correction factor.
+  const [factorAsked, setFactorAsked] = useState(false);
+  // The opened or copied record as stored, for the inputs the rule reads in two
+  // ways, and whether the author has chosen its unit since.
+  const [storedGas, setStoredGas] = useState<StoredGasRecord | null>(null);
+  const [gasUnitChosen, setGasUnitChosen] = useState(false);
+  // What was changed in the former form, which has fields the v3.1 form lacks.
+  const [gasFormer, setGasFormer] = useState<FormerGasEdit>(null);
+  // When each gas field was last changed and a unit last chosen in the v3.1
+  // form, in steps of one clock: the answer to a save settles what stood when
+  // it was sent, whatever unit, site or rule the form went through since.
+  const gasClock = useRef(0);
+  const gasEditedAt = useRef(new Map<keyof GasInputs, number>()).current;
+  const gasChosenAt = useRef(0);
+  // The gas form a save on its way was sent from. A unit chosen meanwhile brings
+  // back the basis of the record as stored; `basis` is what it brings back once
+  // the save stands, so a save that fails has nothing to undo.
+  const gasOnItsWay = useRef<{ at: number; v31: boolean; own: { unit: string; cvBasis: CvBasis | null }; basis: CvBasis | null } | null>(null);
+  // The gas part of the record in Edit mode while its category is another one:
+  // the record is still that gas record until a save re-files it, so choosing
+  // Natural Gas again brings back its inputs and the question about its unit.
+  const [gasSetAside, setGasSetAside] = useState<GasSetAside | null>(null);
   const lineSeq = useRef(0);
   const nextLineId = useCallback(() => `line-${(lineSeq.current += 1)}`, []);
   const [equipment, setEquipment] = useState<EquipmentLineDraft[]>(() => [newEquipmentLine("line-0")]);
@@ -412,7 +479,6 @@ function DataEntryPageInner() {
   // the save then dropped the stored exports).
   const [selfGenerationEpoch, setSelfGenerationEpoch] = useState(0);
   const [inputsEpoch, setInputsEpoch] = useState(0);
-  useEffect(() => setRefusedGasInputs(new Set()), [inputsEpoch]);
   useEffect(() => setRefusedSelfGeneration(new Set()), [selfGenerationEpoch]);
   // The release parameters the inputs default to (D2): never a constant here.
   const [reference, setReference] = useState<ReferenceState>({ status: "loading" });
@@ -561,6 +627,7 @@ function DataEntryPageInner() {
   const [failedUploads, setFailedUploads] = useState<{ recordId: string; files: File[] } | null>(null);
   /** Begin a form session: the form has a new subject, so held files go. */
   function beginFormSession(): number {
+    gasOnItsWay.current = null;
     setPendingGroup(null);
     setFormBaseline(null);
     setAmountBaseline(null);
@@ -596,6 +663,9 @@ function DataEntryPageInner() {
     () => availableLocations.find((l) => l.id === locationId) ?? null,
     [availableLocations, locationId],
   );
+  // A location kept from the last entry and closed since: named, never carried on unseen.
+  const locationClosed =
+    editingId === null && locationId !== "" && selectedLocation === null && locations.some((l) => l.id === locationId);
   // The location (when chosen) drives the factor geography; else the subsidiary.
   const effectiveGeography =
     selectedLocation?.geographyCode ?? selectedSubsidiary?.geographyCode ?? null;
@@ -661,18 +731,36 @@ function DataEntryPageInner() {
       ? chosenTarget.units
           .map((unit) => unitsForCategory(chosenTarget.category).find((u) => u.value === unit))
           .filter((u): u is NonNullable<typeof u> => u !== undefined)
-      : unitsForRecord(category, effectiveGeography, activityType);
+      : unitsForRecord(category, effectiveGeography, activityType, gasRule ?? undefined);
     if (!onOwnType) return offered;
     const kept = [ownUnit, activityUnit]
       .filter((unit): unit is string => unit !== null && !offered.some((u) => u.value === unit))
       .filter((unit, index, all) => all.indexOf(unit) === index)
-      .map((unit) => unitsForCategory(category).find((u) => u.value === unit))
+      // std m³ is in no category's list: the rule alone offers it.
+      .map((unit) => [...unitsForCategory(category), ...unitsForRecord(category, effectiveGeography, activityType, "v3.1")].find((u) => u.value === unit))
       .filter((u): u is NonNullable<typeof u> => u !== undefined);
     return [...offered, ...kept];
-  }, [category, effectiveGeography, activityType, onOwnType, activityUnit, ownUnit, chosenTarget]);
+  }, [category, effectiveGeography, activityType, onOwnType, activityUnit, ownUnit, chosenTarget, gasRule]);
   const marineGasOil = category === "Mobile Combustion" && activityType === MARINE_GAS_OIL_ACTIVITY_TYPE;
   const inputMode = recordInputMode(category, effectiveGeography, activityUnit);
   const refrigerantMode = inputMode === "refrigerant";
+  // Türkiye natural gas under specification v3.1. A failed read leaves the
+  // former form on screen, unless the record holds inputs that form would drop.
+  const trGas = isTrNaturalGas(category, effectiveGeography);
+  const gasV31 = trGas && gasRule === "v3.1";
+  // Activity is a non-negative JSON number (D15). A true zero is valid.
+  // Above ACTIVITY_VALUE_MAX the form shows a localised error before
+  // preview or save would return `activity_value_too_large` (LP4-04).
+  const valueCheck = checkActivityParse(activity.parsed);
+  const gasTypedEntry = () =>
+    gasTypedToConfirm({ value: valueCheck.ok ? valueCheck.value : null, unit: activityUnit, inputs: gasInputs, refused: refusedGasInputs });
+  /** The gas entry with two readings under v3.1: what the form holds first, then what the record stores. */
+  const gasEntryAsked = () => (gasFormer === "edited" ? gasTypedEntry() : gasFormer) ?? gasEntryToConfirm(storedGas, "v3.1");
+  const gasToConfirm = gasV31 ? gasEntryAsked() : null;
+  const gasUnitPending = gasToConfirm !== null && !gasUnitChosen;
+  // The rule as read for the record on screen. The fields follow the last known
+  // rule meanwhile, but only this one lets a save through.
+  const gasRuleNow = gasRuleReadIn === referenceAttempt ? gasRule : null;
   // The Fire Suppression list's "Other gas" item (UAT round 4, BUG-12): never
   // an activity type. While it is chosen nothing is previewed, saved or sent.
   const otherGasChosen = offersOtherGas(category) && activityType === OTHER_GAS;
@@ -735,10 +823,6 @@ function DataEntryPageInner() {
   // Save waits for the confirmation, and in Edit mode for the file list itself.
   const saveBlocked = plan.needsConfirmation || (editOriginal !== null && !editFilesReady);
 
-  // Activity is a non-negative JSON number (D15). A true zero is valid.
-  // Above ACTIVITY_VALUE_MAX the form shows a localised error before
-  // preview or save would return `activity_value_too_large` (LP4-04).
-  const valueCheck = checkActivityParse(activity.parsed);
   // A TR refrigerant record's quantity is its total installed capacity, the
   // sum of its lines (D7), and zero for a refill alone; the field shows it.
   const equipmentProblem = refrigerantMode ? equipmentIssue(equipment) : null;
@@ -748,19 +832,55 @@ function DataEntryPageInner() {
     : Number.isFinite(numericValue) && numericValue >= 0;
   const referenceRows = reference.status === "ready" ? reference.data.parameters : [];
   const defaultNcv = referenceValue(referenceRows, "reference_ncv");
-  const gasProblem = inputMode === "natural_gas" ? gasInputsIssue(gasInputs, activityUnit, defaultNcv) : null;
+  const gasProblem = inputMode === "natural_gas" && !gasV31 ? gasInputsIssue(gasInputs, activityUnit, defaultNcv) : null;
+  // A record with v3.1 inputs until that rule is read: the former form has no
+  // field for them and a save would drop them, so nothing is shown or saved.
+  const gasRuleNeeded = trGas && gasInputsAtRisk(gasRuleNow, gasInputs, activityUnit, storedGas);
+  // The former gas fields are on screen: that rule was read last, or none could be.
+  const formerGasShown =
+    inputMode === "natural_gas" && !gasRuleNeeded && (gasRule === "v2.1" || (gasRule === null && reference.status === "failed"));
+  // An open record moved to a site outside Türkiye would lose its meter
+  // indexes and reading dates: the author clears them first (D-20261231-10).
+  // The unit chosen meanwhile only hides the indexes, it does not clear them.
+  const meterReadingAtRisk =
+    editingId !== null && category === "Natural Gas" && effectiveGeography !== null && !trGas && holdsMeterReading(gasInputs);
+  // A record with two readings moved there would be saved as one of them: its
+  // question is answered at a site in Türkiye first (D-20261231-05). Only the
+  // former rule, as read for this record, knows no such question.
+  const gasQuestionAbroad =
+    category === "Natural Gas" && effectiveGeography !== null && !trGas && !gasUnitChosen &&
+    gasRuleNow !== "v2.1" && gasEntryAsked() !== null;
+  // Asked for on save or submit, never before (specification v3.1): it holds
+  // the preview, not the buttons.
+  const factorMissing = gasV31 && correctionFactorMissing(gasInputs, activityUnit);
+  const datesIssue = gasV31 ? readingDatesIssue(gasInputs, refusedGasInputs) : null;
   // What the form shows, previews and saves: a bill with no held basis reads as
   // gross, the figure a gas bill in Türkiye states (uat4-quick-fixes, BUG-11).
   // `gasInputs` keeps what the record stores or the author picked.
   const gasInEffect = gasInputsInEffect(gasInputs, inputMode);
+  // What the form stands on, for a save that answers after the author went on.
+  const gasForm = {
+    category, activityUnit, locationId, inputMode, inTurkiye: trGas, v31: gasV31, asked: gasUnitPending,
+    cvBasis: gasInEffect.cvBasis, quantityTyped: activity.text.trim() !== "",
+  };
+  const gasFormNow = useRef(gasForm);
+  useEffect(() => {
+    gasFormNow.current = gasForm;
+  });
   const gasEnergyProblem = gasEnergyIssue(gasInEffect, inputMode);
   // Only the fields on screen: the correction factor's field is gone in Sm³.
   const gasRefused =
     inputMode === "natural_gas" &&
-    [...refusedGasInputs].some((field) => field !== "volumeCorrectionFactor" || activityUnit === "cubic_metres");
+    [...refusedGasInputs.keys()].some((field) =>
+      gasV31
+        ? (gasFieldsOf(activityUnit) as readonly string[]).includes(field)
+        : field === "ncv" || field === "billedGcv" || (field === "volumeCorrectionFactor" && activityUnit === "cubic_metres"),
+    );
   const recordParameters: RecordParameters | null =
     inputMode === "natural_gas" || inputMode === "natural_gas_energy"
-      ? gasParameters(gasInEffect, activityUnit, defaultNcv)
+      ? gasV31
+        ? gasRecordParameters(gasInEffect, activityUnit)
+        : gasParameters(gasInEffect, activityUnit, defaultNcv)
       : refrigerantMode && equipmentProblem === null
         ? equipmentParameters(equipment)
         : selfGenerationBlock(category, selfGeneration);
@@ -773,7 +893,9 @@ function DataEntryPageInner() {
     selfGenerationBlock(category, selfGeneration),
   );
   // One string for the preview's dependencies: a new object each render is not a change.
-  const parametersKey = JSON.stringify(recordParameters);
+  // An index or a reading date is never priced, so typing one asks for no preview.
+  const previewParameters = gasV31 && inputMode !== null ? gasPricedParameters(gasInEffect, activityUnit) : recordParameters;
+  const parametersKey = JSON.stringify(previewParameters);
   // Mirrors the API's `activity_type_required`: a typed category's record
   // names its activity type — unless it is a record written before LP3-03,
   // opened for editing and left untyped in its own category, the one untyped
@@ -798,8 +920,10 @@ function DataEntryPageInner() {
     keepsHistoricCategory && !pairCategories.includes(category) ? [...pairCategories, category] : pairCategories,
   );
   const closedHere = closedCategories(user, subsidiaryId);
-  const leafSelected = pendingGroup === null && categoryChoice.kind === "open" && categoryChoice.categories.includes(category);
-  const hasValidInput =
+  const categoryOpen = categoryChoice.kind === "open" && categoryChoice.categories.includes(category);
+  const leafSelected = pendingGroup === null && categoryOpen;
+  // What a save needs but the correction factor, which it asks for itself.
+  const maySave =
     leafSelected && eligible?.key === eligibilityKey &&
     geographyKnown &&
     !!selectedSubsidiary &&
@@ -811,7 +935,24 @@ function DataEntryPageInner() {
     gasEnergyProblem === null &&
     !gasRefused &&
     selfGenerationProblem === null &&
+    !gasUnitPending &&
+    // Until the rule is known, a gas volume's fields are not on screen.
+    !(inputMode === "natural_gas" && gasRuleNow === null && reference.status !== "failed") &&
+    !gasRuleNeeded &&
+    !meterReadingAtRisk &&
+    !gasQuestionAbroad &&
     !otherGasChosen;
+  const hasValidInput = maySave && !factorMissing;
+  // Specification v3.1's two figures to hold against the invoice, by the engine's own arithmetic.
+  const referenceGcv = referenceValue(referenceRows, "reference_gcv");
+  const grossKwhPerSm3 = reference.status === "ready" ? (reference.data.naturalGas?.grossKwhPerSm3 ?? null) : null;
+  const gasComparison =
+    gasV31 && gasFieldsOf(activityUnit).length > 0 && valueCheck.ok && referenceGcv !== null && grossKwhPerSm3 !== null
+      ? naturalGasQuantities(
+          { value: valueCheck.value, unit: activityUnit, parameters: gasPricedParameters(gasInputs, activityUnit) },
+          { gcvKcalPerSm3: referenceGcv, grossKwhPerSm3 },
+        )
+      : null;
 
   const contextSet = contextFieldSet(category);
 
@@ -1357,7 +1498,7 @@ function DataEntryPageInner() {
           value: numericValue,
           unit: activityUnit,
           reportingPeriod,
-          parameters: recordParameters,
+          parameters: previewParameters,
           // Its gas composition prices TR leakage (calc-engine-v2-1-conformance).
           subsidiaryId: selectedSubsidiary.id,
         });
@@ -1403,7 +1544,8 @@ function DataEntryPageInner() {
   const referenceUnit = inputMode === "natural_gas_energy" ? activityUnit : "";
   useEffect(() => {
     // "Other gas" asks the API nothing (UAT round 4, BUG-12).
-    if (inputMode === null || effectiveGeography === null || otherGasChosen) return;
+    // Türkiye gas in any unit: the answer also says which rule the form follows.
+    if ((inputMode === null && !trGas) || effectiveGeography === null || otherGasChosen) return;
     let active = true;
     setReference({ status: "loading" });
     api
@@ -1415,7 +1557,12 @@ function DataEntryPageInner() {
         year: reportingYear,
       })
       .then((data) => {
-        if (active) setReference({ status: "ready", data });
+        if (!active) return;
+        setReference({ status: "ready", data });
+        if (trGas) {
+          setGasRule(data.naturalGas?.rule ?? "v2.1");
+          setGasRuleReadIn(referenceAttempt);
+        }
       })
       .catch((e) => {
         if (!active) return;
@@ -1425,7 +1572,32 @@ function DataEntryPageInner() {
     return () => {
       active = false;
     };
-  }, [inputMode, category, referenceGas, referenceUnit, effectiveGeography, reportingYear, stableErrorToast, otherGasChosen]);
+  }, [inputMode, trGas, category, referenceGas, referenceUnit, effectiveGeography, reportingYear, stableErrorToast, otherGasChosen, referenceAttempt]);
+
+  // A record with two readings outside Türkiye, opened there or moved before
+  // its rule was read: only that rule says whether the question exists.
+  const gasRuleUnreadAbroad = gasQuestionAbroad && gasRuleNow === null;
+  const [gasRuleLostAbroad, setGasRuleLostAbroad] = useState(false);
+  useEffect(() => {
+    setGasRuleLostAbroad(false);
+    if (!gasRuleUnreadAbroad) return;
+    let active = true;
+    api
+      .releaseParameters({ category: "Natural Gas", geographyCode: "TR", year: reportingYear })
+      .then((data) => {
+        if (!active) return;
+        setGasRule(data.naturalGas?.rule ?? "v2.1");
+        setGasRuleReadIn(referenceAttempt);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setGasRuleLostAbroad(true);
+        stableErrorToast(e);
+      });
+    return () => {
+      active = false;
+    };
+  }, [gasRuleUnreadAbroad, reportingYear, referenceAttempt, stableErrorToast]);
 
   // A new record moved under the TR rules (a site picked, a category chosen
   // by a link) may hold a unit or type they do not offer: picked again rather
@@ -1436,7 +1608,7 @@ function DataEntryPageInner() {
   // while it is on its own type; a changed type is narrowed the same way.
   useEffect(() => {
     if (onOwnType) return;
-    const units = unitsForRecord(category, effectiveGeography, activityType);
+    const units = unitsForRecord(category, effectiveGeography, activityType, gasRule ?? undefined);
     const carriedOver = unitCategory !== category && effectiveGeography !== null;
     if (carriedOver) setUnitCategory(category);
     if (units.length > 0 && (!units.some((u) => u.value === activityUnit) || (carriedOver && units[0].value !== activityUnit))) {
@@ -1444,6 +1616,7 @@ function DataEntryPageInner() {
       // A bill's basis means nothing for the volume it is narrowed to (qa-auditor N3).
       if (unitChangeClearsBasis(activityUnit, units[0].value)) {
         setGasInputs((prev) => ({ ...prev, cvBasis: null }));
+        if (gasOnItsWay.current && category === "Natural Gas") gasOnItsWay.current.basis = null;
       }
       if (activity.text.trim() !== "") {
         activity.setValue(null);
@@ -1456,7 +1629,7 @@ function DataEntryPageInner() {
       setActivityType("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, effectiveGeography, onOwnType, activityUnit, activityType, unitCategory]);
+  }, [category, effectiveGeography, onOwnType, activityUnit, activityType, unitCategory, gasRule]);
 
   // The capacity method is annual (D7): a new TR refrigerant record is filed
   // on the year. An opened one keeps its own period; the preview names the
@@ -1474,6 +1647,8 @@ function DataEntryPageInner() {
   // to the TR rules must not price it as net (qa-auditor S1).
   useEffect(() => {
     if (!geographyKnown) return;
+    const sent = gasOnItsWay.current;
+    if (sent && clearsNetEnergyQuantity(category, inputMode, activityUnit, sent.basis)) sent.basis = null;
     if (!clearsNetEnergyQuantity(category, inputMode, activityUnit, gasInputs.cvBasis)) return;
     setGasInputs((prev) => ({ ...prev, cvBasis: null }));
     if (activity.text.trim() !== "") {
@@ -1486,26 +1661,152 @@ function DataEntryPageInner() {
   // A site the page has not loaded yet (created after it opened): read the
   // list again, once per site, so the record's geography is its own.
   const relistedFor = useRef<string | null>(null);
+  function relistLocations() {
+    api.listLocations(undefined, { includeRetired: true }).then(setLocations).catch((e) => stableErrorToast(e));
+  }
   useEffect(() => {
     if (subsLoading || locationId === "" || selectedLocation !== null || relistedFor.current === locationId) return;
     relistedFor.current = locationId;
-    api.listLocations(undefined, { includeRetired: true }).then(setLocations).catch((e) => stableErrorToast(e));
+    relistLocations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subsLoading, locationId, selectedLocation]);
+
+  /** The former form changed: under v3.1 its entry may have two readings, whatever was answered before. */
+  function noteFormerGasEdit() {
+    setGasFormer("edited");
+    setGasUnitChosen(false);
+  }
+
+  /** The bill's basis as the author picks it, or as the form clears it: whatever becomes of a save on its way. */
+  function setGasBasis(cvBasis: CvBasis | null) {
+    if (gasOnItsWay.current) gasOnItsWay.current.basis = cvBasis;
+    setGasInputs((prev) => ({ ...prev, cvBasis }));
+  }
 
   // A unit the user picks (ng-kwh-engine reviews): a figure entered for one
   // unit is not the same number in another, so it is asked for again; a bill's
   // basis goes too when the move is between energy and volume.
   function handleUnitChange(next: string) {
+    // The first choice on a record with two readings says what its stored
+    // figure is: the figure and its inputs stay for the author to compare.
+    if (gasUnitPending) {
+      setGasUnitChosen(true);
+      gasChosenAt.current = ++gasClock.current;
+      setGasFormer(gasToConfirm?.typed ? gasToConfirm : null);
+      setActivityUnit(next);
+      setUnitCategory(category);
+      setGasBasis(null);
+      return;
+    }
     const previous = activityUnit;
+    // A unit changed in the v3.1 form is a choice: the field it hides is not asked about.
+    if (gasV31) {
+      gasChosenAt.current = ++gasClock.current;
+      setGasFormer((prev) => (prev === "edited" ? null : prev));
+    } else if (formerGasShown || (category === "Natural Gas" && gasRuleNow === "v2.1")) {
+      // Also where the former fields are hidden: abroad, or under a unit that only v3.1 knows.
+      noteFormerGasEdit();
+    }
+    setFactorAsked(false);
     setActivityUnit(next);
     setUnitCategory(category);
     // The record's own basis comes back with its own energy unit, so a unit picked by mistake can be undone.
     setGasInputs((prev) => ({ ...prev, cvBasis: basisAfterUnitChange(previous, next, prev.cvBasis, { unit: ownUnit, cvBasis: ownBasis }) }));
+    const sent = gasOnItsWay.current;
+    if (sent && category === "Natural Gas") sent.basis = basisAfterUnitChange(previous, next, sent.basis, sent.own);
     if (unitChangeClearsQuantity(previous, next) && activity.text.trim() !== "") {
       activity.setValue(null);
+      setQuantityFromMeter(false);
       toast.info(t("inputs.unitChangeReset"));
     }
+    // Back on m³ with both indexes still typed: the blank value takes their difference.
+    if (gasV31 && next === "cubic_metres" && previous !== next) fillFromIndexes(gasInputs, { blank: true, fromIndexes: false });
+  }
+
+  /** The gas form a save is sent from, read as it is sent: its rule, its unit and basis, and when. */
+  const gasFormSent = () => (gasOnItsWay.current = {
+    at: gasClock.current, v31: gasV31, own: { unit: activityUnit, cvBasis: gasInEffect.cvBasis }, basis: gasInputs.cvBasis,
+  });
+
+  /**
+   * After a save the form holds what the record does, but for what was typed or
+   * chosen since it was sent. A form on another unit or site by then is left
+   * alone: what it shows is what the next save sends.
+   */
+  function settleGasInputs(rec: ActivityRecordDTO, sent: ReturnType<typeof gasFormSent>) {
+    const now = gasFormNow.current;
+    // Gas chosen again while the save filed the record elsewhere: its question still stands.
+    if (now.category !== rec.category) return;
+    setStoredGas(rec);
+    // An answer given before the save went with it, or stood for an entry the
+    // former form has saved otherwise since: the record as stored asks anew.
+    if (gasChosenAt.current <= sent.at) setGasUnitChosen(false);
+    // An edit in the former form still stands: it may be newer than the save.
+    setGasFormer((prev) => (prev === "edited" ? prev : null));
+    // A figure typed meanwhile was typed beside the basis on screen: when the
+    // save leaves another one there, it is asked for again, never re-read.
+    if (now.quantityTyped && now.inputMode === "natural_gas_energy" && effectiveGasBasis(sent.basis) !== now.cvBasis) {
+      activity.setValue(null);
+      toast.info(t("inputs.basisAfterSave"));
+    }
+    setGasBasis(sent.basis);
+    if (now.activityUnit !== rec.activityUnit || now.locationId !== (rec.locationId ?? "")) return;
+    setGasInputs((prev) =>
+      gasInputsAfterSave(prev, rec.activityUnit, now.inTurkiye, sent.v31 && now.v31 && !now.asked, (field) => (gasEditedAt.get(field) ?? 0) > sent.at),
+    );
+  }
+
+  /** The quantity as the meter indexes leave it (`quantityFromIndexes`). */
+  function fillFromIndexes(inputs: GasInputs, quantity: { blank: boolean; fromIndexes: boolean }) {
+    const next = quantityFromIndexes(inputs, quantity);
+    if (next === undefined) return;
+    activity.setValue(next);
+    setQuantityFromMeter(next !== null || quantity.fromIndexes);
+  }
+
+  function changeGasInputs(next: Partial<GasInputs>, field: keyof GasInputs, refused: boolean, typed: TypedDecimal | null, entered: boolean) {
+    // A refused text is not a value: the last one read stays, and the text is
+    // kept beside it for a field mounted anew (another year, form or site).
+    const changed = refused ? gasInputs : { ...gasInputs, ...next };
+    // What counts is that the author entered it: the same number entered anew is
+    // newer than a save on its way, and what a field says as it mounts is not.
+    // A refused text that another language reads is a value no save has seen.
+    if (entered || (!refused && typed !== null && refusedGasInputs.has(field))) {
+      gasEditedAt.set(field, ++gasClock.current);
+      if (formerGasShown) noteFormerGasEdit();
+    }
+    if (!refused) setGasInputs((prev) => ({ ...prev, ...next }));
+    setRefusedGasInputs((prev) => {
+      if (!refused && !prev.has(field)) return prev;
+      const out = new Map(prev);
+      if (refused) out.set(field, typed);
+      else out.delete(field);
+      return out;
+    });
+    // A field reports its stored value as it mounts: only a change moves the quantity.
+    if ((field === "indexFirst" || field === "indexLast") && gasInputs[field] !== changed[field]) {
+      fillFromIndexes(changed, { blank: activity.text.trim() === "", fromIndexes: quantityFromMeter });
+    }
+  }
+
+  /**
+   * What a save under specification v3.1 still needs: said at the field, with
+   * the focus on it, and nothing sent. False when the save may go on.
+   */
+  function askForGasInputs(): boolean {
+    if (factorMissing) {
+      setFactorAsked(true);
+      document.getElementById(CORRECTION_FACTOR_FIELD)?.focus();
+      return true;
+    }
+    if (datesIssue !== null) {
+      // The field at fault must be on screen to be fixed.
+      flushSync(() => setContextOpen(true));
+      toast.error(t("inputs.gas.readingDatesRefused"));
+      document.getElementById(READING_DATE_FIELDS[datesIssue.endsWith("_first") ? "readingDateFirst" : "readingDateLast"])?.focus();
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1516,6 +1817,12 @@ function DataEntryPageInner() {
   function resetInputs(category: string | null = null, parameters: unknown = null, lineCategory: string = category ?? "") {
     const stored = category === null ? null : parameters;
     setGasInputs(gasInputsFromRecord(category ?? "", stored));
+    setStoredGas(null);
+    setGasUnitChosen(false);
+    setGasFormer(null);
+    setRefusedGasInputs(new Map());
+    setFactorAsked(false);
+    setQuantityFromMeter(false);
     setEquipment(linesFromRecord(stored, nextLineId, newLineUnit(lineCategory)));
     setInputsEpoch((n) => n + 1);
   }
@@ -1582,6 +1889,17 @@ function DataEntryPageInner() {
     if (mode === "edit") setEditFilesVersion((v) => v + 1);
   }
 
+  /**
+   * Reads the release's parameters again for a gas record put into the form:
+   * the capability may have changed since this page last read the rule. Until
+   * the answer is in, no earlier one counts for this record (`gasRuleNow`).
+   */
+  function readGasRuleAgain(recordCategory: string) {
+    if (recordParameterShape(recordCategory) !== "natural_gas") return;
+    setReference({ status: "loading" });
+    setReferenceAttempt((n) => n + 1);
+  }
+
   /** The form set to a saved record's values; the record is then the open one. */
   function fillForm(rec: ActivityRecordDTO) {
     clearEditChoices();
@@ -1605,8 +1923,10 @@ function DataEntryPageInner() {
     setSelfGenerationEpoch((n) => n + 1);
     setContext((rec.input as ContextValues | null) ?? {});
     setContextEpoch((n) => n + 1);
-    if (hasContextValue(rec.input)) setContextOpen(true);
+    if (hasContextValue(rec.input) || hasReadingDate(rec.category, rec.parameters)) setContextOpen(true);
     resetInputs(rec.category, rec.parameters);
+    setStoredGas(rec);
+    readGasRuleAgain(rec.category);
     setVerdict(verdictOf(rec));
     setVarianceReason(rec.varianceReason ?? "");
     setPreviewError(null);
@@ -1656,6 +1976,9 @@ function DataEntryPageInner() {
     // A new record's lines: no stored device, and a device the category no
     // longer offers for a new line is cleared (PR #360 re-review).
     setEquipment((lines) => linesForNewRecord(lines, category));
+    // Nothing is stored for it either: a question about two meanings is about what the form holds.
+    if (!gasUnitChosen && gasEntryToConfirm(storedGas, "v3.1") !== null) setGasFormer((prev) => prev ?? "edited");
+    setStoredGas(null);
     // A new record now: no stored block for a move to remove. The fields stay
     // as typed, like every other field on the form.
     setOpenedWithSelfGeneration(false);
@@ -1669,10 +1992,13 @@ function DataEntryPageInner() {
     reportingPeriod,
     periodValue,
     locationId,
+    storedGas,
+    gasUnitChosen,
   ]);
 
   function clearEditChoices() {
     setEditMode(false);
+    setGasSetAside(null);
     setEditFilesReady(false);
     setEditFiles([]);
     setRemovedFiles(new Set());
@@ -1717,7 +2043,10 @@ function DataEntryPageInner() {
     setPreviewError(null);
     setEditingRecord(null);
     setEditingTuple(null);
-    setLocationId("");
+    // The next entry is often for the same location (item 50); its closing since
+    // is seen when the list is read again.
+    if (reason === "submitted" && locationId !== "") relistLocations();
+    else setLocationId("");
     setVerdict({
       anomalyFlag: false,
       anomalyBaselinePriorCount: null,
@@ -1923,6 +2252,7 @@ function DataEntryPageInner() {
   }
 
   async function handleSaveDraft() {
+    if (askForGasInputs()) return;
     setSaving("draft");
     // Read once, for use after the awaits. `movingTo` is a per-render const so
     // it could not change mid-handler either way; naming it here is what keeps
@@ -1931,6 +2261,7 @@ function DataEntryPageInner() {
     // Held files exist only on a record not saved yet; this save creates it.
     const session = formSessions.current();
     const held = editingId ? [] : heldFiles;
+    const gasSent = gasFormSent();
     try {
       const saved = await persist();
       if (!saved) return;
@@ -1955,6 +2286,7 @@ function DataEntryPageInner() {
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
       setOwnBasis(gasInputsFromRecord(rec.category, rec.parameters).cvBasis);
+      settleGasInputs(rec, gasSent);
       setOpenedWithSelfGeneration(selfGenerationFromRecord(rec) !== null);
       setVerdict(verdictOf(rec));
       showSavedCalculation(rec);
@@ -1989,6 +2321,7 @@ function DataEntryPageInner() {
     } catch (e) {
       showSaveError(e, wasMoving, session);
     } finally {
+      gasOnItsWay.current = null;
       setSaving(null);
     }
   }
@@ -2013,6 +2346,7 @@ function DataEntryPageInner() {
   async function handleSubmit() {
     // Check before persist: an admin may save another author's edits but not submit them.
     if (!canSubmit) return;
+    if (askForGasInputs()) return;
     // A file that did not upload is still listed: the user decides (Retry or
     // remove) before the record goes, so it never leaves without it unseen.
     if (failedUploads && failedUploads.recordId === editingId && failedUploads.files.length > 0) {
@@ -2023,6 +2357,7 @@ function DataEntryPageInner() {
     const wasMoving = movingTo !== null;
     const session = formSessions.current();
     const held = editingId ? [] : heldFiles;
+    const gasSent = gasFormSent();
     // Set once the save has committed and the submit is sent: a refusal from
     // then on is the submit's, and the draft it leaves is saved (outside review
     // of 833db34c), so it never gets the save's "your changes were not saved".
@@ -2051,6 +2386,7 @@ function DataEntryPageInner() {
       // The saved record is the open one again: its own unit is the one saved.
       setOwnUnit(rec.activityUnit);
       setOwnBasis(gasInputsFromRecord(rec.category, rec.parameters).cvBasis);
+      settleGasInputs(rec, gasSent);
       setOpenedWithSelfGeneration(selfGenerationFromRecord(rec) !== null);
       setVerdict(verdictOf(rec));
       showSavedCalculation(rec);
@@ -2120,6 +2456,7 @@ function DataEntryPageInner() {
         void refreshRecords(subsidiaryId);
       }
     } finally {
+      gasOnItsWay.current = null;
       setSaving(null);
     }
   }
@@ -2212,8 +2549,10 @@ function DataEntryPageInner() {
       setSelfGenerationEpoch((n) => n + 1);
       setContext((values.input as ContextValues | null) ?? {});
       setContextEpoch((n) => n + 1);
-      if (hasContextValue(values.input)) setContextOpen(true);
+      if (hasContextValue(values.input) || hasReadingDate(values.category, values.parameters)) setContextOpen(true);
       resetInputs(values.category, values.parameters);
+      setStoredGas(values);
+      readGasRuleAgain(values.category);
       // A copy is a new record: its lines keep no stored device, and one the
       // category no longer offers is cleared (PR #360 review).
       setEquipment((lines) => linesForNewRecord(lines, values.category));
@@ -2266,16 +2605,53 @@ function DataEntryPageInner() {
     }
   }
 
+  /** The record's own gas entry again, after another category was chosen in Edit mode and not saved. */
+  function restoreGas(held: GasSetAside) {
+    setGasSetAside(null);
+    setFuelPair(EMPTY_FUEL_PAIR);
+    setPairOrigin(false);
+    setPairLegacy(false);
+    setCategory("Natural Gas");
+    setActivityType(editingTuple?.activityType ?? "");
+    resetInputs(null, null, "Natural Gas");
+    setGasInputs(held.inputs);
+    setStoredGas(held.stored);
+    setGasUnitChosen(held.unitChosen);
+    setGasFormer(held.former);
+    setRefusedGasInputs(held.refused);
+    activity.setValue(held.value);
+    setQuantityFromMeter(held.valueFromMeter);
+    setActivityUnit(held.unit);
+    setUnitCategory("Natural Gas");
+    setContext(held.context);
+    setContextEpoch((n) => n + 1);
+    toast.info(t("inputs.gas.restored"));
+  }
+
   /** The picker's choice: the form's category and everything read by category. */
   function chooseCategory(next: Category) {
     setPendingGroup(null);
     alignReporterCompany(next);
     setLinkedCategory(null);
+    // Back on the category the form already holds, after a look at another
+    // group: the open record and everything typed stay as they are.
+    if (next === category) return;
+    if (editMode && editingTuple?.category === "Natural Gas") {
+      if (category === "Natural Gas") {
+        setGasSetAside({
+          value: valueCheck.ok ? valueCheck.value : null, valueFromMeter: quantityFromMeter, unit: activityUnit,
+          inputs: gasInputs, stored: storedGas, unitChosen: gasUnitChosen, former: gasFormer, refused: refusedGasInputs, context,
+        });
+      } else if (next === "Natural Gas" && gasSetAside) {
+        restoreGas(gasSetAside);
+        return;
+      }
+    }
     setFuelPair(EMPTY_FUEL_PAIR);
     setPairOrigin(false);
     setPairLegacy(false);
     // Another category reads the figure as something else (ng-kwh-engine review).
-    if (next !== category && activity.text.trim() !== "") {
+    if (activity.text.trim() !== "") {
       activity.setValue(null);
       toast.info(t("inputs.categoryReset"));
     }
@@ -2385,6 +2761,13 @@ function DataEntryPageInner() {
       : (["manual"] as EntryMode[]);
   const bulkMode = effectiveEntryMode(entryMode, entryModes) === "bulk";
   const showEntryForm = categoryGateText === null && leafSelected && !bulkMode;
+  // During a look at another group the typed fields are hidden, not unmounted:
+  // a refused text would come back blank, and the save would take its value out.
+  const keepEntryFields = categoryGateText === null && categoryOpen && !bulkMode;
+  // Unmounted after all (another year's categories load), a field shows its last value again.
+  useEffect(() => {
+    if (!keepEntryFields) setRefusedContext(new Set());
+  }, [keepEntryFields]);
 
   // The refusal's code says WHICH gap it is — no factor, a placeholder
   // refused, a conversion not loaded (LP3-03) — and is worded here, in the
@@ -2479,16 +2862,18 @@ function DataEntryPageInner() {
                   {!bulkMode && (
                   <Field label={t("location")}>
                     <Select
-                      value={locationId || "__whole__"}
+                      // A closed location stays no hidden choice: nothing is selected until one is picked.
+                      value={locationClosed ? "" : locationId || "__whole__"}
                       onValueChange={(v) => setLocationId(v === "__whole__" ? "" : v)}
                       disabled={subsLoading || !subsidiaryId}
                     >
                       <SelectTrigger
                         aria-describedby={
-                          movingTo ? "location-move-notice" : undefined
+                          movingTo ? "location-move-notice" : locationClosed ? "location-closed-notice" : undefined
                         }
+                        aria-invalid={locationClosed || undefined}
                       >
-                        <SelectValue />
+                        <SelectValue placeholder={t("chooseLocation")} />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="__whole__">{t("wholeCompany")}</SelectItem>
@@ -2499,6 +2884,11 @@ function DataEntryPageInner() {
                         ))}
                       </SelectContent>
                     </Select>
+                    {locationClosed && (
+                      <p id="location-closed-notice" role="status" className="text-xs text-amber-700" data-testid="location-closed">
+                        {t("locationClosed")}
+                      </p>
+                    )}
                     {/* Changing this on an open record MOVES it. Every other
                         field in this card starts a fresh record instead, so the
                         one that behaves differently has to say so — silently
@@ -2814,7 +3204,7 @@ function DataEntryPageInner() {
                   <CardTitle className="text-base">{t("activityData")}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {showEntryForm && (<>
+                  {keepEntryFields && (<>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_220px]">
                     <Field label={refrigerantMode ? t("inputs.total") : t("activityValue")}>
                       {refrigerantMode ? (
@@ -2844,8 +3234,21 @@ function DataEntryPageInner() {
                         name="activityValue"
                         placeholder={t("activityValuePlaceholder")}
                         value={activityValue}
-                        onChange={(e) => { setAmountBaseline(previous => previous ?? activityValue); activity.setText(e.target.value); }}
-                        onBlur={activity.blur}
+                        // Not `onChange`: React keeps that one back when the text pasted in is the one already there.
+                        onInput={({ currentTarget }) => {
+                          setAmountBaseline(previous => previous ?? activityValue);
+                          activity.setText(currentTarget.value);
+                          setQuantityFromMeter(false);
+                          // Typed beside a calorific value that v3.1 has no field for.
+                          if (formerGasShown && gasTypedEntry() !== null) noteFormerGasEdit();
+                        }}
+                        onBlur={() => {
+                          activity.blur();
+                          // Left blank with both indexes given: their difference.
+                          if (gasV31 && activityUnit === "cubic_metres" && !gasUnitPending && activity.text.trim() === "") {
+                            fillFromIndexes(gasInputs, { blank: true, fromIndexes: false });
+                          }
+                        }}
                         aria-invalid={activityValue.trim() !== "" && !valueCheck.ok && !activity.typing}
                         aria-describedby="activity-value-note"
                       />
@@ -2858,14 +3261,24 @@ function DataEntryPageInner() {
                         locale={activity.locale}
                         typing={activity.typing}
                       />
+                      {gasV31 && activityUnit === "cubic_metres" && !gasUnitPending && (
+                        <MeterIndexLine
+                          inputs={gasInputs}
+                          quantity={valueCheck.ok ? valueCheck.value : null}
+                          onUse={(difference) => {
+                            activity.setValue(difference);
+                            setQuantityFromMeter(true);
+                          }}
+                        />
+                      )}
                       </>
                       )}
                     </Field>
                     <Field label={t("unit")}>
-                      <Select value={activityUnit} onValueChange={handleUnitChange}>
+                      <Select value={gasUnitPending ? "" : activityUnit} onValueChange={handleUnitChange} disabled={gasQuestionAbroad}>
                         {/* Named: the Additional context card has a field labelled Unit too. */}
                         <SelectTrigger aria-label={t("unit")}>
-                          <SelectValue />
+                          <SelectValue placeholder={t("inputs.gas.chooseUnit")} />
                         </SelectTrigger>
                         <SelectContent>
                           {/* Scoped to the category: offering therms for
@@ -2873,7 +3286,9 @@ function DataEntryPageInner() {
                               rather than an error. */}
                           {unitOptions.map((u) => (
                             <SelectItem key={u.value} value={u.value}>
-                              {tUnits(`label.${u.value}` as UnitLabelKey)}
+                              {gasV31 && isGasUnitWording(u.value)
+                                ? t(`inputs.gas.units.${u.value}`)
+                                : tUnits(`label.${u.value}` as UnitLabelKey)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -2895,6 +3310,7 @@ function DataEntryPageInner() {
                     const note = conversionNote(preview, previewing || !hasValidInput || !!previewError, locale, t, sealDates);
                     return note ? <p className="mt-2 text-xs text-muted-foreground" data-testid="conversion-note">{note}</p> : null;
                   })()}
+                  {gasToConfirm && <GasConfirmation entry={gasToConfirm} chosen={gasUnitChosen} />}
                   {inputMode === "natural_gas_energy" && (
                     <CalorificBasisChoice
                       basis={gasInEffect.cvBasis}
@@ -2906,26 +3322,57 @@ function DataEntryPageInner() {
                       priceRefused={previewError !== null}
                       issue={gasEnergyProblem}
                       // The figure is the bill's; the basis says how to read it, so it stays.
-                      onChange={(cvBasis) => setGasInputs((prev) => ({ ...prev, cvBasis }))}
+                      onChange={setGasBasis}
                     />
                   )}
-                  {inputMode === "natural_gas" && (
+                  {gasQuestionAbroad && (
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-destructive">
+                      <p role="alert" data-testid="gas-move-unconfirmed">{t("inputs.gas.moveUnconfirmed")}</p>
+                      {gasRuleLostAbroad && (
+                        <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setReferenceAttempt((n) => n + 1)}>
+                          {t("inputs.gas.ruleRetry")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {meterReadingAtRisk && (
+                    <p role="alert" className="text-xs text-destructive" data-testid="gas-move-refused">{t("inputs.gas.moveRefused")}</p>
+                  )}
+                  {(gasRuleNeeded || (inputMode === "natural_gas" && gasRule === null)) && reference.status === "loading" && (
+                    <p className="text-xs text-muted-foreground" role="status">{t("inputs.referenceLoading")}</p>
+                  )}
+                  {gasRuleNeeded && reference.status !== "loading" && (
+                    <div role="alert" className="flex flex-wrap items-center gap-x-2 text-xs text-destructive" data-testid="gas-rule-unread">
+                      <span>
+                        {t(reference.status === "failed" ? "inputs.gas.ruleUnread" : "inputs.gas.ruleFormer")}
+                        {/* In Edit mode another category would re-file this record, without its inputs. */}
+                        {reference.status !== "failed" && !editMode && ` ${t("inputs.gas.ruleFormerLeave")}`}
+                      </span>
+                      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setReferenceAttempt((n) => n + 1)}>
+                        {t("inputs.gas.ruleRetry")}
+                      </Button>
+                    </div>
+                  )}
+                  {inputMode === "natural_gas" && gasV31 && !gasUnitPending && (
+                    <NaturalGasVolumeInputs
+                      unit={activityUnit}
+                      inputs={gasInputs}
+                      refused={refusedGasInputs}
+                      reference={reference}
+                      factorAsked={factorAsked}
+                      epoch={inputsEpoch}
+                      onChange={changeGasInputs}
+                    />
+                  )}
+                  {formerGasShown && (
                     <NaturalGasInputs
                       unit={activityUnit}
                       inputs={gasInputs}
+                      refused={refusedGasInputs}
                       reference={reference}
                       issue={gasProblem}
                       epoch={inputsEpoch}
-                      onChange={(next, field, refused) => {
-                        setGasInputs((prev) => ({ ...prev, ...next }));
-                        setRefusedGasInputs((prev) => {
-                          if (prev.has(field) === refused) return prev;
-                          const out = new Set(prev);
-                          if (refused) out.add(field);
-                          else out.delete(field);
-                          return out;
-                        });
-                      }}
+                      onChange={changeGasInputs}
                     />
                   )}
                   {refrigerantMode && (
@@ -3001,14 +3448,16 @@ function DataEntryPageInner() {
                 }
                 busy={isBusy}
               />
+              </>)}
 
+              {keepEntryFields && (<>
               {/* Optional context — demo extras stored into `input` */}
               {/* Collapsed until wanted (BUG-R2-05); opened for a record that
                   holds a value, and by a save it blocks. Hidden, never
                   unmounted: a number field keeps its typed text and its refusal
                   note, so a refused value cannot vanish behind a closed toggle
                   while it still blocks the save (owner review P2). */}
-              <Card data-testid="context-section">
+              <Card data-testid="context-section" hidden={!showEntryForm} className={!showEntryForm ? "hidden" : undefined}>
                 <CardHeader className="flex flex-row items-center justify-between gap-3">
                   <button
                     type="button"
@@ -3032,6 +3481,9 @@ function DataEntryPageInner() {
                 </CardHeader>
                 <div id={contextPanelId} hidden={!contextOpen}>
                 <CardContent className="space-y-4">
+                  {gasV31 && inputMode !== null && (
+                    <ReadingDates inputs={gasInputs} refused={refusedGasInputs} epoch={inputsEpoch} onChange={changeGasInputs} />
+                  )}
                   {CONTEXT_FIELDS[contextSet].map((f) => {
                     const key = contextFieldMessageKey(contextSet, f);
                     const label = t(`${key}.label` as ContextFieldKey<"label">);
@@ -3081,7 +3533,7 @@ function DataEntryPageInner() {
                             stored={context[f.id]}
                             placeholder={placeholder}
                             onChange={(value, refused) => {
-                              setContext((prev) => ({ ...prev, [f.id]: value }));
+                              if (!refused) setContext((prev) => ({ ...prev, [f.id]: value }));
                               setRefusedContext((prev) => {
                                 if (prev.has(f.id) === refused) return prev;
                                 const next = new Set(prev);
@@ -3112,7 +3564,9 @@ function DataEntryPageInner() {
                 </CardContent>
                 </div>
               </Card>
+              </>)}
 
+              {showEntryForm && (<>
               {/* Anomaly warning + mandatory variance comment (VAR §4.3). Shown
                   once a save flags the value as deviating >±50% from history. */}
               {anomalyFlag && (
@@ -3280,7 +3734,7 @@ function DataEntryPageInner() {
                   variant="outline"
                   className="gap-2"
                   onClick={handleSaveDraft}
-                  disabled={isBusy || !hasValidInput || saveBlocked}
+                  disabled={isBusy || !maySave || saveBlocked}
                 >
                   <Save className="h-4 w-4" />
                   {saving === "draft" ? t("saving") : t("saveDraft")}
@@ -3288,7 +3742,7 @@ function DataEntryPageInner() {
                 {canSubmit && <Button
                   className="gap-2"
                   onClick={handleSubmit}
-                  disabled={isBusy || !hasValidInput || saveBlocked}
+                  disabled={isBusy || !maySave || saveBlocked}
                 >
                   <Send className="h-4 w-4" />
                   {saving === "submit" ? t("submitting") : t("submit")}
@@ -3322,6 +3776,8 @@ function DataEntryPageInner() {
                 preview={preview}
                 error={previewErrorShown}
                 hasValidInput={hasValidInput}
+                waitingFor={gasUnitPending ? "previewWaitsUnit" : factorMissing && maySave ? "previewWaitsFactor" : null}
+                gasComparison={gasComparison}
                 geographyCode={effectiveGeography}
                 sealDates={sealDates}
               />
@@ -3409,6 +3865,8 @@ function PreviewCard({
   preview,
   error,
   hasValidInput,
+  waitingFor,
+  gasComparison,
   geographyCode,
   sealDates,
 }: {
@@ -3416,6 +3874,10 @@ function PreviewCard({
   preview: ActivityCalculationSnapshot | null;
   error: ErrorDescription | null;
   hasValidInput: boolean;
+  /** The one gas input the preview waits for, when nothing else is missing. */
+  waitingFor: "previewWaitsUnit" | "previewWaitsFactor" | null;
+  /** The volumes and energy to hold against the invoice, or null (specification v3.1). */
+  gasComparison: NaturalGasQuantities | null;
   geographyCode: string | null;
   sealDates: SealDates | null;
 }) {
@@ -3438,7 +3900,7 @@ function PreviewCard({
         {!hasValidInput ? (
           <div className="flex items-start gap-2 py-4 text-sm text-muted-foreground">
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{t("previewPrompt")}</span>
+            <span>{waitingFor ? t(`inputs.gas.${waitingFor}`) : t("previewPrompt")}</span>
           </div>
         ) : error ? (
           <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700">
@@ -3506,6 +3968,24 @@ function PreviewCard({
 
             <Separator />
 
+            {gasComparison && gasComparison.invoiceKwh !== null && (
+              <div className="space-y-2 rounded-lg bg-secondary/60 p-2.5 text-sm" data-testid="gas-comparison">
+                <dl className="space-y-2">
+                  {preview.inputUnit === "cubic_metres" && gasComparison.correctedStdM3 !== null && (
+                    <Row
+                      label={t("inputs.gas.correctedVolume")}
+                      value={formatNumber(gasComparison.correctedStdM3, locale, { maximumFractionDigits: 2 })}
+                    />
+                  )}
+                  <Row
+                    label={t("inputs.gas.invoiceEnergy")}
+                    value={formatNumber(gasComparison.invoiceKwh, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  />
+                </dl>
+                <p className="text-xs text-muted-foreground">{t("inputs.gas.comparison")}</p>
+              </div>
+            )}
+
             <dl className="space-y-2 text-sm">
               <Row
                 label={t("preview.emissionFactor")}
@@ -3566,9 +4046,13 @@ function PreviewCard({
               <div className="flex items-start gap-2 rounded-lg bg-secondary/60 p-2.5 text-xs text-muted-foreground" data-testid="gross-to-net-note">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
-                  {t("preview.grossToNet", {
-                    ratio: formatNumber(grossToNetRatioOf(preview) as number, locale, { maximumFractionDigits: 6 }),
-                  })}
+                  {(() => {
+                    const ratio = formatNumber(grossToNetRatioOf(preview) as number, locale, { maximumFractionDigits: 6 });
+                    const constant = grossKwhPerSm3Of(preview);
+                    return constant === null
+                      ? t("preview.grossToNet", { ratio })
+                      : t("preview.grossToNetInvoice", { ratio, constant: formatNumber(constant, locale) });
+                  })()}
                 </span>
               </div>
             )}

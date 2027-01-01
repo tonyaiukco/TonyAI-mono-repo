@@ -103,7 +103,8 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
   it.each([
     ['GV-1 grid electricity 2025', tr({ value: 4180.559066 }), '1.814363', SEALED],
     ['GV-2 grid electricity 2024', tr({ value: 4180.559066, reportingYear: 2024 }), '1.847807', SEALED],
-    ['GV-3 natural gas, billed GCV 9,349.174', tr({ category: 'Natural Gas', value: 73.95310345, unit: 'standard_cubic_metres', parameters: { billedGcvKcalPerSm3: 9349.174 } }), '0.140369', V21],
+    // v2.1's formula, which this engine runs with no capability; v3.1 refuses the shape.
+    ['GV-3 natural gas, billed GCV 9,349.174, under the former rule', tr({ category: 'Natural Gas', value: 73.95310345, unit: 'standard_cubic_metres', parameters: { billedGcvKcalPerSm3: 9349.174 } }), '0.140369', V21],
     ['GV-4 natural gas, default NCV', tr({ category: 'Natural Gas', value: 100, unit: 'standard_cubic_metres' }), '0.193833', V21],
     ['GV-5 on-road petrol', tr({ category: 'Mobile Combustion', activityType: 'on_road_petrol', value: 15973.75, unit: 'litres' }), '36.864618', V21],
     ['GV-6 on-road diesel', tr({ category: 'Mobile Combustion', activityType: 'on_road_diesel', value: 3784.51, unit: 'litres' }), '10.090240', V21],
@@ -125,6 +126,16 @@ describe('the TR factor package against its golden values (LP4-02 PR5, task 5.2)
     expect(result.tCo2e.toFixed(6)).toBe(expected);
     expect((result.kgCo2e / 1000).toFixed(6)).toBe(expected);
     expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition });
+  });
+
+  it.each([
+    ['1,000 m³ with factor 1.2 and a billed 9,400', { value: 1000, unit: 'cubic_metres', parameters: { volumeCorrectionFactor: 1.2, billedGcvKcalPerSm3: 9400 } }, '2.388248'],
+    ['the same volume in std m³', { value: 1200, unit: 'corrected_cubic_metres', parameters: { billedGcvKcalPerSm3: 9400 } }, '2.388248'],
+    ['12,000 kWh gross', { value: 12_000, unit: 'kWh', parameters: { cvBasis: 'gross' as const } }, '2.186091'],
+  ])('prices natural gas under specification v3.1 from the loaded errata: %s', async (_name, input, expected) => {
+    const result = (await engine.compute(tr({ category: 'Natural Gas', reportingYear: 2026, ...input }), { gasRule: 'v3.1' })) as CalculationResultV3;
+    expect(result.tCo2e.toFixed(6)).toBe(expected);
+    expect(result.factorRelease).toMatchObject({ status: 'authoritative', edition: V21 });
   });
 
   it('meets GV-5 and GV-6 by the full chain, not a six-decimal combined factor (§1 row 1)', async () => {

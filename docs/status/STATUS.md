@@ -11,9 +11,10 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## In flight
 
-- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved and revised after the team's answers ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01) to -05). Scope before G6: 01–09 and 15. 10–12 and 14 wait for documents, 13 for provider and privacy decisions.
+- LP4-10, product package v1.1: the [plan](../plan/product-package-plan.md) is approved and revised ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01) to -09). Scope before G6: 01–09 and 15. 10–12 and 14 wait for documents, 13 for provider and privacy decisions.
 - LP4-10 change 01 (company selection, #499) is merged and live on QA, with no migration; its [follow-ups](../plan/open-questions/2026-12-30-company-selection.md) are filed.
-- Specification v2.1 (#374): live until LP4-10's change 02 replaces its gas rules.
+- LP4-10 change 02 (natural gas v3.1) is built and in review ([follow-ups](../plan/open-questions/2026-12-31-natural-gas-v31.md)). Its rule stays off until the owner enables it, and QA keeps specification v2.1 (#374) until then.
+- **Open exception:** change 02's migration lets one operator command rewrite approved 2026 gas figures past TA001 ([D-20261231-01](../decisions/log/2026-12.md#d-20261231-01)). Change 03 removes it after the runs in QA and production ([D-20261231-06](../decisions/log/2026-12.md#d-20261231-06)).
 - QA: every round counts as done for now, Rounds 3–7 and O7 retests included ([D-20261230-02](../decisions/log/2026-12.md#d-20261230-02)).
 - Done is not passed: no result was given, so no pass is claimed. A finding in the new documents reopens its item; the findings go to LP4-10.
 - LP4-09, Phase 3 (Bug Report v5, Fixes v3, Rounds 2–7, O7 sections 1–2): merged and live on QA (#379–#452).
@@ -39,7 +40,7 @@ Where the project stands, read at the start of every session. The orchestrator r
 
 ## Next
 
-- LP4-10: change 02 (natural gas, with the one-time recalculation), then 03, 04, 09, 05, 15, 06, 07, 08.
+- LP4-10: change 02's rollout by [runbook 18](../../infra/runbooks/18-gas-recalculation.md), each step on the owner's word; then 03, 04, 09, 05, 15, 06, 07, 08.
 - LP5-01 (integrated regression and sign-off), LP5-03 (capacity and recovery) and LP5-04 (release manifest and handover) toward G5, without LP5-02.
 - Then LP6-01 (controlled opening) and LP6-02 (first close and pilot review).
 
