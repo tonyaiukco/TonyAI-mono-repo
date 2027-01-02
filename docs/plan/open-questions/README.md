@@ -56,7 +56,7 @@ Review follow-ups and findings that were not fixed in the change that raised the
 | [Correctness package notes](2026-11-09-correctness-package-notes.md) | 2026-11-09 | — | 10 (1 done) | — |
 | [G2 closure notes](2026-11-08-g2-closure-notes.md) | 2026-11-08 | — | 3 (2 shared with QA auto-deploy residuals) | — |
 | [L10 8.8 and PR #285 notes not fixed in L10](2026-11-07-l10-8-8-and-pr-285-notes-not-fixed-in-l10.md) | 2026-11-07 | #285 | 3 | — |
-| [L10 tooling follow-ups](2026-11-04-l10-tooling-follow-ups.md) | 2026-11-04 | — | 4 | — |
+| [L10 tooling follow-ups](2026-11-04-l10-tooling-follow-ups.md) | 2026-11-04 | — | 4 (1 closed) | — |
 | [QA auto-deploy setup residuals](2026-11-04-qa-auto-deploy-setup-residuals.md) | 2026-11-04 | #268, #269 | 3 (1 historical; 2 shared with G2 closure notes) | — |
 | [L9-A4D1 remaining evidence limits](2026-11-02-l9-a4d1-remaining-evidence-limits.md) (historical) | 2026-11-02 | — | 4 | — |
 | [LP2-HQ L3 readback follow-ups](2026-10-29-lp2-hq-l3-readback-follow-ups.md) | 2026-10-29 | — | 1 | — |

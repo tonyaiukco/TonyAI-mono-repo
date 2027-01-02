@@ -1,5 +1,5 @@
 # LP2-04 design D4: Application Insights only as the home of standard availability tests.
-# QA API only (owner, option B, 2026-11-09): a web test would keep the scale-to-zero web app warm.
+# QA API only (owner, option B, 2026-11-09): a web test would have kept the web app warm, which scaled to zero then.
 # Owner-approved exception (2026-11-09) to "no Application Insights": no SDK, no app telemetry.
 locals {
   availability_locations = ["emea-nl-ams-azr", "emea-gb-db3-azr", "emea-fr-pra-edge"] # West Europe, North Europe, France Central

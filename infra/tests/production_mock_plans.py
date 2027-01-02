@@ -75,6 +75,7 @@ def checks(stage):
     return [
         'azapi_resource.app["api"].body.properties.template.scale.minReplicas == '
         + ('1' if stage == 'open' else '0'),
+        'azapi_resource.app["web"].body.properties.template.scale.minReplicas == 0',
         f'alltrue([for app in azapi_resource.app : {access}])',
         f'alltrue([for app in azapi_resource.app : {host}])',
         'length(azapi_resource.app["web"].body.properties.configuration.secrets) == 0',
