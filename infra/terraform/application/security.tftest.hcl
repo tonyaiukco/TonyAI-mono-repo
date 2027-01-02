@@ -37,7 +37,7 @@ run "application_security_contract" {
     error_message = "Release digest and revision must be immutable inputs."
   }
   assert {
-    condition     = azapi_resource.app["api"].body.properties.template.scale.minReplicas == 1 && azapi_resource.app["api"].body.properties.template.scale.maxReplicas == 1 && azapi_resource.app["web"].body.properties.template.scale.maxReplicas == 2 && alltrue([for app in azapi_resource.app : length(app.body.properties.template.containers[0].probes) == 3])
+    condition     = azapi_resource.app["api"].body.properties.template.scale.minReplicas == 1 && azapi_resource.app["api"].body.properties.template.scale.maxReplicas == 1 && azapi_resource.app["web"].body.properties.template.scale.minReplicas == 1 && azapi_resource.app["web"].body.properties.template.scale.maxReplicas == 2 && alltrue([for app in azapi_resource.app : length(app.body.properties.template.containers[0].probes) == 3])
     error_message = "Consumption scaling and process probes are required."
   }
 }

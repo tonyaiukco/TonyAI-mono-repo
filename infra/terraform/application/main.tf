@@ -46,7 +46,8 @@ resource "azapi_resource" "app" {
         }]
       }]
       scale = {
-        minReplicas = each.key == "api" && (var.foundation.environment != "production" || try(local.permit.stage, "") == "open") ? 1 : 0
+        # QA keeps one web replica too, so the first visitor after an idle spell does not wait for a cold start.
+        minReplicas = var.foundation.environment != "production" || (each.key == "api" && try(local.permit.stage, "") == "open") ? 1 : 0
         maxReplicas = each.key == "api" ? 1 : 2
         rules       = each.key == "api" ? [] : [{ name = "http", http = { metadata = { concurrentRequests = "10" } } }]
       }

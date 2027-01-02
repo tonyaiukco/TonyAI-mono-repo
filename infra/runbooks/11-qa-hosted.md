@@ -509,7 +509,7 @@ After each DNS change, Claude Code reads the records from Namecheap's own server
 
 **Alerting.** An availability alert fires only when all three locations fail within 15 minutes. A deploy's short API drain therefore does not page the operator.
 
-**Cost.** One test, 3 locations × 4 runs an hour: about 8,800 executions a month, a few USD. There is no web test (owner decision 2026-11-09, option B): it would keep the scale-to-zero web app warm for roughly 25–40 USD a month. Every QA deploy's smoke already checks `/login`.
+**Cost.** One test, 3 locations × 4 runs an hour: about 8,800 executions a month, a few USD. There is no web test (owner decision 2026-11-09, option B): it would have kept the web app warm, which scaled to zero then, for roughly 25–40 USD a month. The web app now keeps one replica running. Every QA deploy's smoke already checks `/login`.
 
 ### Hosted no-demo check
 

@@ -17,7 +17,7 @@ from production_evidence import artifact
 from production_terraform import HOSTS, _resource_id
 from secure_transport import NoRedirect, azure_token
 
-MODULE = '1ae48c003cdaebb1667b71e1d14f50bfba1320b67e9de73e47d365778cf45a2f'
+MODULE = 'a701c2df944284bd775ba4b7750bb6f9ba7ce39011630bf67121f35a6de1ac69'
 KINDS = ('api', 'web')
 
 
